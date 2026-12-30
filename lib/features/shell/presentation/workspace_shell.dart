@@ -8,6 +8,7 @@ import '../../chat/presentation/home_chat_view.dart';
 import '../../more/presentation/module_preview_sheet.dart';
 import '../../more/presentation/more_grid_view.dart';
 import '../../navigation/presentation/app_sidebar_drawer.dart';
+import '../../navigation/presentation/workspace_search.dart';
 import '../../settings/presentation/settings_sheet.dart';
 
 /// Root workspace shell coordinating all tabs, drawer, settings, and module sheets.
@@ -97,24 +98,40 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           drawer: AppSidebarDrawer(
             pinnedModules: _c.pinnedModules,
             conversations: _c.conversations,
+            onPin: _c.toggleChatPin,
+            isPinned: _c.isPinned,
             onSelectTab: _c.setTab,
             onNewChat: _c.startNewHomeChat,
             onOpenSettings: _openSettingsSheet,
-            onOpenSearch: () => _c.setTab(2),
-            onSelectConversation: (chat) {
-              _c.setTab(0);
-              _showNotice('فتح المحادثة: ${chat.title}');
-            },
+            onOpenSearch: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => WorkspaceSearch(_c))),
+            onSelectConversation: _c.openChat,
             onSelectPinnedModule: _openModule,
           ),
           body: SafeArea(
             child: Column(
               children: [
+                ValueListenableBuilder<String?>(
+                  valueListenable: _c.storageError,
+                  builder: (context, error, _) => error == null
+                      ? const SizedBox.shrink()
+                      : MaterialBanner(content: Text(error), actions: [
+                          TextButton(
+                              onPressed: _c.retrySave,
+                              child: const Text('حفظ الآن')),
+                        ]),
+                ),
                 Expanded(
                   child: IndexedStack(
                     index: _c.currentTab,
                     children: [
                       HomeChatView(
+                        key: ValueKey((
+                          _c.activeProjectId,
+                          _c.currentChatId,
+                          _c.draftRevision
+                        )),
+                        workspace: _c,
                         messages: _c.homeMessages,
                         activeGpuCount: onlineGpus,
                         onOpenMenu: _openDrawer,

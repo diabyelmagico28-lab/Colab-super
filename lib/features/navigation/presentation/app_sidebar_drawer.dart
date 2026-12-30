@@ -10,6 +10,8 @@ class AppSidebarDrawer extends StatelessWidget {
     super.key,
     required this.pinnedModules,
     required this.conversations,
+    required this.onPin,
+    required this.isPinned,
     required this.onSelectTab,
     required this.onNewChat,
     required this.onOpenSettings,
@@ -20,6 +22,8 @@ class AppSidebarDrawer extends StatelessWidget {
 
   final List<WorkspaceModuleItem> pinnedModules;
   final List<ConversationPreview> conversations;
+  final ValueChanged<String> onPin;
+  final bool Function(String) isPinned;
   final ValueChanged<int> onSelectTab;
   final VoidCallback onNewChat;
   final VoidCallback onOpenSettings;
@@ -30,8 +34,7 @@ class AppSidebarDrawer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor =
-        isDark ? AppColors.darkSheetBg : AppColors.lightBackground;
+    final bgColor = isDark ? AppColors.darkSheetBg : AppColors.lightBackground;
     final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final shadow = isDark ? AppColors.darkShadow : AppColors.lightShadow;
@@ -129,17 +132,34 @@ class AppSidebarDrawer extends StatelessWidget {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 8,
-                        vertical: 11,
+                        vertical: 0,
                       ),
-                      child: Text(
-                        chat.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 15,
-                          color: primaryText,
+                      child: Row(children: [
+                        Expanded(
+                            child: Text(
+                          chat.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 15,
+                            color: primaryText,
+                          ),
+                        )),
+                        IconButton(
+                          tooltip: isPinned(chat.id)
+                              ? 'إلغاء تثبيت المحادثة'
+                              : 'تثبيت المحادثة',
+                          onPressed: () => onPin(chat.id),
+                          icon: Icon(
+                              isPinned(chat.id)
+                                  ? Icons.push_pin
+                                  : Icons.push_pin_outlined,
+                              size: 17,
+                              color: isPinned(chat.id)
+                                  ? AppColors.actionBlue
+                                  : secondaryText),
                         ),
-                      ),
+                      ]),
                     ),
                   ),
               ],

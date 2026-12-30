@@ -5,6 +5,7 @@ import '../../../core/state/workspace_coordinator.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/info_banner_card.dart';
 import 'model_sharding_card.dart';
+import 'server_controls.dart';
 
 /// Isolated UI panel for independent GPU connections (same host or separate servers).
 class GpuSessionsPanel extends StatelessWidget {
@@ -38,6 +39,7 @@ class GpuSessionsPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final live = coordinator.sessions.active;
     final lockedIds = coordinator.shardedLockedNodeIds;
     final totalPhysical = coordinator.gpuPool.totalOnlinePhysicalGpus;
     final totalUsable = coordinator.gpuPool.totalOnlineUsableVramGb;
@@ -47,12 +49,13 @@ class GpuSessionsPanel extends StatelessWidget {
       children: [
         InfoBannerCard(
           text:
-              'الكروت النشطة: $totalPhysical GPU · صافي الـ VRAM المدمج: ${totalUsable.toStringAsFixed(1)}GB.\nيمكن تشغيل كرتي نفس السيرفر باتصالين منفصلين (CUDA:0 و CUDA:1) لكل منهما دوره المستقل أو دمجهما لنموذج 32B.',
+              '${live ? 'جلسات السيرفر' : 'وضع المعاينة'} · الكروت النشطة: $totalPhysical GPU · صافي الـ VRAM المدمج: ${totalUsable.toStringAsFixed(1)}GB.\nالذاكرة المتاحة تستبعد الكروت المشغولة واحتياطي التشغيل.',
           cardBg: cardBg,
           border: border,
           textColor: secondaryText,
         ),
         const SizedBox(height: 12),
+        ServerControls(coordinator.sessions),
         for (final node in coordinator.gpuPool.nodes)
           Container(
             margin: const EdgeInsets.only(bottom: 10),
@@ -61,9 +64,8 @@ class GpuSessionsPanel extends StatelessWidget {
               color: cardBg,
               borderRadius: const BorderRadius.all(Radius.circular(18)),
               border: Border.all(
-                color: lockedIds.contains(node.id)
-                    ? AppColors.actionBlue
-                    : border,
+                color:
+                    lockedIds.contains(node.id) ? AppColors.actionBlue : border,
               ),
             ),
             child: Column(
@@ -89,13 +91,22 @@ class GpuSessionsPanel extends StatelessWidget {
                         ),
                       ),
                     ),
-                    TextButton(
-                      onPressed: () =>
-                          coordinator.toggleNodePreviewOnline(node.id),
-                      child: Text(node.isReachable ? 'فصل' : 'تفعيل معاينة'),
-                    ),
+                    if (live)
+                      TextButton(
+                        onPressed: () => coordinator.sessions.toggle(node.id),
+                        child: Text(coordinator.sessions.paused(node.id)
+                            ? 'استئناف'
+                            : 'فصل'),
+                      )
+                    else
+                      TextButton(
+                        onPressed: () =>
+                            coordinator.toggleNodePreviewOnline(node.id),
+                        child: Text(node.isReachable ? 'فصل' : 'تفعيل معاينة'),
+                      ),
                   ],
                 ),
+                if (live) LiveStatus(coordinator.sessions, node),
                 const SizedBox(height: 6),
                 Row(
                   children: [
@@ -103,14 +114,16 @@ class GpuSessionsPanel extends StatelessWidget {
                       child: Text(
                         node.totalVramGb > 0
                             ? '${node.gpuName} · ${node.totalVramGb.toStringAsFixed(0)}GB · ${node.hostGroupId}${lockedIds.contains(node.id) ? ' · محجوز لنموذج مقسّم' : ''}'
-                            : 'سحابي (بدون استهلاك VRAM محلي)',
+                            : node.isCloudApi
+                                ? 'خدمة سحابية'
+                                : 'نموذج محلي',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12.5, color: secondaryText),
                       ),
                     ),
                     const SizedBox(width: 8),
-                    if (!node.isCloudApi)
+                    if (!node.isModelService)
                       ActionChip(
                         label: Text(
                           _roleLabel(node.role),
@@ -120,7 +133,9 @@ class GpuSessionsPanel extends StatelessWidget {
                       )
                     else
                       Text(
-                        _roleLabel(node.role),
+                        node.provider == RuntimeProvider.ollama
+                            ? 'Ollama'
+                            : _roleLabel(node.role),
                         style: const TextStyle(
                           fontSize: 12,
                           color: AppColors.actionBlue,

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'project_editor.dart';
 
 import '../../../core/state/workspace_coordinator.dart';
 import '../../../core/theme/app_colors.dart';
@@ -36,6 +37,11 @@ class ProjectsPanel extends StatelessWidget {
           textColor: secondaryText,
         ),
         const SizedBox(height: 12),
+        OutlinedButton.icon(
+            onPressed: () => editProject(context, coordinator),
+            icon: const Icon(Icons.add),
+            label: const Text('مشروع جديد')),
+        const SizedBox(height: 12),
         for (final proj in coordinator.projects)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
@@ -67,6 +73,11 @@ class ProjectsPanel extends StatelessWidget {
                               ),
                             ),
                           ),
+                          IconButton(
+                              tooltip: 'تعديل المشروع',
+                              onPressed: () =>
+                                  editProject(context, coordinator, proj),
+                              icon: const Icon(Icons.edit_outlined, size: 18)),
                           if (proj.id == activeId)
                             const Icon(
                               Icons.check_circle_rounded,

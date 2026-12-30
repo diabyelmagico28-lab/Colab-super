@@ -39,6 +39,10 @@ class ModelCapabilityProfile {
     required this.modelId,
     required this.displayName,
     this.supportsNativeTools = false,
+    this.streaming = false,
+    this.enabled = false,
+    this.contextTokens = 0,
+    this.maxInputBytes = 0,
     this.strongInArabic = true,
     this.suitableForFullAppCoding = false,
   });
@@ -46,6 +50,10 @@ class ModelCapabilityProfile {
   final String modelId;
   final String displayName;
   final bool supportsNativeTools;
+  final bool streaming;
+  final bool enabled;
+  final int contextTokens;
+  final int maxInputBytes;
   final bool strongInArabic;
   final bool suitableForFullAppCoding;
 }
@@ -61,6 +69,7 @@ class RuntimeConnection {
     this.deviceIndex = 0,
     this.gpuName = '',
     this.vramGb = 0.0,
+    this.freeVramGb,
     this.gpuCount = 1,
     this.hardwareAccelerationVerified = false,
     this.role = GpuNodeRole.autoShared,
@@ -87,6 +96,7 @@ class RuntimeConnection {
 
   /// VRAM per GPU card on this connection (e.g., 15GB per T4).
   final double vramGb;
+  final double? freeVramGb;
 
   /// Number of physical GPU cards owned by this single connection (1 when split per card).
   final int gpuCount;
@@ -99,9 +109,11 @@ class RuntimeConnection {
   double get totalVramGb => vramGb * gpuCount;
 
   /// Realistic usable VRAM reserving ~15% for CUDA kernels & runtime overhead.
-  double get usableVramGb => totalVramGb * 0.85;
+  double get usableVramGb => ((freeVramGb ?? totalVramGb) - totalVramGb * 0.15)
+      .clamp(0.0, totalVramGb)
+      .toDouble();
 
-  String get cudaBadge => isCloudApi ? '' : 'CUDA:$deviceIndex';
+  String get cudaBadge => isModelService ? '' : 'CUDA:$deviceIndex';
 
   bool get isConfigured => endpointUrl.trim().isNotEmpty;
 
@@ -110,15 +122,17 @@ class RuntimeConnection {
 
   bool get isIdleReady => status == NodeStatus.ready;
 
+  bool get isModelService => isCloudApi || provider == RuntimeProvider.ollama;
+
   bool get isCloudApi =>
       provider == RuntimeProvider.geminiApi ||
       provider == RuntimeProvider.openRouterApi;
 
-  bool get hasMultiGpuOnSameHost => !isCloudApi && gpuCount >= 2;
+  bool get hasMultiGpuOnSameHost => !isModelService && gpuCount >= 2;
 
   bool sharesPhysicalHostWith(RuntimeConnection other) {
-    return !isCloudApi &&
-        !other.isCloudApi &&
+    return !isModelService &&
+        !other.isModelService &&
         hostGroupId.isNotEmpty &&
         hostGroupId == other.hostGroupId;
   }
@@ -150,6 +164,7 @@ class RuntimeConnection {
       deviceIndex: deviceIndex ?? this.deviceIndex,
       gpuName: gpuName ?? this.gpuName,
       vramGb: vramGb ?? this.vramGb,
+      freeVramGb: freeVramGb,
       gpuCount: gpuCount ?? this.gpuCount,
       hardwareAccelerationVerified:
           hardwareAccelerationVerified ?? this.hardwareAccelerationVerified,

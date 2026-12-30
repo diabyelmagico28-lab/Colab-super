@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'arabic_menu.dart';
 
 import '../theme/app_colors.dart';
 
@@ -9,12 +10,16 @@ class FloatingComposerBar extends StatefulWidget {
     required this.hintText,
     required this.onSubmitted,
     this.onAddTap,
+    this.onSubmitChecked,
+    this.onStop,
     this.onVoiceTap,
   });
 
   final String hintText;
   final ValueChanged<String> onSubmitted;
   final VoidCallback? onAddTap;
+  final bool Function(String)? onSubmitChecked;
+  final VoidCallback? onStop;
   final VoidCallback? onVoiceTap;
 
   @override
@@ -42,11 +47,14 @@ class _FloatingComposerBarState extends State<FloatingComposerBar> {
 
   void _submit() {
     final text = _controller.text.trim();
-    if (text.isEmpty) {
-      return;
+    if (text.isEmpty || widget.onStop != null) return;
+    final checked = widget.onSubmitChecked;
+    if (checked != null) {
+      if (!checked(text)) return;
+    } else {
+      widget.onSubmitted(text);
     }
-    _controller.clear();
-    widget.onSubmitted(text);
+    if (mounted) _controller.clear();
   }
 
   @override
@@ -91,7 +99,11 @@ class _FloatingComposerBarState extends State<FloatingComposerBar> {
           ),
           Expanded(
             child: TextField(
+              contextMenuBuilder: arabicMenu,
               controller: _controller,
+              minLines: 1,
+              maxLines: 5,
+              keyboardType: TextInputType.multiline,
               textAlign: TextAlign.center,
               textInputAction: TextInputAction.send,
               onSubmitted: (_) => _submit(),
@@ -112,37 +124,44 @@ class _FloatingComposerBarState extends State<FloatingComposerBar> {
             width: 48,
             height: 48,
             child: Center(
-              child: _hasText
-                  ? Tooltip(
-                      message: 'إرسال',
-                      child: Material(
-                        color: primaryText,
-                        shape: const CircleBorder(),
-                        child: InkWell(
-                          onTap: _submit,
-                          customBorder: const CircleBorder(),
-                          child: Padding(
-                            padding: const EdgeInsets.all(8),
-                            child: Icon(
-                              Icons.arrow_upward_rounded,
-                              size: 18,
-                              color: isDark
-                                  ? AppColors.darkBackground
-                                  : AppColors.lightBackground,
+              child: widget.onStop != null
+                  ? IconButton(
+                      tooltip: 'إيقاف الرد',
+                      onPressed: widget.onStop,
+                      icon: Icon(Icons.stop_circle_rounded,
+                          size: 32, color: primaryText),
+                    )
+                  : _hasText
+                      ? Tooltip(
+                          message: 'إرسال',
+                          child: Material(
+                            color: primaryText,
+                            shape: const CircleBorder(),
+                            child: InkWell(
+                              onTap: _submit,
+                              customBorder: const CircleBorder(),
+                              child: Padding(
+                                padding: const EdgeInsets.all(8),
+                                child: Icon(
+                                  Icons.arrow_upward_rounded,
+                                  size: 18,
+                                  color: isDark
+                                      ? AppColors.darkBackground
+                                      : AppColors.lightBackground,
+                                ),
+                              ),
                             ),
                           ),
+                        )
+                      : IconButton(
+                          tooltip: 'إدخال صوتي',
+                          onPressed: widget.onVoiceTap,
+                          icon: Icon(
+                            Icons.mic_none_rounded,
+                            color: primaryText,
+                            size: 22,
+                          ),
                         ),
-                      ),
-                    )
-                  : IconButton(
-                      tooltip: 'إدخال صوتي',
-                      onPressed: widget.onVoiceTap,
-                      icon: Icon(
-                        Icons.mic_none_rounded,
-                        color: primaryText,
-                        size: 22,
-                      ),
-                    ),
             ),
           ),
         ],

@@ -28,6 +28,7 @@ class VideoSceneChunk {
     this.assignedNodeId,
     this.status = SceneChunkStatus.pending,
     this.driveCheckpointPath = '',
+    this.interrupted = false,
   });
 
   final int sceneIndex;
@@ -36,6 +37,13 @@ class VideoSceneChunk {
   final SceneChunkStatus status;
   final String driveCheckpointPath;
 
+  // Initial pending scenes must never start on a device status update.
+  final bool interrupted;
+  bool get awaitingGpu =>
+      interrupted &&
+      status == SceneChunkStatus.pending &&
+      assignedNodeId == null;
+
   bool get isDone => status == SceneChunkStatus.savedOnDrive;
 
   VideoSceneChunk copyWith({
@@ -43,6 +51,7 @@ class VideoSceneChunk {
     bool clearAssignedNode = false,
     SceneChunkStatus? status,
     String? driveCheckpointPath,
+    bool? interrupted,
   }) {
     return VideoSceneChunk(
       sceneIndex: sceneIndex,
@@ -51,6 +60,8 @@ class VideoSceneChunk {
           clearAssignedNode ? null : (assignedNodeId ?? this.assignedNodeId),
       status: status ?? this.status,
       driveCheckpointPath: driveCheckpointPath ?? this.driveCheckpointPath,
+      interrupted: (status ?? this.status) == SceneChunkStatus.pending &&
+          (interrupted ?? this.interrupted),
     );
   }
 }
@@ -76,8 +87,7 @@ class VideoRenderManifest {
 
   int get completedCount => chunks.where((c) => c.isDone).length;
 
-  double get progress =>
-      chunks.isEmpty ? 0.0 : completedCount / chunks.length;
+  double get progress => chunks.isEmpty ? 0.0 : completedCount / chunks.length;
 
   bool get isReadyForFinalMux =>
       audioPrepared && chunks.isNotEmpty && completedCount == chunks.length;

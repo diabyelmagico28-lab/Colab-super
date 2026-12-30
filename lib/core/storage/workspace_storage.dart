@@ -1,43 +1,63 @@
 import 'package:flutter/material.dart';
 
-/// Swappable local persistence contract (in-memory in Stage 1, persistent DB in Stage 2).
-abstract class WorkspaceStorage {
-  ThemeMode loadThemeMode();
-  void saveThemeMode(ThemeMode mode);
+import '../models/chat_models.dart';
+import '../state/default_workspace_seeds.dart';
 
-  Set<String> loadPinnedModuleIds();
-  void savePinnedModuleIds(Set<String> ids);
+/// Session data only. GPU status, credentials and execution approvals never persist.
+class WorkspaceData {
+  ThemeMode theme = ThemeMode.light;
+  Set<String> pins = {'videoStudio', 'projects', 'gpuSessions'};
+  String project = DefaultWorkspaceSeeds.projects.first.id;
+  String? current;
+  final projects = [...DefaultWorkspaceSeeds.projects];
+  final chats = [...DefaultWorkspaceSeeds.conversations];
+  final threads = <String, List<PreviewMessage>>{};
+  final agent = [...DefaultWorkspaceSeeds.initialAgentMessages];
+  final pinnedChats = <String>{};
 
-  String loadActiveProjectId();
-  void saveActiveProjectId(String projectId);
+  List<PreviewMessage> get messages => threads[current] ?? const [];
+
+  String newId(String prefix) {
+    final base = '$prefix-${DateTime.now().microsecondsSinceEpoch}';
+    var id = base;
+    var suffix = 0;
+    while (chats.any((c) => c.id == id) || projects.any((p) => p.id == id)) {
+      id = '$base-${++suffix}';
+    }
+    return id;
+  }
+
+  List<PreviewMessage> beginTurn(String text) {
+    final id = current ??= newId('chat');
+    final index = chats.indexWhere((c) => c.id == id);
+    chats.insert(
+        0,
+        index < 0
+            ? ConversationPreview(
+                id: id,
+                title: text.split('\n').first.characters.take(55).toString(),
+                projectId: project,
+              )
+            : chats.removeAt(index));
+    return threads.putIfAbsent(id, () => []);
+  }
+
+  Iterable<ConversationPreview> get ordered sync* {
+    yield* chats.where((c) => pinnedChats.contains(c.id));
+    yield* chats.where((c) => !pinnedChats.contains(c.id));
+  }
 }
 
-class InMemoryWorkspaceStorage implements WorkspaceStorage {
-  ThemeMode _themeMode = ThemeMode.light;
-  Set<String> _pinnedIds = {'videoStudio', 'projects', 'gpuSessions'};
-  String _activeProjectId = 'proj-colab-super';
+abstract class WorkspaceStorage {
+  WorkspaceData get data;
+  final error = ValueNotifier<String?>(null);
+  Future<void> save();
+}
+
+class InMemoryWorkspaceStorage extends WorkspaceStorage {
+  @override
+  final data = WorkspaceData();
 
   @override
-  ThemeMode loadThemeMode() => _themeMode;
-
-  @override
-  void saveThemeMode(ThemeMode mode) {
-    _themeMode = mode;
-  }
-
-  @override
-  Set<String> loadPinnedModuleIds() => Set<String>.from(_pinnedIds);
-
-  @override
-  void savePinnedModuleIds(Set<String> ids) {
-    _pinnedIds = Set<String>.from(ids);
-  }
-
-  @override
-  String loadActiveProjectId() => _activeProjectId;
-
-  @override
-  void saveActiveProjectId(String projectId) {
-    _activeProjectId = projectId;
-  }
+  Future<void> save() async {}
 }

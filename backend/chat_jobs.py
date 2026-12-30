@@ -1,0 +1,146 @@
+"""Resumable text snapshots, bound to a server epoch and client-generated ID."""
+import asyncio
+import hashlib
+import json
+import re
+import time
+from collections import deque
+
+from aiohttp import web
+
+from .chat_stream import stream_text
+from .pool import Channel
+
+MAX_BYTES = 36000
+
+
+def validate(data):
+    if set(data) != {"epoch", "provider", "model", "messages"}:
+        raise web.HTTPBadRequest()
+    messages = data["messages"]
+    if not isinstance(messages, list) or not 1 <= len(messages) <= 21 or len(messages) % 2 == 0:
+        raise web.HTTPBadRequest()
+    size = 0
+    for i, m in enumerate(messages):
+        if (not isinstance(m, dict) or set(m) != {"role", "content"}
+                or m["role"] != ("assistant" if i % 2 else "user")
+                or not isinstance(m["content"], str) or not m["content"].strip()):
+            raise web.HTTPBadRequest()
+        size += len(m["content"].encode())
+    if size > MAX_BYTES:
+        raise web.HTTPBadRequest()
+    if not isinstance(data["provider"], str) or not isinstance(data["model"], str):
+        raise web.HTTPBadRequest()
+
+
+class Job(Channel):
+    def __init__(self, key, fingerprint):
+        super().__init__(key)
+        self.events = deque(maxlen=1)
+        self.fingerprint = fingerprint
+        self.text = ""
+        self.task = None
+        self.finished = None
+        self.emit("streaming")
+
+    def emit(self, status):
+        if self.finished is not None:
+            return
+        if status != "streaming":
+            self.finished = time.monotonic()
+        self.publish({"status": status, "text": self.text})
+
+
+class ChatJobs:
+    def __init__(self, pool, providers, locks, enabled):
+        self.pool, self.providers, self.locks = pool, providers, locks
+        self.enabled = enabled
+        self.jobs = {}
+
+    def describe(self, provider):
+        return dict(provider.state(), streaming=True,
+                    generationEnabled=self.enabled or provider.kind == "ollama",
+                    maxInputBytes=MAX_BYTES)
+
+    def prune(self):
+        for key, job in list(self.jobs.items()):
+            if job.finished is not None and time.monotonic() - job.finished > 900:
+                del self.jobs[key]
+
+    async def close(self):
+        tasks = [j.task for j in self.jobs.values() if j.task and not j.task.done()]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    def submit(self, key, data, client, stop=False):
+        if not re.fullmatch(r"chat-[a-f0-9]{32}", key):
+            raise web.HTTPBadRequest()
+        if data.get("epoch") != self.pool.epoch:
+            raise web.HTTPConflict()
+        self.prune()
+        old = self.jobs.get(key)
+        if not old and len(self.jobs) >= 256:
+            raise web.HTTPTooManyRequests()
+        if stop:
+            # Cancellation can arrive before a delayed original POST.
+            job = old or Job(key, None)
+            self.jobs[key] = job
+            if job.finished is None:
+                job.emit("stopped")
+                if job.task:
+                    job.task.cancel()
+            return job
+        validate(data)
+        digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).digest()
+        if old:
+            if old.fingerprint not in (None, digest):
+                raise web.HTTPConflict()
+            return old
+        provider = self.providers.get(data["provider"])
+        if not provider or not provider.verified or provider.model != data["model"]:
+            raise web.HTTPConflict()
+        if not self.describe(provider)["generationEnabled"]:
+            raise web.HTTPForbidden()
+        job = self.jobs[key] = Job(key, digest)
+        job.task = asyncio.create_task(self.run(job, provider, client, data["messages"]))
+        return job
+
+    async def run(self, job, provider, client, messages):
+        lease = None
+        try:
+            lock = self.locks[provider.kind]
+            if lock.locked():
+                job.emit("busy")
+                return
+            async with lock:
+                if provider.kind == "ollama" and self.pool.cards:
+                    # Ollama chooses placement itself. Guard all reported devices.
+                    try:
+                        lease = self.pool.acquire(list(self.pool.cards), duration=200)
+                    except RuntimeError:
+                        job.emit("busy")
+                        return
+                last = 0
+                async with asyncio.timeout(185):
+                    async for text in stream_text(provider, client, messages):
+                        if lease and lease not in self.pool.claims:
+                            raise RuntimeError("device lost")
+                        if len(job.text) + len(text) > 64000:
+                            raise ValueError("output limit")
+                        job.text += text
+                        now = time.monotonic()
+                        if now - last >= 0.05:
+                            job.emit("streaming")
+                            last = now
+                job.emit("done" if job.text.strip() else "failed")
+        except asyncio.CancelledError:
+            job.emit("stopped")
+            raise
+        except Exception:
+            # Never pass upstream credentials, request bodies or errors to clients.
+            job.emit("failed")
+        finally:
+            if lease:
+                self.pool.release(lease)
+            self.pool.publish(provider.kind, self.describe(provider))

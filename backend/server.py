@@ -1,0 +1,221 @@
+"""Authenticated, single-worker HTTP and WebSocket API for Colab Super."""
+import argparse
+import asyncio
+import contextlib
+import os
+import re
+import secrets
+
+from aiohttp import ClientSession, web
+
+from .chat_jobs import ChatJobs
+from .pool import Pool, discover
+from .providers import Provider, ProviderError
+
+
+def create_app(host, token, *, probe=discover, providers=None, allow_generation=False):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", host):
+        raise ValueError("Set COLAB_HOST_ID to a stable unique host name")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token):
+        raise ValueError("Set COLAB_TOKEN to a random URL-safe secret (32+ characters)")
+    pool = Pool(host)
+    providers = Provider.configured() if providers is None else providers
+    locks = {name: asyncio.Lock() for name in providers}
+    jobs = ChatJobs(pool, providers, locks, allow_generation)
+    sockets = set()
+    client = None
+
+    @web.middleware
+    async def authenticate(request, handler):
+        supplied = request.headers.get("Authorization", "").encode()
+        if not secrets.compare_digest(supplied, ("Bearer " + token).encode()):
+            raise web.HTTPUnauthorized()
+        if request.headers.get("Origin"):
+            raise web.HTTPForbidden()
+        return await handler(request)
+
+    app = web.Application(middlewares=[authenticate], client_max_size=65536)
+
+    async def measure():
+        try:
+            cards = await probe()
+        except (OSError, TimeoutError, ValueError):
+            cards = None
+        pool.update(cards)
+
+    async def monitor():
+        while True:
+            await asyncio.sleep(3)
+            jobs.prune()
+            await measure()
+
+    async def lifecycle(_):
+        nonlocal client
+        await measure()
+        for name, provider in providers.items():
+            pool.publish(name, jobs.describe(provider))
+        async with ClientSession() as client:
+            task = asyncio.create_task(monitor())
+            try:
+                yield
+            finally:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+
+    async def shutdown(_):
+        await jobs.close()
+        for socket in tuple(sockets):
+            await socket.close(code=1001)
+
+    app.cleanup_ctx.append(lifecycle)
+    app.on_shutdown.append(shutdown)
+
+    def reply(**data):
+        return web.json_response(data, headers={"Cache-Control": "no-store"})
+
+    async def inventory(_):
+        return reply(hostGroupId=host, epoch=pool.epoch, probeOk=pool.probe_ok,
+                     channels={k: v.events[-1] for k, v in pool.channels.items()})
+
+    async def events(request):
+        key = request.match_info["key"]
+        channel = pool.channels.get(key) or jobs.jobs.get(key)
+        if channel is None:
+            raise web.HTTPNotFound()
+        raw = request.query.get("lastEventId", "0")
+        if not re.fullmatch(r"[0-9]{1,18}", raw):
+            raise web.HTTPBadRequest()
+        cursor = int(raw)
+        reset = request.query.get("epoch") != pool.epoch
+        packet = dict(epoch=pool.epoch, **channel.read(cursor, reset))
+        if request.path.endswith("/events"):
+            return reply(**packet)
+        ws = web.WebSocketResponse(heartbeat=10, max_msg_size=4096)
+        await ws.prepare(request)
+        sockets.add(ws)
+
+        async def drain():
+            async for _ in ws:
+                await ws.close(code=1008)
+            return
+
+        reader = asyncio.create_task(drain())
+        try:
+            while not ws.closed:
+                changed = channel.changed
+                if packet["events"]:
+                    cursor = packet["events"][-1]["id"]
+                try:
+                    await ws.send_json(packet)
+                except ConnectionError:
+                    # A peer can vanish between the state change and the write.
+                    # The channel retains its event for lastEventId recovery.
+                    break
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(changed.wait(), 3)
+                packet = dict(epoch=pool.epoch, **channel.read(cursor))
+        finally:
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+            sockets.discard(ws)
+        return ws
+
+    async def body(request):
+        if request.content_type != "application/json":
+            raise web.HTTPUnsupportedMediaType()
+        try:
+            data = await request.json()
+        except ValueError:
+            raise web.HTTPBadRequest()
+        if not isinstance(data, dict):
+            raise web.HTTPBadRequest()
+        return data
+
+    async def reserve(request):
+        data = await body(request)
+        ids = data.get("devices")
+        if not isinstance(ids, list) or not ids or len(ids) > 64 or any(
+                type(i) is not int or i < 0 for i in ids):
+            raise web.HTTPBadRequest()
+        try:
+            ticket = pool.acquire(ids)
+        except ValueError:
+            raise web.HTTPBadRequest()
+        except RuntimeError:
+            raise web.HTTPConflict()
+        return reply(ticket=ticket, ttlSeconds=60)
+
+    async def release(request):
+        ticket = (await body(request)).get("ticket")
+        if not isinstance(ticket, str) or not ticket:
+            raise web.HTTPBadRequest()
+        pool.release(ticket)
+        return reply(released=True)
+
+    async def cloud(request):
+        name = request.match_info["name"]
+        provider = providers.get(name)
+        if provider is None:
+            raise web.HTTPNotFound()
+        if locks[name].locked():
+            raise web.HTTPConflict()
+        async with locks[name]:
+            try:
+                if request.path.endswith("/verify"):
+                    await provider.verify(client)
+                    return reply(**provider.state())
+                if not allow_generation:
+                    raise web.HTTPForbidden()
+                prompt = (await body(request)).get("prompt")
+                if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 12000:
+                    raise web.HTTPBadRequest()
+                return reply(text=await provider.generate(client, prompt))
+            except ProviderError:
+                return web.json_response({"error": "provider_unavailable"}, status=502)
+            finally:
+                pool.publish(name, jobs.describe(provider))
+
+    async def chat(request):
+        job = jobs.submit(request.match_info["key"], await body(request), client,
+                          stop=request.path.endswith("/stop"))
+        return reply(epoch=pool.epoch, **job.read(0, reset=True))
+
+    app.router.add_post("/v1/chat/{key}/start", chat)
+    app.router.add_post("/v1/chat/{key}/stop", chat)
+    app.router.add_get("/v1/sessions", inventory)
+    app.router.add_get("/v1/{key}/events", events)
+    app.router.add_get("/v1/{key}/ws", events)
+    app.router.add_post("/v1/reserve", reserve)
+    app.router.add_post("/v1/release", release)
+    app.router.add_post("/v1/providers/{name}/verify", cloud)
+    app.router.add_post("/v1/providers/{name}/generate", cloud)
+    return app
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(
+        description="Colab Super • سيرفر واحد لكل جهاز",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""من جذر المشروع
+  python3 -m pip install -r backend/requirements.txt
+  export COLAB_HOST_ID=server-a
+  export COLAB_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+  python3 -m backend.server
+
+يعمل على 127.0.0.1 والمنفذ PORT أو 8787. استخدم عنوان HTTPS موثوقًا يدعم
+WebSocket لربط الهاتف. أدخل رمز الاتصال في جلسات GPU واحفظه في مكان خاص.
+استخدم اسمًا ثابتًا ومختلفًا لكل جهاز. لا تشغّل أكثر من نسخة لنفس الكروت.
+تُكتشف الكروت عن طريق nvidia-smi. الحجز داخل هذا السيرفر فقط.
+
+إعداد الخدمات اختياري على السيرفر
+  OLLAMA_MODEL  (نموذج مثبت محليًا على منفذ 11434)
+  GEMINI_API_KEY + GEMINI_MODEL
+  OPENROUTER_API_KEY + OPENROUTER_MODEL
+استخدم معرّف نموذج صريحًا. التوليد الخارجي مغلق افتراضيًا وقد يستهلك رصيدًا
+عند التفعيل الصريح عبر COLAB_ALLOW_GENERATION=1. لا تضع المفاتيح داخل المشروع.""")
+    parser.parse_args()
+    server = create_app(os.getenv("COLAB_HOST_ID", ""), os.getenv("COLAB_TOKEN", ""),
+                        allow_generation=os.getenv("COLAB_ALLOW_GENERATION") == "1")
+    web.run_app(server, host="127.0.0.1", port=int(os.getenv("PORT", "8787")),
+                access_log=None)

@@ -7,7 +7,8 @@ import '../core/theme/app_theme.dart';
 import '../features/shell/presentation/workspace_shell.dart';
 
 class ColabSuperApp extends StatefulWidget {
-  const ColabSuperApp({super.key});
+  const ColabSuperApp({super.key, this.storage});
+  final WorkspaceStorage? storage;
 
   @override
   State<ColabSuperApp> createState() => _ColabSuperAppState();
@@ -20,7 +21,7 @@ class _ColabSuperAppState extends State<ColabSuperApp> {
   void initState() {
     super.initState();
     _coordinator = WorkspaceCoordinator(
-      storage: InMemoryWorkspaceStorage(),
+      storage: widget.storage ?? InMemoryWorkspaceStorage(),
     );
   }
 

@@ -51,6 +51,9 @@ class ModelShardingCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (coordinator.sessions.active)
+            const Text(
+                'معاينة توزيع الذاكرة فقط. لا يتم تحميل النموذج على السيرفر.'),
           Row(
             children: [
               const Icon(
@@ -150,7 +153,9 @@ class ModelShardingCard extends StatelessWidget {
             label: Text(
               plan.isActive
                   ? 'إيقاف التقسيم وتحرير الكروت'
-                  : 'تفعيل تقسيم النموذج على الكروت النشطة',
+                  : coordinator.sessions.active
+                      ? 'معاينة خطة التقسيم'
+                      : 'تفعيل تقسيم النموذج على الكروت النشطة',
             ),
           ),
         ],

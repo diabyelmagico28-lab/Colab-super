@@ -1,4 +1,14 @@
 /// Chat and Project workspace models shared between Home Chat, Sidebar, and Projects.
+enum ReplyStatus {
+  preview,
+  streaming,
+  done,
+  stopped,
+  failed,
+  busy,
+  interrupted
+}
+
 class PreviewMessage {
   const PreviewMessage({
     required this.id,
@@ -6,6 +16,8 @@ class PreviewMessage {
     required this.isUser,
     this.timestampLabel,
     this.sourceNodeLabel,
+    this.replyStatus = ReplyStatus.preview,
+    this.modelKey,
   });
 
   final String id;
@@ -13,6 +25,8 @@ class PreviewMessage {
   final bool isUser;
   final String? timestampLabel;
   final String? sourceNodeLabel;
+  final ReplyStatus replyStatus;
+  final String? modelKey;
 }
 
 class ProjectSpace {

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/widgets/message_body.dart';
 
 import '../../../core/models/agent_models.dart';
 import '../../../core/models/chat_models.dart';
@@ -120,9 +121,10 @@ class AgentChatView extends StatelessWidget {
           child: ListView.builder(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
             physics: const BouncingScrollPhysics(),
+            reverse: true,
             itemCount: messages.length,
             itemBuilder: (context, index) {
-              final msg = messages[index];
+              final msg = messages[messages.length - 1 - index];
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -156,7 +158,7 @@ class AgentChatView extends StatelessWidget {
                         border:
                             msg.isUser ? null : Border.all(color: borderColor),
                       ),
-                      child: Text(
+                      child: MessageBody(
                         msg.text,
                         style: TextStyle(
                           fontSize: 15,

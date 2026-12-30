@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/widgets/arabic_menu.dart';
 
 import '../../../core/models/workspace_section.dart';
 import '../../../core/theme/app_colors.dart';
@@ -176,6 +177,7 @@ class _MoreGridViewState extends State<MoreGridView> {
               Icon(Icons.search_rounded, color: primaryText, size: 22),
               Expanded(
                 child: TextField(
+                  contextMenuBuilder: arabicMenu,
                   controller: _searchController,
                   textAlign: TextAlign.center,
                   onChanged: (value) {

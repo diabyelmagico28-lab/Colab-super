@@ -11,26 +11,55 @@ import '../models/workspace_section.dart';
 import '../storage/workspace_storage.dart';
 import 'default_workspace_seeds.dart';
 import 'multi_gpu_pool.dart';
+import 'live_pool.dart';
+import 'live_chat.dart';
+import '../runtime/runtime_sessions.dart';
 
 /// Single source of truth connecting Chat, Multi-GPU Pool, Sharded LLMs, Video, and Agent.
 class WorkspaceCoordinator extends ChangeNotifier {
   WorkspaceCoordinator({
     required WorkspaceStorage storage,
-  }) : _storage = storage {
-    _themeMode = _storage.loadThemeMode();
-    _pinnedModuleIds = _storage.loadPinnedModuleIds();
-    _activeProjectId = _storage.loadActiveProjectId();
-  }
+    VideoRenderManifest initialManifest =
+        DefaultWorkspaceSeeds.sampleVideoManifest,
+  })  : _storage = storage,
+        _videoManifest = initialManifest;
 
   final WorkspaceStorage _storage;
+  WorkspaceData get _data => _storage.data;
+  ValueNotifier<String?> get storageError => _storage.error;
+  Future<void> retrySave() => _storage.save();
 
-  late ThemeMode _themeMode;
-  late Set<String> _pinnedModuleIds;
-  late String _activeProjectId;
+  void _changed() {
+    _storage.save();
+    notifyListeners();
+  }
+
   int _currentTab = 0;
 
   final ResilientTransportConfig transportConfig =
       const ResilientTransportConfig();
+
+  late final sessions = RuntimeSessions(_syncDevices, transportConfig);
+
+  late final chat = LiveChat(sessions, _data, _changed, notifyListeners,
+      () => _gpuPool.chatBlockedHosts(shardedLockedNodeIds, _videoManifest));
+
+  void _syncDevices() {
+    final (pool, plan, manifest) =
+        reconcilePool(sessions, _gpuPool, _activeShardPlan, _videoManifest);
+    _gpuPool = pool;
+    _activeShardPlan = plan;
+    _videoManifest = manifest;
+    chat.syncConnections();
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    chat.dispose();
+    sessions.dispose();
+    super.dispose();
+  }
 
   MultiGpuPool _gpuPool =
       const MultiGpuPool(DefaultWorkspaceSeeds.initialNodes);
@@ -39,8 +68,7 @@ class WorkspaceCoordinator extends ChangeNotifier {
       DefaultWorkspaceSeeds.shardedModelPresets.first;
   ModelShardPlan? _activeShardPlan;
 
-  VideoRenderManifest _videoManifest =
-      DefaultWorkspaceSeeds.sampleVideoManifest;
+  VideoRenderManifest _videoManifest;
 
   HybridAgentConfig _agentConfig = const HybridAgentConfig(
     plannerNodeId: 'cloud-gemini',
@@ -48,34 +76,30 @@ class WorkspaceCoordinator extends ChangeNotifier {
     executionMode: AgentExecutionMode.reviewReadOnly,
   );
 
-  final List<PreviewMessage> _homeMessages = [];
-  final List<PreviewMessage> _agentMessages =
-      List<PreviewMessage>.from(DefaultWorkspaceSeeds.initialAgentMessages);
-
   List<BrowserSessionProfile> get browserProfiles =>
       DefaultWorkspaceSeeds.browserProfiles;
   List<ShardedModelSpec> get shardedModelPresets =>
       DefaultWorkspaceSeeds.shardedModelPresets;
-  List<ProjectSpace> get projects => DefaultWorkspaceSeeds.projects;
+  List<ProjectSpace> get projects => List.unmodifiable(_data.projects);
   List<ConversationPreview> get conversations =>
-      DefaultWorkspaceSeeds.conversations;
+      List.unmodifiable(_data.ordered);
 
-  ThemeMode get themeMode => _themeMode;
-  bool get isDarkMode => _themeMode == ThemeMode.dark;
+  ThemeMode get themeMode => _data.theme;
+  bool get isDarkMode => _data.theme == ThemeMode.dark;
   int get currentTab => _currentTab;
   MultiGpuPool get gpuPool => _gpuPool;
   ShardedModelSpec get selectedShardedModel => _selectedShardedModel;
   ModelShardPlan? get activeShardPlan => _activeShardPlan;
   VideoRenderManifest get videoManifest => _videoManifest;
   HybridAgentConfig get agentConfig => _agentConfig;
-  List<PreviewMessage> get homeMessages => List.unmodifiable(_homeMessages);
-  List<PreviewMessage> get agentMessages => List.unmodifiable(_agentMessages);
-  Set<String> get pinnedModuleIds => Set.unmodifiable(_pinnedModuleIds);
-  String get activeProjectId => _activeProjectId;
+  List<PreviewMessage> get homeMessages => chat.visibleMessages;
+  List<PreviewMessage> get agentMessages => List.unmodifiable(_data.agent);
+  Set<String> get pinnedModuleIds => Set.unmodifiable(_data.pins);
+  String get activeProjectId => _data.project;
 
   ProjectSpace get activeProject {
     for (final p in projects) {
-      if (p.id == _activeProjectId) {
+      if (p.id == _data.project) {
         return p;
       }
     }
@@ -83,12 +107,61 @@ class WorkspaceCoordinator extends ChangeNotifier {
   }
 
   void setActiveProject(String projectId) {
-    if (_activeProjectId == projectId) {
+    if (_data.project == projectId || !projects.any((p) => p.id == projectId)) {
       return;
     }
-    _activeProjectId = projectId;
-    _storage.saveActiveProjectId(projectId);
-    notifyListeners();
+    _data.project = projectId;
+    _data.current = null;
+    _changed();
+  }
+
+  int _draftRevision = 0;
+  int get draftRevision => _draftRevision;
+  String? get currentChatId => _data.current;
+  bool isPinned(String id) => _data.pinnedChats.contains(id);
+  List<PreviewMessage> history(String id) =>
+      List.unmodifiable(_data.threads[id] ?? const <PreviewMessage>[]);
+
+  void toggleChatPin(String id) {
+    if (!_data.chats.any((c) => c.id == id)) return;
+    if (!_data.pinnedChats.remove(id)) _data.pinnedChats.add(id);
+    _changed();
+  }
+
+  void openChat(ConversationPreview chat) {
+    if (!_data.chats.contains(chat)) return;
+    _data.current = chat.id;
+    _data.project = chat.projectId!;
+    _currentTab = 0;
+    _changed();
+  }
+
+  bool saveProject(String name, String description, {ProjectSpace? original}) {
+    name = name.trim();
+    if (name.isEmpty ||
+        projects.any((p) =>
+            p.id != original?.id &&
+            p.name.toLowerCase() == name.toLowerCase())) {
+      return false;
+    }
+    final project = ProjectSpace(
+      id: original?.id ?? _data.newId('project'),
+      name: name,
+      description: description.trim(),
+      repoSlug: original?.repoSlug ?? '',
+      linkedDriveFolder: original?.linkedDriveFolder ?? '',
+    );
+    if (original == null) {
+      _data.projects.add(project);
+      _data.project = project.id;
+      _data.current = null;
+    } else {
+      final index = _data.projects.indexOf(original);
+      if (index < 0) return false;
+      _data.projects[index] = project;
+    }
+    _changed();
+    return true;
   }
 
   void selectAgentTemplate(AppTemplateTarget target) {
@@ -112,7 +185,7 @@ class WorkspaceCoordinator extends ChangeNotifier {
 
   List<WorkspaceModuleItem> get pinnedModules {
     return WorkspaceRegistry.modules
-        .where((m) => _pinnedModuleIds.contains(m.id.name))
+        .where((m) => _data.pins.contains(m.id.name))
         .toList(growable: false);
   }
 
@@ -143,23 +216,35 @@ class WorkspaceCoordinator extends ChangeNotifier {
   }
 
   void toggleTheme() {
-    _themeMode =
-        _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
-    _storage.saveThemeMode(_themeMode);
-    notifyListeners();
+    _data.theme =
+        _data.theme == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+    _changed();
   }
 
   bool togglePinModule(WorkspaceModuleItem module) {
     final key = module.id.name;
-    final added = !_pinnedModuleIds.contains(key);
+    final added = !_data.pins.contains(key);
     if (added) {
-      _pinnedModuleIds.add(key);
+      _data.pins.add(key);
     } else {
-      _pinnedModuleIds.remove(key);
+      _data.pins.remove(key);
     }
-    _storage.savePinnedModuleIds(_pinnedModuleIds);
-    notifyListeners();
+    _changed();
     return added;
+  }
+
+  void _moveScenesFrom(String nodeId) {
+    _videoManifest = _gpuPool.failoverDisconnectedNode(
+      manifest: _videoManifest,
+      failedNodeId: nodeId,
+      lockedNodeIds: shardedLockedNodeIds,
+    );
+  }
+
+  void _poolChanged() {
+    _videoManifest = _gpuPool.resumeInterrupted(_videoManifest,
+        lockedNodeIds: shardedLockedNodeIds);
+    notifyListeners();
   }
 
   void selectShardedModelPreset(ShardedModelSpec model) {
@@ -168,21 +253,21 @@ class WorkspaceCoordinator extends ChangeNotifier {
         _activeShardPlan!.model.modelId != model.modelId) {
       _activeShardPlan = null;
     }
-    notifyListeners();
+    _poolChanged();
   }
 
   /// Activates or releases large-model sharding, automatically protecting VRAM from video jobs.
   bool toggleActivateShardedModel() {
     if (_activeShardPlan != null && _activeShardPlan!.isActive) {
       _activeShardPlan = null;
-      notifyListeners();
+      _poolChanged();
       return false;
     }
 
     final plan = _gpuPool.buildModelShardPlan(_selectedShardedModel);
     if (!plan.fitsInCluster) {
       _activeShardPlan = plan.copyWith(isActive: false);
-      notifyListeners();
+      _poolChanged();
       return false;
     }
 
@@ -190,23 +275,19 @@ class WorkspaceCoordinator extends ChangeNotifier {
     _activeShardPlan = activated;
 
     for (final lockedId in activated.lockedNodeIds) {
-      _videoManifest = _gpuPool.failoverDisconnectedNode(
-        manifest: _videoManifest,
-        failedNodeId: lockedId,
-        lockedNodeIds: activated.lockedNodeIds,
-      );
+      _moveScenesFrom(lockedId);
     }
-    notifyListeners();
+    _poolChanged();
     return true;
   }
 
   void toggleNodePreviewOnline(String nodeId) {
+    if (sessions.active) return;
     final node = _gpuPool.findById(nodeId);
     if (node == null) {
       return;
     }
-    final nextStatus =
-        node.isReachable ? NodeStatus.offline : NodeStatus.ready;
+    final nextStatus = node.isReachable ? NodeStatus.offline : NodeStatus.ready;
     _gpuPool = _gpuPool.updateNode(node.copyWith(status: nextStatus));
 
     if (nextStatus == NodeStatus.offline) {
@@ -220,18 +301,14 @@ class WorkspaceCoordinator extends ChangeNotifier {
           ],
         );
       }
-      _videoManifest = _gpuPool.failoverDisconnectedNode(
-        manifest: _videoManifest,
-        failedNodeId: nodeId,
-        lockedNodeIds: shardedLockedNodeIds,
-      );
+      _moveScenesFrom(nodeId);
     }
-    notifyListeners();
+    _poolChanged();
   }
 
   void cycleNodeRole(String nodeId) {
     final node = _gpuPool.findById(nodeId);
-    if (node == null || node.isCloudApi) {
+    if (node == null || node.isModelService) {
       return;
     }
     const roles = [
@@ -254,13 +331,9 @@ class WorkspaceCoordinator extends ChangeNotifier {
       );
     }
     if (nextRole == GpuNodeRole.chatAndAgent) {
-      _videoManifest = _gpuPool.failoverDisconnectedNode(
-        manifest: _videoManifest,
-        failedNodeId: nodeId,
-        lockedNodeIds: shardedLockedNodeIds,
-      );
+      _moveScenesFrom(nodeId);
     }
-    notifyListeners();
+    _poolChanged();
   }
 
   void simulateParallelVideoDistribution() {
@@ -281,49 +354,37 @@ class WorkspaceCoordinator extends ChangeNotifier {
   }
 
   void startNewHomeChat() {
-    _homeMessages.clear();
+    chat.resetDraftChoice();
+    _draftRevision++;
+    _data.current = null;
     _currentTab = 0;
-    notifyListeners();
+    _changed();
   }
 
   void sendHomePreviewMessage(String text) {
+    if (text.trim().isEmpty || chat.running) return;
+
     final routeNode = _gpuPool.pickNodeForChat(
       activeShardPlan: _activeShardPlan,
     );
-    final shardedLabel =
-        (_activeShardPlan != null && _activeShardPlan!.isActive)
-            ? '${_activeShardPlan!.model.displayName} (مقسّم على ${_activeShardPlan!.totalPhysicalGpus} GPU)'
-            : null;
+    final shardedLabel = (_activeShardPlan != null &&
+            _activeShardPlan!.isActive)
+        ? '${_activeShardPlan!.model.displayName} (مقسّم على ${_activeShardPlan!.totalPhysicalGpus} GPU)'
+        : null;
     final routeLabel =
         shardedLabel ?? routeNode?.label ?? 'معاينة محلية (بدون سيرفر)';
 
-    _homeMessages.add(
-      PreviewMessage(
-        id: 'u-${_homeMessages.length}',
-        text: text,
-        isUser: true,
-      ),
-    );
-    _homeMessages.add(
-      PreviewMessage(
-        id: 'a-${_homeMessages.length}',
-        text:
-            'مسار التوجيه الحالي: $routeLabel.\nفي المرحلة 3 سيصل الرد الحي عبر WebSocket أو Polling قابل للاستكمال.',
-        isUser: false,
-        sourceNodeLabel: routeLabel,
-      ),
-    );
-    notifyListeners();
+    chat.preview(text, routeLabel);
   }
 
   void sendAgentPreviewMessage(String text) {
-    _agentMessages.add(
+    _data.agent.add(
       PreviewMessage(
-        id: 'au-${_agentMessages.length}',
+        id: 'au-${_data.agent.length}',
         text: text,
         isUser: true,
       ),
     );
-    notifyListeners();
+    _changed();
   }
 }

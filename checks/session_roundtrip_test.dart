@@ -1,0 +1,113 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:colab_super/core/models/model_sharding.dart';
+import 'package:colab_super/core/models/runtime_connection.dart';
+import 'package:colab_super/core/models/transport_contract.dart';
+import 'package:colab_super/core/runtime/session_transport.dart';
+import 'package:colab_super/core/state/workspace_coordinator.dart';
+import 'package:colab_super/core/storage/workspace_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Future<void> until(bool Function() ready, String label) async {
+  for (var i = 0; i < 120; i++) {
+    if (ready()) return;
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+  fail(label);
+}
+
+void main() {
+  test(
+      'Flutter coordinator and Python server: independent sockets, busy guard, resume and HTTP fallback',
+      () async {
+    final process =
+        await Process.start('python3', ['-m', 'backend.tests.fixture']);
+    final errors = process.stderr.transform(utf8.decoder).join();
+    addTearDown(() async {
+      process.kill();
+      await process.exitCode;
+      expect(await errors, isNot(contains('Traceback')));
+    });
+
+    final parts = (await process.stdout
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .first)
+        .split(' ');
+    final token = parts.first;
+    final c = WorkspaceCoordinator(storage: InMemoryWorkspaceStorage());
+    addTearDown(c.dispose);
+    final sessions = c.sessions;
+    await sessions.connect(parts[1], token);
+    const first = 'dual:gpu-0', second = 'dual:gpu-1', third = 'remote:gpu-0';
+    await until(
+        () =>
+            sessions.mode(first) == TransportMode.webSocket &&
+            sessions.mode(second) == TransportMode.webSocket,
+        'two sockets');
+    expect(c.gpuPool.totalOnlinePhysicalGpus, 2);
+    expect(c.currentShardPlanPreview.topology,
+        ShardingTopology.sameHostSplitConnections);
+    expect(c.toggleActivateShardedModel(), isTrue);
+    await expectLater(sessions.connect(parts[3], token), throwsFormatException);
+    expect(c.gpuPool.nodes.length, 2);
+    sessions.toggle(first);
+    expect(c.activeShardPlan?.isDegraded, isTrue);
+    expect(c.gpuPool.pickNodeForChat()?.id, second);
+    final api = SessionApi(parts[1], token);
+    addTearDown(api.close);
+    final lease = await api.request('reserve', body: {
+      'devices': [0, 1]
+    });
+    await until(() => c.gpuPool.findById(second)?.status == NodeStatus.busy,
+        'busy card');
+    expect(c.gpuPool.availableVideoRenderNodes(), isEmpty);
+    expect(c.gpuPool.totalOnlineUsableVramGb, 0);
+    expect(sessions.lastEventId(first), 1);
+    await api.request('release', body: {'ticket': lease['ticket']});
+    sessions.toggle(first);
+    await until(
+        () =>
+            sessions.lastEventId(first) == 3 &&
+            sessions.lastEventId(second) == 3,
+        'missed busy/ready replay');
+    expect(c.gpuPool.onlineGpuNodes.length, 2);
+    await sessions.reserve('dual', [0, 1]);
+    await until(
+        () =>
+            c.gpuPool.onlineGpuNodes.every((n) => n.status == NodeStatus.busy),
+        'manual reservation');
+    expect(sessions.reserved('dual'), isTrue);
+    await sessions.release('dual');
+    await until(() => c.gpuPool.onlineGpuNodes.every((n) => n.isIdleReady),
+        'manual release');
+    await sessions.connect(parts[2], token);
+    await until(
+        () => sessions.mode(third) == TransportMode.webSocket, 'remote socket');
+    await sessions.reserve('remote', [0]);
+    await until(
+        () =>
+            sessions.mode(third) == TransportMode.resumablePolling &&
+            sessions.lastEventId(third) == 2 &&
+            c.gpuPool.findById(third)?.status == NodeStatus.busy,
+        'polling after unexpected socket loss');
+    await sessions.release('remote');
+    await until(
+        () =>
+            sessions.lastEventId(third) == 3 &&
+            c.gpuPool.findById(third)?.isIdleReady == true,
+        'polling release');
+    c.selectShardedModelPreset(
+        c.shardedModelPresets.firstWhere((m) => m.parameterBillions == 70));
+    expect(c.currentShardPlanPreview.topology,
+        ShardingTopology.crossNodeRpcPipeline);
+    c.simulateParallelVideoDistribution();
+    sessions.disconnect('dual');
+    expect(
+        c.videoManifest.chunks.every((m) => m.assignedNodeId == third), isTrue);
+    sessions.disconnect('remote');
+    expect(c.gpuPool.totalOnlinePhysicalGpus, 0);
+    expect(sessions.active, isFalse);
+  });
+}

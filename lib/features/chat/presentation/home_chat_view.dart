@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import '../../../core/state/workspace_coordinator.dart';
+import 'chat_model_sheet.dart';
+import 'chat_reply.dart';
 
 import '../../../core/models/chat_models.dart';
 import '../../../core/theme/app_colors.dart';
@@ -9,6 +12,7 @@ import '../../../core/widgets/floating_composer_bar.dart';
 class HomeChatView extends StatelessWidget {
   const HomeChatView({
     super.key,
+    required this.workspace,
     required this.messages,
     required this.activeGpuCount,
     required this.onOpenMenu,
@@ -17,6 +21,7 @@ class HomeChatView extends StatelessWidget {
     required this.onQuickNotice,
   });
 
+  final WorkspaceCoordinator workspace;
   final List<PreviewMessage> messages;
   final int activeGpuCount;
   final VoidCallback onOpenMenu;
@@ -26,6 +31,14 @@ class HomeChatView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chat = workspace.chat;
+    void chooseModel() => showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        builder: (_) => ChatModelSheet(chat, onOpenGpuHub, workspace));
+    final title = chat.running
+        ? messages.last.sourceNodeLabel
+        : chat.route?.label ?? (chat.isLive ? 'اختيار نموذج' : null);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primaryText =
         isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
@@ -53,7 +66,7 @@ class HomeChatView extends StatelessWidget {
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
-                    onTap: onOpenGpuHub,
+                    onTap: chooseModel,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
@@ -65,16 +78,19 @@ class HomeChatView extends StatelessWidget {
                           Icon(
                             Icons.circle,
                             size: 8,
-                            color: activeGpuCount > 0
+                            color: chat.running ||
+                                    chat.route != null ||
+                                    activeGpuCount > 0
                                 ? AppColors.statusGreen
                                 : secondaryText,
                           ),
                           const SizedBox(width: 6),
                           Flexible(
                             child: Text(
-                              activeGpuCount == 0
-                                  ? 'Colab Super'
-                                  : '$activeGpuCount GPU متصل',
+                              title ??
+                                  (activeGpuCount == 0
+                                      ? 'Colab Super'
+                                      : '$activeGpuCount GPU متصل'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -138,9 +154,10 @@ class HomeChatView extends StatelessWidget {
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                   physics: const BouncingScrollPhysics(),
+                  reverse: true,
                   itemCount: messages.length,
                   itemBuilder: (context, index) {
-                    final msg = messages[index];
+                    final msg = messages[messages.length - 1 - index];
                     return Align(
                       alignment: msg.isUser
                           ? AlignmentDirectional.centerStart
@@ -160,14 +177,18 @@ class HomeChatView extends StatelessWidget {
                               ? null
                               : Border.all(color: borderColor),
                         ),
-                        child: Text(
-                          msg.text,
-                          style: TextStyle(
-                            fontSize: 15,
-                            height: 1.5,
+                        child: ChatReply(msg,
                             color: primaryText,
-                          ),
-                        ),
+                            note: index == 0 ? chat.note : null,
+                            retry: index == 0 && chat.canRetry
+                                ? () {
+                                    final error = chat.retry();
+                                    if (error != null) {
+                                      onQuickNotice(error);
+                                      chooseModel();
+                                    }
+                                  }
+                                : null),
                       ),
                     );
                   },
@@ -175,6 +196,18 @@ class HomeChatView extends StatelessWidget {
         ),
         FloatingComposerBar(
           hintText: 'اسأل عن أي شيء',
+          onStop: chat.running ? chat.stop : null,
+          onSubmitChecked: !chat.isLive
+              ? null
+              : (text) {
+                  final error = chat.send(text);
+                  if (error != null) {
+                    onQuickNotice(error);
+                    if (chat.route == null) chooseModel();
+                    return false;
+                  }
+                  return true;
+                },
           onSubmitted: onSendMessage,
           onAddTap: onOpenGpuHub,
           onVoiceTap: () => onQuickNotice(

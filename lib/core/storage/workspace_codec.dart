@@ -1,0 +1,119 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+
+import '../models/chat_models.dart';
+import 'workspace_storage.dart';
+
+typedef _Row = Map<String, dynamic>;
+
+_Row _message(PreviewMessage m) => {
+      'id': m.id,
+      'text': m.text,
+      'user': m.isUser,
+      'time': m.timestampLabel,
+      'node': m.sourceNodeLabel,
+      'reply': m.replyStatus.name,
+      'modelKey': m.modelKey,
+    };
+
+ReplyStatus _restoreStatus(dynamic value) {
+  final state = ReplyStatus.values
+      .firstWhere((s) => s.name == value, orElse: () => ReplyStatus.preview);
+  return state == ReplyStatus.streaming ? ReplyStatus.interrupted : state;
+}
+
+List<PreviewMessage> _messages(dynamic rows) => [
+      for (final r in (rows as List).cast<_Row>())
+        PreviewMessage(
+          id: r['id'] as String,
+          text: r['text'] as String,
+          isUser: r['user'] as bool,
+          timestampLabel: r['time'] as String?,
+          sourceNodeLabel: r['node'] as String?,
+          modelKey: r['modelKey'] as String?,
+          replyStatus: _restoreStatus(r['reply']),
+        ),
+    ];
+
+String encodeWorkspace(WorkspaceData data) => jsonEncode({
+      'version': 1,
+      'theme': data.theme.name,
+      'pins': data.pins.toList(),
+      'project': data.project,
+      'current': data.current,
+      'pinnedChats': data.pinnedChats.toList(),
+      'projects': [
+        for (final p in data.projects)
+          {
+            'id': p.id,
+            'name': p.name,
+            'description': p.description,
+            'repo': p.repoSlug,
+            'drive': p.linkedDriveFolder
+          },
+      ],
+      'chats': [
+        for (final c in data.chats)
+          {
+            'id': c.id,
+            'title': c.title,
+            'project': c.projectId,
+            'messages': data.threads[c.id]?.map(_message).toList() ?? []
+          },
+      ],
+      'agent': data.agent.map(_message).toList(),
+    });
+
+class UnsupportedWorkspaceVersion implements Exception {}
+
+WorkspaceData decodeWorkspace(String source) {
+  final root = jsonDecode(source) as _Row;
+  // A missing schema marker is corruption, not an upgrade.
+  final version = root['version'];
+  if (version is! int) throw const FormatException('Invalid schema marker');
+  if (version != 1) throw UnsupportedWorkspaceVersion();
+  final data = WorkspaceData()
+    ..theme = ThemeMode.values.byName(root['theme'] as String)
+    ..pins = Set<String>.from(root['pins'] as List)
+    ..project = root['project'] as String
+    ..current = root['current'] as String?;
+  data.projects.clear();
+  final ids = <String>{};
+  for (final r in (root['projects'] as List).cast<_Row>()) {
+    final id = r['id'] as String;
+    if (!ids.add(id)) throw const FormatException();
+    data.projects.add(ProjectSpace(
+      id: id,
+      name: r['name'] as String,
+      description: r['description'] as String,
+      repoSlug: r['repo'] as String,
+      linkedDriveFolder: r['drive'] as String,
+    ));
+  }
+  if (!ids.contains(data.project)) throw const FormatException();
+  data.chats.clear();
+  for (final r in (root['chats'] as List).cast<_Row>()) {
+    final id = r['id'] as String;
+    final project = r['project'] as String;
+    if (!ids.contains(project) ||
+        data.threads.containsKey(id) ||
+        (id == data.current && project != data.project)) {
+      throw const FormatException();
+    }
+    data.chats.add(ConversationPreview(
+      id: id,
+      title: r['title'] as String,
+      projectId: project,
+    ));
+    data.threads[id] = _messages(r['messages']);
+  }
+  if (data.current != null && !data.threads.containsKey(data.current)) {
+    throw const FormatException();
+  }
+  data.pinnedChats.addAll((root['pinnedChats'] as List).cast<String>());
+  data.agent
+    ..clear()
+    ..addAll(_messages(root['agent']));
+  return data;
+}

@@ -9,7 +9,7 @@ class MultiGpuPool {
   final List<RuntimeConnection> nodes;
 
   List<RuntimeConnection> get gpuNodes =>
-      nodes.where((n) => !n.isCloudApi).toList(growable: false);
+      nodes.where((n) => !n.isModelService).toList(growable: false);
 
   List<RuntimeConnection> get onlineGpuNodes =>
       gpuNodes.where((n) => n.isReachable).toList(growable: false);
@@ -17,8 +17,9 @@ class MultiGpuPool {
   int get totalOnlinePhysicalGpus =>
       onlineGpuNodes.fold(0, (sum, n) => sum + n.gpuCount);
 
-  double get totalOnlineUsableVramGb =>
-      onlineGpuNodes.fold(0.0, (sum, n) => sum + n.usableVramGb);
+  double get totalOnlineUsableVramGb => onlineGpuNodes
+      .where((n) => n.isIdleReady)
+      .fold(0.0, (sum, n) => sum + n.usableVramGb);
 
   RuntimeConnection? findById(String id) {
     for (final node in nodes) {
@@ -38,12 +39,12 @@ class MultiGpuPool {
         !activeShardPlan.isDegraded &&
         activeShardPlan.slices.isNotEmpty) {
       final primary = findById(activeShardPlan.slices.first.nodeId);
-      if (primary != null && primary.isReachable) {
+      if (primary != null && primary.isIdleReady) {
         return primary;
       }
     }
     for (final node in nodes) {
-      if (!node.isCloudApi &&
+      if (!node.isModelService &&
           node.isIdleReady &&
           node.role != GpuNodeRole.videoRenderOnly &&
           node.supports(RuntimeCapability.chatLlm)) {
@@ -51,8 +52,8 @@ class MultiGpuPool {
       }
     }
     for (final node in nodes) {
-      if (node.isCloudApi &&
-          node.isReachable &&
+      if (node.isModelService &&
+          node.isIdleReady &&
           node.supports(RuntimeCapability.chatLlm)) {
         return node;
       }
@@ -63,8 +64,8 @@ class MultiGpuPool {
   /// Picks a dedicated worker GPU for coding-agent execution without interrupting video render.
   RuntimeConnection? pickWorkerNodeForAgent() {
     for (final node in nodes) {
-      if (!node.isCloudApi &&
-          node.isReachable &&
+      if (!node.isModelService &&
+          node.isIdleReady &&
           node.role != GpuNodeRole.videoRenderOnly &&
           node.supports(RuntimeCapability.codingAgent)) {
         return node;
@@ -78,8 +79,8 @@ class MultiGpuPool {
     Set<String> lockedNodeIds = const <String>{},
   }) {
     return nodes.where((node) {
-      return !node.isCloudApi &&
-          node.isReachable &&
+      return !node.isModelService &&
+          node.isIdleReady &&
           !lockedNodeIds.contains(node.id) &&
           node.hardwareAccelerationVerified &&
           node.role != GpuNodeRole.chatAndAgent &&
@@ -94,6 +95,8 @@ class MultiGpuPool {
   }) {
     final llmGpus = onlineGpuNodes
         .where((n) =>
+            n.isIdleReady &&
+            n.hardwareAccelerationVerified &&
             n.role != GpuNodeRole.videoRenderOnly &&
             n.supports(RuntimeCapability.chatLlm))
         .toList(growable: false);
@@ -154,8 +157,7 @@ class MultiGpuPool {
     for (final entry in byHost.entries) {
       final group = entry.value;
       if (group.length >= 2) {
-        final groupUsable =
-            group.fold(0.0, (sum, n) => sum + n.usableVramGb);
+        final groupUsable = group.fold(0.0, (sum, n) => sum + n.usableVramGb);
         if (groupUsable >= model.requiredVramGb) {
           return _buildMultiConnectionPlan(
             model: model,
@@ -283,15 +285,26 @@ class MultiGpuPool {
     VideoRenderManifest manifest, {
     Set<String> lockedNodeIds = const <String>{},
   }) {
-    final renderNodes =
-        availableVideoRenderNodes(lockedNodeIds: lockedNodeIds);
+    return _assign(manifest, lockedNodeIds, (chunk) => !chunk.isDone);
+  }
+
+  /// Repeated ready notifications must not move work already in progress.
+  VideoRenderManifest resumeInterrupted(VideoRenderManifest manifest,
+      {Set<String> lockedNodeIds = const <String>{}}) {
+    if (!manifest.chunks.any((c) => c.awaitingGpu)) return manifest;
+    return _assign(manifest, lockedNodeIds, (chunk) => chunk.awaitingGpu);
+  }
+
+  VideoRenderManifest _assign(VideoRenderManifest manifest,
+      Set<String> lockedNodeIds, bool Function(VideoSceneChunk) eligible) {
+    final renderNodes = availableVideoRenderNodes(lockedNodeIds: lockedNodeIds);
     if (renderNodes.isEmpty) {
       return manifest;
     }
 
     var cursor = 0;
     final updated = manifest.chunks.map((chunk) {
-      if (chunk.isDone) {
+      if (!eligible(chunk)) {
         return chunk;
       }
       final targetNode = renderNodes[cursor % renderNodes.length];
@@ -316,12 +329,14 @@ class MultiGpuPool {
 
     var cursor = 0;
     final updated = manifest.chunks.map((chunk) {
-      if (chunk.isDone || chunk.assignedNodeId != failedNodeId) {
+      if (chunk.status != SceneChunkStatus.rendering ||
+          chunk.assignedNodeId != failedNodeId) {
         return chunk;
       }
       if (survivors.isEmpty) {
         return chunk.copyWith(
           clearAssignedNode: true,
+          interrupted: true,
           status: SceneChunkStatus.pending,
         );
       }
@@ -334,6 +349,21 @@ class MultiGpuPool {
     }).toList(growable: false);
 
     return manifest.copyWith(chunks: updated);
+  }
+
+  // Ollama owns its device placement, so protect every GPU on a busy host.
+  Set<String> chatBlockedHosts(
+      Set<String> locks, VideoRenderManifest manifest) {
+    final occupied = {
+      ...locks,
+      for (final scene in manifest.chunks)
+        if (scene.status == SceneChunkStatus.rendering) scene.assignedNodeId,
+    };
+    return {
+      for (final n in gpuNodes)
+        if (occupied.contains(n.id) || n.role == GpuNodeRole.videoRenderOnly)
+          n.hostGroupId
+    };
   }
 
   MultiGpuPool updateNode(RuntimeConnection updated) {
