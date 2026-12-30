@@ -2,6 +2,8 @@ name: Build iOS IPA (Unsigned)
 
 on:
   push:
+    paths-ignore:
+      - 'README.md'
     branches:
       - main
       - master
@@ -41,6 +43,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.44.0'
           cache: true
 
       - name: Generate iOS runner project if missing
