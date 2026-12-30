@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'session_vault.dart';
 
 import '../models/runtime_connection.dart';
 import '../models/transport_contract.dart';
@@ -20,7 +22,42 @@ class _Endpoint {
 
 /// Ephemeral connections. Credentials and live hardware are never written to disk.
 class RuntimeSessions {
-  RuntimeSessions(this.changed, this.config);
+  RuntimeSessions(this.changed, this.config,
+      {this.excludedDevices, this.onForget});
+  final void Function(String host)? onForget;
+  String? roleKey(RuntimeConnection node) {
+    final host = node.hostGroupId;
+    final uuid = _uuids[node.id];
+    final api = _servers[host];
+    if (node.isModelService || uuid == null || api == null) return null;
+    return '$host:${api.gpuIdentity(host, uuid)}';
+  }
+
+  final Set<String> Function()? excludedDevices;
+  List<int> modelDevices(String host, {bool loaded = false}) {
+    final excluded = excludedDevices?.call() ?? <String>{};
+    return [
+      for (final d in nodes)
+        if (d.hostGroupId == host &&
+            !d.isModelService &&
+            !excluded.contains(d.id) &&
+            (loaded ? d.isReachable : d.isIdleReady))
+          d.deviceIndex
+    ];
+  }
+
+  Future<Json> manage(String host, {String? action, String? id}) async {
+    final target = lookup(host);
+    if (target == null) throw StateError('offline');
+    return target.api.request('models', body: {
+      'epoch': target.epoch,
+      'action': action ?? 'inspect',
+      'id': id,
+      if (action == null || action == 'start' || action == 'download')
+        'devices': modelDevices(host),
+    });
+  }
+
   final void Function() changed;
   final ResilientTransportConfig config;
   final _servers = <String, SessionApi>{};
@@ -85,18 +122,23 @@ class RuntimeSessions {
       throw const FormatException('Host changed');
     final status = NodeStatus.values.byName(data['status'] as String);
     final id = '$host:$key';
-    if (key == 'gemini' || key == 'openrouter' || key == 'ollama') {
+    if (key == 'llama' ||
+        key == 'gemini' ||
+        key == 'openrouter' ||
+        key == 'ollama') {
       if (data['provider'] != key) throw const FormatException();
       final model = data['model'] as String;
       return RuntimeConnection(
           id: id,
           label:
-              '${key == 'gemini' ? 'Gemini' : key == 'ollama' ? 'Ollama' : 'OpenRouter'} · $model',
-          provider: key == 'ollama'
-              ? RuntimeProvider.ollama
-              : key == 'gemini'
-                  ? RuntimeProvider.geminiApi
-                  : RuntimeProvider.openRouterApi,
+              '${key == 'llama' ? 'llama.cpp' : key == 'gemini' ? 'Gemini' : key == 'ollama' ? 'Ollama' : 'OpenRouter'} · $model',
+          provider: key == 'llama'
+              ? RuntimeProvider.llama
+              : key == 'ollama'
+                  ? RuntimeProvider.ollama
+                  : key == 'gemini'
+                      ? RuntimeProvider.geminiApi
+                      : RuntimeProvider.openRouterApi,
           endpointUrl: api.base.origin,
           hostGroupId: host,
           role: GpuNodeRole.cloudPlanner,
@@ -104,6 +146,7 @@ class RuntimeSessions {
           status: status,
           activeModel: ModelCapabilityProfile(
               modelId: model,
+              deviceIndices: List<int>.from(data["devices"] ?? const []),
               displayName: model,
               streaming: data['streaming'] == true,
               enabled: data['generationEnabled'] == true,
@@ -143,27 +186,98 @@ class RuntimeSessions {
         capabilities: const {
           RuntimeCapability.chatLlm,
           RuntimeCapability.videoRenderGpu,
-          RuntimeCapability.sameHostTensorSplit,
-          RuntimeCapability.crossNodeRpcWorker
         });
   }
 
-  Future<void> connect(String address, String token) async {
+  final _vault = SessionVault();
+  final saved = <String>{};
+  String? warning;
+  bool _restoring = false;
+  final _joining = <String>{};
+  final _manual = <String>{};
+  final _forgotten = <String>{};
+  Future<void> restore() async {
+    if (_restoring || _disposed) return;
+    _restoring = true;
+    try {
+      final all = await _vault.read();
+      if (_disposed) return;
+      saved.addAll(all.keys);
+      warning = null;
+      for (final e in all.entries) {
+        if (_disposed || _manual.contains(e.key) || _forgotten.contains(e.key))
+          continue;
+        final current = lookup(e.key);
+        if (current != null) {
+          if (!_endpoints.values.any((x) => x.api == current.api && x.lost))
+            continue;
+          disconnect(e.key, manual: false);
+        }
+        final entry = e.value as Json;
+        try {
+          await connect(entry['url'], entry['token'],
+              expected: e.key, hardware: entry['gpu']);
+        } catch (_) {
+          warning =
+              'تعذّر استعادة ${e.key}. تحقق من الرابط والرمز وهوية الأجهزة.';
+        }
+      }
+    } catch (_) {
+      warning = 'تعذّر فتح سلسلة المفاتيح. افتح قفل الجهاز وأعد المحاولة.';
+    } finally {
+      _restoring = false;
+      if (!_disposed) changed();
+    }
+  }
+
+  Future<void> relink(String host, [String? address]) async {
+    if (_servers.containsKey(host)) throw StateError('Disconnect first');
+    final entry = (await _vault.read())[host] as Json;
+    await connect(address ?? entry['url'], entry['token'],
+        expected: host, hardware: entry['gpu'], remember: address != null);
+  }
+
+  Future<void> forget(String host) async {
+    _forgotten.add(host);
+    await _vault.set(host, null);
+    saved.remove(host);
+    onForget?.call(host);
+    warning = null;
+    disconnect(host);
+  }
+
+  ({SessionApi api, String epoch})? lookup(String host) {
+    final api = _servers[host];
+    if (api == null) return null;
+    return (
+      api: api,
+      epoch: _endpoints.values.firstWhere((e) => e.api == api).stream.epoch
+    );
+  }
+
+  Future<void> connect(String address, String token,
+      {bool remember = false, String? expected, String? hardware}) async {
+    if (_disposed) return;
     final api = SessionApi(address, token.trim());
     _pending.add(api);
     final staged = <_Endpoint>[];
+    String? joining;
     try {
       final info =
-          await api.request('sessions').timeout(config.heartbeatTimeout);
+          await api.handshake(expected).timeout(config.heartbeatTimeout);
       if (_disposed) return;
       final host = info['hostGroupId'] as String;
       final epoch = info['epoch'] as String;
       final channels = info['channels'] as Json;
       if (!RegExp(r'^[a-zA-Z0-9_-]{1,64}$').hasMatch(host) ||
           _servers.containsKey(host) ||
+          _joining.contains(host) ||
+          (expected != null && _forgotten.contains(host)) ||
           _servers.values.any((s) => s.base.origin == api.base.origin)) {
         throw const FormatException('Duplicate host');
       }
+      joining = host;
+      _joining.add(host);
       if (channels.isEmpty) throw StateError('empty');
       for (final entry in channels.entries) {
         final key = entry.key;
@@ -172,6 +286,23 @@ class RuntimeSessions {
         staged.add(endpoint);
         _bind(endpoint, epoch, entry.value['id'] as int);
       }
+      final gpu = jsonEncode((staged
+          .where((e) => !e.node.isModelService)
+          .map((e) => '${e.key}:${_uuids[e.node.id]}')
+          .toList()
+        ..sort()));
+      if ((expected != null && expected != host) ||
+          (hardware != null && hardware != gpu))
+        throw const FormatException('Host or GPU changed');
+      if (remember) {
+        await _vault.set(
+            host, {'url': api.base.origin, 'token': token.trim(), 'gpu': gpu});
+        if (_disposed) return;
+        _forgotten.remove(host);
+        saved.add(host);
+      }
+      _manual.remove(host);
+      warning = null;
       _servers[host] = api;
       for (final e in staged) {
         _endpoints[e.node.id] = e;
@@ -179,6 +310,7 @@ class RuntimeSessions {
       }
       changed();
     } finally {
+      _joining.remove(joining);
       _pending.remove(api);
       if (!_servers.containsValue(api)) {
         for (final e in staged) {
@@ -235,7 +367,8 @@ class RuntimeSessions {
     await e.api.request('providers/${e.key}/verify', body: {});
   }
 
-  void disconnect(String host) {
+  void disconnect(String host, {bool manual = true}) {
+    if (manual) _manual.add(host);
     _leases.remove(host)?.timer.cancel();
     final api = _servers.remove(host);
     _endpoints.removeWhere((id, e) {

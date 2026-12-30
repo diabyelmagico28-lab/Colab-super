@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 
 import '../models/chat_models.dart';
 import '../models/runtime_connection.dart';
@@ -33,10 +34,11 @@ List<Json> chatHistory(
 }
 
 class LiveChat {
-  LiveChat(
-      this.sessions, this.data, this.changed, this.refresh, this.blockedHosts);
+  LiveChat(this.sessions, this.storage, this.changed, this.refresh,
+      this.blockedHosts);
   final RuntimeSessions sessions;
-  final WorkspaceData data;
+  final WorkspaceStorage storage;
+  WorkspaceData get data => storage.data;
   final void Function() changed, refresh;
   final Set<String> Function() blockedHosts;
   final _active = <String, ChatTurn>{};
@@ -56,7 +58,7 @@ class LiveChat {
   String get _scope => data.current ?? 'new:${data.project}';
   ChatTurn? get current => _active[data.current];
   bool get running => current != null;
-  String? get selection => _choices[_scope];
+  String? get selection => _choices[_scope] ?? data.localModels[_scope];
   bool get isLive =>
       sessions.active ||
       selection != null ||
@@ -64,7 +66,7 @@ class LiveChat {
           data.messages.last.replyStatus != ReplyStatus.preview);
 
   String key(RuntimeConnection n) =>
-      '${n.endpointUrl}|${n.id}|${n.activeModel!.modelId}';
+      '${sessions.lookup(n.hostGroupId)?.api.identity(n.hostGroupId)}|${n.id}|${n.activeModel!.modelId}';
   List<RuntimeConnection> get models =>
       sessions.nodes.where((n) => n.isModelService).toList();
   String? unavailable(RuntimeConnection n) {
@@ -73,7 +75,13 @@ class LiveChat {
     if (p == null || !p.streaming || p.maxInputBytes <= 0)
       return 'البث غير متاح';
     if (!p.enabled) return 'التوليد مغلق على السيرفر';
-    if (!n.isCloudApi &&
+    if (n.provider == RuntimeProvider.llama) {
+      final usable = sessions.modelDevices(n.hostGroupId, loaded: true);
+      if (p.deviceIndices.isEmpty || !p.deviceIndices.every(usable.contains))
+        return 'أحد كروت النموذج مفصول أو مخصص للفيديو';
+    }
+    if (n.provider != RuntimeProvider.llama &&
+        !n.isCloudApi &&
         (blockedHosts().contains(n.hostGroupId) ||
             sessions.nodes.any((d) =>
                 d.hostGroupId == n.hostGroupId &&
@@ -108,7 +116,16 @@ class LiveChat {
     } else {
       _choices[_scope] = key(model);
     }
-    refresh();
+    if (data.current != null) {
+      if (model == null || model.isCloudApi) {
+        data.localModels.remove(_scope);
+      } else {
+        data.localModels[_scope] = key(model);
+      }
+      changed();
+    } else {
+      refresh();
+    }
   }
 
   void resetDraftChoice() => _choices.remove('new:${data.project}');
@@ -116,6 +133,24 @@ class LiveChat {
   void syncConnections() {
     for (final turn in _active.values.toList()) {
       if (!sessions.attached(turn.api)) turn.disconnected();
+    }
+    for (final entry in data.pending.entries.toList()) {
+      final id = entry.key, record = entry.value;
+      if (_active.containsKey(id)) continue;
+      final endpoint = sessions.lookup(record['host']);
+      if (endpoint == null) continue;
+      final messages = data.threads[id];
+      if (endpoint.epoch != record['epoch'] ||
+          endpoint.api.identity(record['host']) != record['identity'] ||
+          messages == null ||
+          messages.isEmpty ||
+          messages.last.id != record['slot']) {
+        data.pending.remove(id);
+        _notices[id] = 'تغيرت جلسة السيرفر. لم نُعد إرسال الطلب.';
+        storage.save();
+        continue;
+      }
+      _track(id, messages, record, endpoint.api, null);
     }
   }
 
@@ -132,7 +167,20 @@ class LiveChat {
     changed();
   }
 
+  String? get unresolved =>
+      running ? null : data.pending[data.current]?['key'] as String?;
+
+  void abandonRecovery(String key) {
+    if (unresolved != key) return;
+    _timers.remove(data.current)?.cancel();
+    data.pending.remove(data.current);
+    _notices[data.current!] =
+        'تم إلغاء الاستعادة على الجهاز. قد يكون التنفيذ مستمرًا على السيرفر.';
+    changed();
+  }
+
   bool get canRetry =>
+      unresolved == null &&
       !running &&
       data.messages.length >= 2 &&
       data.messages[data.messages.length - 2].isUser &&
@@ -145,6 +193,8 @@ class LiveChat {
   }
 
   String? send(String input, {bool retry = false}) {
+    if (unresolved != null)
+      return 'أعد ربط السيرفر لاستكمال الطلب الحالي أو اختر إلغاء استعادته.';
     if (retry && !canRetry) return 'لا توجد رسالة لإعادة المحاولة';
     final text = input.trim();
     if (running || text.isEmpty) return 'انتظر انتهاء الرد أو أوقفه';
@@ -173,21 +223,55 @@ class LiveChat {
     final id = data.current!;
     if (scope != id && _choices.containsKey(scope))
       _choices[id] = _choices.remove(scope)!;
+    if (!target.isCloudApi) data.localModels[id] = identity;
     _notices.remove(id);
+    if (history.length > turns.length - 1) {
+      _notices[id] =
+          'أُرسل آخر ${(turns.length - 1) ~/ 2} من أزواج الرسائل المكتملة لهذا النموذج. باقي السجل محفوظ على جهازك.';
+    }
     if (!retry) {
       messages.add(
           PreviewMessage(id: 'u-${messages.length}', text: text, isUser: true));
     }
-    final index = retry ? messages.length - 1 : messages.length;
+    final payload = {
+      'provider': endpoint.provider,
+      'model': model.modelId,
+      'messages': turns
+    };
+    final request = ChatTurn.newKey();
+    final record = <String, dynamic>{
+      'key': request,
+      'host': target.hostGroupId,
+      'identity': endpoint.api.identity(target.hostGroupId),
+      'epoch': endpoint.epoch,
+      'cursor': 0,
+      'fingerprint':
+          sha256.convert(utf8.encode(jsonEncode(payload))).toString(),
+      'slot': retry ? messages.last.id : request,
+      'model': identity,
+      'label': target.label
+    };
+    data.pending[id] = record;
+    _track(id, messages, record, endpoint.api, payload);
+    return null;
+  }
+
+  void _track(String id, List<PreviewMessage> messages, Json record,
+      SessionApi api, Json? payload) {
+    _timers.remove(id)?.cancel();
+    final restoring = payload == null;
+    final retry = record['slot'] != record['key'];
+    final index = restoring || retry ? messages.length - 1 : messages.length;
+    final initial = restoring && !retry ? messages.last.text : '';
     late final ChatTurn turn;
     PreviewMessage reply(ReplyStatus status, String value) => PreviewMessage(
         id: turn.key,
         text: value,
         isUser: false,
         replyStatus: status,
-        modelKey: identity,
-        sourceNodeLabel: target.label);
-    turn = ChatTurn(endpoint.api, endpoint.epoch, sessions.config,
+        modelKey: record["model"],
+        sourceNodeLabel: record["label"]);
+    turn = ChatTurn(api, record["epoch"], sessions.config,
         (status, value, note) {
       if (_active[id] != turn) return;
       final next = reply(status, value);
@@ -202,35 +286,84 @@ class LiveChat {
       } else {
         _retrying.remove(id);
         messages[index] = next;
+        record['slot'] = turn.key;
       }
       if (status == ReplyStatus.streaming) {
         _timers.putIfAbsent(
             id,
             () => Timer(const Duration(seconds: 1), () {
                   _timers.remove(id);
+                  record['cursor'] = turn.cursor;
                   changed();
                 }));
         refresh();
       } else {
         _timers.remove(id)?.cancel();
         _active.remove(id);
+        if (!turn.recoverable) {
+          data.pending.remove(id);
+        } else if (sessions.attached(api)) {
+          // The device feed may stay healthy while only chat is unreachable.
+          // Resume by cursor, never by issuing another start request.
+          _timers[id] = Timer(sessions.config.pollInterval, () {
+            _timers.remove(id);
+            if (identical(data.pending[id], record)) syncConnections();
+          });
+        }
+        if (status != ReplyStatus.done &&
+            _notices[id]?.startsWith('أُرسل') == true) _notices.remove(id);
+        if (restoring && status == ReplyStatus.interrupted)
+          _notices[id] = 'تعذّرت استعادة المهمة. لم نُعد توليد الرد.';
         changed();
       }
-    });
-    final pending = reply(ReplyStatus.streaming, '');
+    },
+        existing: record['key'],
+        fingerprint: record['fingerprint'],
+        initial: initial);
+    final pending = reply(ReplyStatus.streaming, initial);
     if (retry) {
       _retrying[id] = pending;
+    } else if (restoring) {
+      messages[index] = pending;
     } else {
       messages.add(pending);
     }
     _active[id] = turn;
+    refresh();
+    if (payload == null) {
+      turn.resume(record['cursor'] as int);
+    } else {
+      unawaited(_persistAndSend(id, turn, payload));
+    }
+  }
+
+  Future<void> _persistAndSend(String id, ChatTurn turn, Json payload) async {
+    try {
+      await storage.save();
+      if (_active[id] != turn) return;
+      if (storage.error.value != null) throw StateError('storage');
+    } catch (_) {
+      _notices[id] = 'تعذّر الحفظ. لم يُرسل الطلب.';
+      turn.unsent();
+      return;
+    }
+    await turn.start(payload);
+  }
+
+  void deleteThread(String id) {
+    final turn = _active.remove(id);
+    if (turn != null) unawaited(turn.stop());
+    _timers.remove(id)?.cancel();
+    _retrying.remove(id);
+    _notices.remove(id);
+    _choices.remove(id);
+    data.pending.remove(id);
+    data.localModels.remove(id);
+    data.pinnedChats.remove(id);
+    data.threads.remove(id);
+    data.chats.removeWhere((c) => c.id == id);
+    if (data.current == id) data.current = null;
     changed();
-    unawaited(turn.start({
-      'provider': endpoint.provider,
-      'model': model.modelId,
-      'messages': turns
-    }));
-    return null;
   }
 
   void stop() {

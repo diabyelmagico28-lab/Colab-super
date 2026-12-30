@@ -25,6 +25,8 @@ def upstream(provider, messages):
               "messages": [{"role": "system", "content": SYSTEM}, *messages]}
     if provider.kind == "ollama":
         return "/chat", dict(common, options={"num_predict": 2048}, keep_alive=0)
+    if provider.kind == "llama":
+        return "/chat/completions", dict(common, max_tokens=min(2048,provider.context//3))
     return "/chat/completions", dict(common, max_tokens=2048,
                                      provider={"allow_fallbacks": False})
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../models/runtime_connection.dart';
 import '../models/chat_models.dart';
 import '../state/default_workspace_seeds.dart';
 
@@ -13,6 +14,9 @@ class WorkspaceData {
   final chats = [...DefaultWorkspaceSeeds.conversations];
   final threads = <String, List<PreviewMessage>>{};
   final agent = [...DefaultWorkspaceSeeds.initialAgentMessages];
+  final gpuRoles = <String, GpuNodeRole>{};
+  final localModels = <String, String>{};
+  final pending = <String, Map<String, dynamic>>{};
   final pinnedChats = <String>{};
 
   List<PreviewMessage> get messages => threads[current] ?? const [];

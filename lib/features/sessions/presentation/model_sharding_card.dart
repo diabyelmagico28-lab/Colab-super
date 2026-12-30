@@ -143,7 +143,8 @@ class ModelShardingCard extends StatelessWidget {
           ],
           const SizedBox(height: 10),
           FilledButton.icon(
-            onPressed: plan.fitsInCluster || plan.isActive
+            onPressed: !coordinator.sessions.active &&
+                    (plan.fitsInCluster || plan.isActive)
                 ? coordinator.toggleActivateShardedModel
                 : null,
             icon: Icon(
@@ -154,8 +155,8 @@ class ModelShardingCard extends StatelessWidget {
               plan.isActive
                   ? 'إيقاف التقسيم وتحرير الكروت'
                   : coordinator.sessions.active
-                      ? 'معاينة خطة التقسيم'
-                      : 'تفعيل تقسيم النموذج على الكروت النشطة',
+                      ? 'التشغيل من مدير النماذج فقط'
+                      : 'محاكاة التقسيم على الكروت التجريبية',
             ),
           ),
         ],

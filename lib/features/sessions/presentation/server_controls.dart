@@ -1,3 +1,5 @@
+import '../../../core/runtime/session_transport.dart';
+import 'model_manager.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/models/runtime_connection.dart';
@@ -8,6 +10,39 @@ import '../../../core/widgets/arabic_menu.dart';
 class ServerControls extends StatelessWidget {
   const ServerControls(this.sessions, {super.key});
   final RuntimeSessions sessions;
+
+  Future<void> _relink(BuildContext context, String host, bool edit) async {
+    String? address;
+    if (edit) {
+      var value = '';
+      address = await showDialog<String>(
+          context: context,
+          builder: (c) => AlertDialog(
+                  title: Text('تحديث عنوان $host'),
+                  content: TextField(
+                      keyboardType: TextInputType.url,
+                      textDirection: TextDirection.ltr,
+                      decoration: const InputDecoration(hintText: 'https://…'),
+                      onChanged: (s) => value = s.trim()),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(c),
+                        child: const Text('إلغاء')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(c, value),
+                        child: const Text('تحقق واربط'))
+                  ]));
+      if (address == null || address.isEmpty) return;
+    }
+    try {
+      await sessions.relink(host, address);
+    } catch (_) {
+      if (context.mounted)
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'تعذر التحقق من المضيف أو الإصدار أو الكروت. لم نغيّر الرابط المحفوظ.')));
+    }
+  }
 
   Future<void> _lease(BuildContext context, String host) async {
     try {
@@ -74,6 +109,29 @@ class ServerControls extends StatelessWidget {
               barrierDismissible: false,
               builder: (_) => _ConnectDialog(sessions)),
         ),
+        if (sessions.warning != null) Text(sessions.warning!),
+        for (final host in sessions.saved) ...[
+          if (!sessions.hosts.contains(host))
+            Wrap(children: [
+              TextButton(
+                  onPressed: () => _relink(context, host, false),
+                  child: Text('إعادة ربط $host')),
+              TextButton(
+                  onPressed: () => _relink(context, host, true),
+                  child: const Text('تحديث الرابط')),
+            ]),
+          TextButton(
+              onPressed: () async {
+                try {
+                  await sessions.forget(host);
+                } catch (_) {
+                  if (context.mounted)
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                        content: Text('تعذّر مسح بيانات الاتصال')));
+                }
+              },
+              child: Text('نسيان السيرفر $host')),
+        ],
         for (final host in sessions.hosts)
           Column(children: [
             Row(children: [
@@ -84,6 +142,11 @@ class ServerControls extends StatelessWidget {
                   onPressed: () => sessions.disconnect(host),
                   child: const Text('قطع اتصال السيرفر')),
             ]),
+            TextButton(
+                onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (_) => ModelManager(sessions, host)),
+                child: const Text('مدير النماذج')),
             if (sessions.reserved(host) ||
                 sessions.nodes
                     .any((n) => n.hostGroupId == host && !n.isModelService))
@@ -110,6 +173,7 @@ class _ConnectDialog extends StatefulWidget {
 class _ConnectState extends State<_ConnectDialog> {
   final address = TextEditingController();
   final token = TextEditingController();
+  bool remember = false;
   bool waiting = false;
   String? error;
 
@@ -126,9 +190,13 @@ class _ConnectState extends State<_ConnectDialog> {
       error = null;
     });
     try {
-      await widget.sessions.connect(address.text, token.text);
+      await widget.sessions
+          .connect(address.text, token.text, remember: remember);
       if (mounted) Navigator.of(context).pop();
       return;
+    } on IncompatibleServer {
+      error =
+          'الإصدار غير متوافق. استخدم دفتر المرحلة الرابعة المرفق بهذه النسخة وعقد API 2.';
     } on FormatException {
       error = 'راجع عنوان HTTPS والرمز وتأكد من عدم تكرار السيرفر أو الكارت.';
     } on StateError {
@@ -150,7 +218,12 @@ class _ConnectState extends State<_ConnectDialog> {
         title: const Text('ربط سيرفر'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           const Text(
-              'استخدم عنوان سيرفر Colab Super الموثوق. رمز الاتصال مؤقت ولا يُحفظ على الهاتف.'),
+              'استخدم عنوان سيرفر Colab Super الموثوق. الرمز مؤقت إلا إذا اخترت الحفظ.'),
+          CheckboxListTile(
+              title: const Text('حفظ الاتصال في Keychain واستعادته تلقائيًا'),
+              value: remember,
+              onChanged:
+                  waiting ? null : (v) => setState(() => remember = v == true)),
           TextField(
               controller: address,
               contextMenuBuilder: arabicMenu,
@@ -208,7 +281,9 @@ class LiveStatus extends StatelessWidget {
           Text(
               '$status · $protocol${memory == null ? '' : ' · ${memory.toStringAsFixed(1)} GB حرة'}',
               style: Theme.of(context).textTheme.bodySmall),
-          if (node.isModelService && !sessions.paused(node.id))
+          if (node.isModelService &&
+              node.provider != RuntimeProvider.llama &&
+              !sessions.paused(node.id))
             TextButton(
                 onPressed: () async {
                   var message = 'تم التحقق من المفتاح والنموذج';

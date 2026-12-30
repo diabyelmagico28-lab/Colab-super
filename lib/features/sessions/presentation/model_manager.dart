@@ -1,0 +1,211 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import '../../../core/runtime/runtime_sessions.dart';
+import '../../../core/runtime/session_transport.dart';
+
+class ModelManager extends StatefulWidget {
+  const ModelManager(this.sessions, this.host, {super.key});
+  final RuntimeSessions sessions;
+  final String host;
+  @override
+  State<ModelManager> createState() => _ModelManagerState();
+}
+
+class _ModelManagerState extends State<ModelManager> {
+  Json? data;
+  String query = '';
+  String filter = '';
+  List<Json>? public;
+  Future<void> search() async {
+    final target = widget.sessions.lookup(widget.host);
+    if (target == null || waiting || query.isEmpty) return;
+    setState(() {
+      waiting = true;
+      error = null;
+    });
+    try {
+      final data = await target.api.request('models',
+          body: {'epoch': target.epoch, 'action': 'search', 'query': query});
+      public = (data['results'] as List).cast<Json>();
+    } catch (_) {
+      error = 'تعذّر البحث في Hugging Face';
+    } finally {
+      if (mounted) setState(() => waiting = false);
+    }
+  }
+
+  String? error;
+  Timer? timer;
+  bool waiting = false;
+  @override
+  void initState() {
+    super.initState();
+    refresh();
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> refresh([String? action, String? id]) async {
+    if (waiting || !mounted) return;
+    timer?.cancel();
+    setState(() {
+      waiting = true;
+      error = null;
+    });
+    try {
+      final value =
+          await widget.sessions.manage(widget.host, action: action, id: id);
+      if (!mounted) return;
+      data = value;
+      if (value['action'] != null) {
+        timer = Timer(const Duration(seconds: 2), () => refresh());
+      }
+    } catch (_) {
+      error =
+          'تعذر تحديث الحالة. تحقق من الاتصال والحجز وأعد الفحص قبل تكرار العملية.';
+    } finally {
+      if (mounted) setState(() => waiting = false);
+    }
+  }
+
+  Future<void> confirm(String action, Json entry, String label) async {
+    final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+                title: Text('$label · ${entry["id"]}'),
+                content: Text(
+                    '${entry["repo"]}\n${entry["revision"]}\nترخيص ${entry["license"]}\n'
+                    '${action == "download" ? "سيُنزّل السيرفر الملفات من Hugging Face. تأكد من حقك في استخدامها." : action == "delete" ? "سيتم حذف الملفات الكاملة والجزئية لهذا الإصدار." : "يستخدم التشغيل كروت السيرفر ويجري اختبار توليد محلي."}'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(c, false),
+                      child: const Text('رجوع')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(c, true),
+                      child: Text(label))
+                ]));
+    if (ok == true && mounted) await refresh(action, entry['id']);
+  }
+
+  Widget tile(Json m) {
+    final loaded = data!['active'] == m['id'];
+    final idle = !waiting && data!['action'] == null && error == null;
+    final present = m['present'] == true;
+    final fits = (m['devices'] as List).isNotEmpty;
+    final progress = m['received'] / m['size'];
+    return Card(
+        child: Padding(
+            padding: const EdgeInsets.all(12),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${m["id"]} · ${m["quant"]} · ${m["language"]}'),
+              Text('${m["repo"]} · ${m["license"]}',
+                  textDirection: TextDirection.ltr),
+              Text(
+                  '${(m["received"] / 1048576).toStringAsFixed(1)} / ${(m["size"] / 1048576).toStringAsFixed(1)} MiB · ${(m["speed"] / 1048576).toStringAsFixed(1)} MiB/s',
+                  textDirection: TextDirection.ltr),
+              LinearProgressIndicator(value: progress.clamp(0.0, 1.0)),
+              Text(loaded
+                  ? 'نشط · ${data!["metrics"]}'
+                  : fits
+                      ? 'تقدير الكروت المطلوبة ${m["devices"]}'
+                      : 'الذاكرة المتاحة غير كافية. جرّب نموذجًا أصغر.'),
+              Wrap(children: [
+                if (data!['item'] == m['id'] &&
+                    ['start', 'download'].contains(data!['action']))
+                  TextButton(
+                      onPressed:
+                          waiting ? null : () => refresh('cancel', m['id']),
+                      child: const Text('إلغاء العملية')),
+                if (loaded)
+                  TextButton(
+                      onPressed:
+                          idle ? () => refresh('benchmark', m['id']) : null,
+                      child: const Text('قياس الأداء محليًا على السيرفر')),
+                if (loaded)
+                  TextButton(
+                      onPressed: idle ? () => refresh('stop', m['id']) : null,
+                      child: const Text('إيقاف وتحرير الذاكرة')),
+                if (!loaded && !present)
+                  TextButton(
+                      onPressed: idle && fits
+                          ? () => confirm('download', m, 'تنزيل أو استكمال')
+                          : null,
+                      child: const Text('تنزيل أو استكمال')),
+                if (!loaded && present)
+                  TextButton(
+                      onPressed: idle && fits && data!['active'] == null
+                          ? () => confirm('start', m, 'تحقق وتشغيل')
+                          : null,
+                      child: const Text('تحقق وتشغيل')),
+                if (!loaded && m['received'] > 0)
+                  TextButton(
+                      onPressed: idle
+                          ? () => confirm('delete', m, 'حذف الملفات')
+                          : null,
+                      child: const Text('حذف الملفات')),
+              ])
+            ])));
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+          title: Text('مدير النماذج · ${widget.host}'),
+          scrollable: true,
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (waiting) const LinearProgressIndicator(),
+            if (error != null) Text(error!),
+            if (data?['configured'] == false)
+              const Text('لم يتم إعداد كتالوج GGUF الموثوق على هذا السيرفر.'),
+            if (data?['error'] != null)
+              Text('فشلت العملية · ${data!["error"]}'),
+            if (data?['action'] != null)
+              Text('قيد التنفيذ · ${data!["action"]}'),
+            TextField(
+                decoration:
+                    const InputDecoration(labelText: 'اسم النموذج أو المستودع'),
+                maxLength: 100,
+                onChanged: (s) => setState(() {
+                      query = s.toLowerCase().trim();
+                      public = null;
+                    })),
+            TextButton(
+                onPressed: waiting || query.isEmpty || data?['action'] != null
+                    ? null
+                    : search,
+                child: const Text('إرسال البحث إلى Hugging Face فقط')),
+            if (public != null) ...[
+              const Text(
+                  'نتائج GGUF للعرض فقط. التثبيت يتطلب اعتماد الإصدار والترخيص والبصمة على السيرفر.'),
+              TextField(
+                  decoration: const InputDecoration(
+                      labelText: 'فلترة بالمهمة أو اللغة أو الضغط أو الترخيص'),
+                  onChanged: (s) =>
+                      setState(() => filter = s.toLowerCase().trim())),
+              if (public!.isEmpty) const Text('لا توجد نتائج'),
+              for (final r in public!)
+                if (r.values.join(' ').toLowerCase().contains(filter))
+                  ExpansionTile(title: Text(r['id']), children: [
+                    SelectableText(
+                        '${r["revision"]}\n${r["task"]} · ${r["tags"]}\n${(r["files"] as List).join("\n")}')
+                  ])
+            ],
+            if (data?['configured'] == true) ...[
+              const Text('النماذج المعتمدة على السيرفر'),
+              for (final m in (data!['models'] as List).cast<Json>())
+                if (m.values.join(' ').toLowerCase().contains(query)) tile(m),
+            ]
+          ]),
+          actions: [
+            TextButton(
+                onPressed: waiting ? null : () => refresh(),
+                child: const Text('تحديث')),
+            TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('إغلاق')),
+          ]);
+}

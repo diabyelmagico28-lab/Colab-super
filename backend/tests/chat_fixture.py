@@ -2,6 +2,7 @@
 import asyncio
 import json
 import secrets
+import os
 from collections import Counter
 
 from aiohttp import web
@@ -71,6 +72,9 @@ async def main():
 
     @web.middleware
     async def faults(request, handler):
+        if (request.path.startswith("/v1/chat-") and request.path.endswith(("/ws", "/events"))
+                and os.path.isfile(os.environ.get("CHAT_TEST_OFFLINE", ""))):
+            raise web.HTTPServiceUnavailable()
         if request.path.endswith("/start"):
             body = await request.json()
             prompt = body["messages"][-1]["content"]
@@ -78,7 +82,7 @@ async def main():
             if prompt == "drop":
                 drop.add(key)
             response = await handler(request)
-            if prompt == "ack" and key not in dropped_ack:
+            if prompt == "all-acks" or (prompt == "ack" and key not in dropped_ack):
                 dropped_ack.add(key)
                 request.transport.abort()
             return response

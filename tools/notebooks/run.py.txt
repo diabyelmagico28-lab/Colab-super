@@ -1,0 +1,108 @@
+def stop():
+    proc=S['process']
+    S.update(public=None,epoch=None)
+    if proc and proc.poll() is None:
+        proc.terminate()
+        try:proc.wait(timeout=8)
+        except subprocess.TimeoutExpired:proc.kill();proc.wait()
+    S['process']=None
+
+def require(ok,message):
+    if not ok:raise RuntimeError(message)
+
+async def check(base,token,expected=None):
+    timeout=aiohttp.ClientTimeout(total=8)
+    trace=aiohttp.TraceConfig()
+    async def deny(*args):raise RuntimeError("Redirect refused")
+    trace.on_request_redirect.append(deny)
+    import hmac
+    async with aiohttp.ClientSession(timeout=timeout,trace_configs=[trace]) as client:
+        async def get(path,params=None):
+            async with client.get(base+'/v1/'+path,params=params,allow_redirects=False) as res:
+                require(res.status==200,'HTTP '+str(res.status))
+                return await res.json()
+        nonce=secrets.token_hex(16)
+        hello=await get('hello',{'api':'2','nonce':nonce})
+        require(hello['api']==2 and hello['base']==commit and hello['source']==source and hello['hostGroupId']==S['host'],'Wrong server or backend version')
+        scope=f"2|{S['host']}|{hello['epoch']}|{source}"
+        def sign(value):return hmac.new(token.encode(),value.encode(),hashlib.sha256).hexdigest()
+        require(hmac.compare_digest(hello['proof'],sign('hello|'+nonce+'|'+scope)),'Host authentication failed')
+        if expected is not None:require(hello['epoch']==expected,'Runtime changed')
+        client.headers['Authorization']='Bearer '+sign('session|'+scope)
+        data=await get('sessions')
+        require(data['epoch']==hello['epoch'] and data['source']==source,'Server changed')
+        epoch=data['epoch']
+        require(data['hostGroupId']==S['host'] and epoch and (expected is None or expected==epoch),'Host or epoch mismatch')
+        live=detect()
+        require(data['probeOk'] and {k for k in data['channels'] if k.startswith('gpu-')}=={'gpu-'+str(i) for i in live},'GPU set changed')
+        for i,(uuid,name,total,free) in live.items():
+            key=f'gpu-{i}'
+            d=data['channels'][key]['state']
+            require((d['hostGroupId'],d['deviceIndex'],d['uuid'],d['name'],d['totalMiB'])==(S['host'],i,uuid,name,total) and d['status'] in ('ready','busy') and 0<=d['freeMiB']<=total,'GPU mismatch')
+            print(key,d['status'],d['freeMiB'],'MiB free, live',free)
+            q={'epoch':epoch,'lastEventId':'0'}
+            async with asyncio.timeout(10):
+                async with client.ws_connect(base.replace('http','ws',1)+'/v1/'+key+'/ws',params=q) as ws:
+                    packet=await ws.receive_json()
+                    require(packet['channel']==key and packet['epoch']==epoch and packet['events'][-1]['state']['uuid']==uuid,'WS identity failed')
+                    cursor=packet['events'][-1]['id']
+            q['lastEventId']=str(cursor)
+            p=await get(key+'/events',q)
+            require(p['epoch']==epoch and p['channel']==key and not p['reset'] and all(e['id']==cursor+j+1 for j,e in enumerate(p['events'])),'Polling replay failed')
+        return epoch
+
+def provider_env():
+    selected={p.strip().upper() for p in os.getenv('COLAB_PROVIDERS','').split(',') if p.strip()}
+    require(selected.issubset({'GEMINI','OPENROUTER'}),'Unsupported provider')
+    settings={}
+    for name in selected:
+        model=name+'_MODEL'
+        key=name+'_API_KEY'
+        settings[model]=os.getenv(model,'').strip()
+        require(settings[model], 'Missing '+model)
+        value=os.getenv(key,'').strip()
+        if not value:
+            try:
+                if PLATFORM=='Colab':
+                    from google.colab import userdata
+                    value=userdata.get(key)
+                else:
+                    from kaggle_secrets import UserSecretsClient
+                    value=UserSecretsClient().get_secret(key)
+            except Exception:
+                raise RuntimeError('Missing platform secret '+key) from None
+        require(isinstance(value,str) and value.strip(),'Missing '+key)
+        settings[key]=value.strip()
+    if selected and os.getenv('COLAB_ALLOW_GENERATION')=='1':
+        settings['COLAB_ALLOW_GENERATION']='1'
+    return settings
+
+async def launch():
+    source_check()
+    proc=S['process']
+    if proc and proc.poll() is None:
+        require(S['epoch'] is not None,'Startup pending')
+        await check(local,S['token'],S['epoch'])
+        return
+    S.update(epoch=None,public=None)
+    with socket.socket() as sock:
+        sock.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+        sock.bind(('127.0.0.1',port))
+    env={k:os.environ[k] for k in ('PATH','HOME','LD_LIBRARY_PATH','CUDA_VISIBLE_DEVICES','LANG','VIRTUAL_ENV','COLAB_MODEL_MANIFEST','COLAB_MODEL_DIR',
+        'COLAB_LLAMA_BIN','COLAB_LLAMA_SHA256','OLLAMA_MODEL') if k in os.environ}
+    env.update(provider_env())
+    env.update(COLAB_STATE_DIR=str(root/'state'),COLAB_HOST_ID=S['host'],COLAB_TOKEN=S['token'],PORT=str(port),PYTHONDONTWRITEBYTECODE='1')
+    proc=S['process']=subprocess.Popen([sys.executable,'-m','backend.server'],cwd=root,env=env,stdout=subprocess.DEVNULL)
+    try:
+        for _ in range(60):
+            require(proc.poll() is None,'Server exited '+str(proc.poll()))
+            try:
+                S['epoch']=await check(local,S['token'])
+                return
+            except aiohttp.ClientConnectorError:await asyncio.sleep(.2)
+        raise TimeoutError('Startup timed out')
+    except BaseException:
+        stop()
+        raise
+await launch()
+print('نجح الفحص المحلي للمصادقة والكروت وWebSocket وHTTP. لم يتم اختبار اتصال الهاتف.')

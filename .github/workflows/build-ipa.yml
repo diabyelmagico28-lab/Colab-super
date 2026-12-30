@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build_ios_ipa:
@@ -20,24 +20,25 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Unpack uploaded zip into repository
+      - name: Check source revision
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify server, launchers and integration prerequisites
         run: |
-          shopt -s nullglob
-          ZIPS=(colab_super*.zip)
-          if [ ${#ZIPS[@]} -gt 0 ]; then
-            for z in "${ZIPS[@]}"; do
-              unzip -o "$z" -x ".github/*"
-              rm -f "$z"
-            done
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -A
-            if ! git diff --cached --quiet; then
-              git commit -m "Unpack Colab Super foundation files"
-              git push || echo "Warning: auto-push skipped; continuing IPA build"
-            fi
-          fi
+          python -m pip install -r backend/requirements.txt nbformat
+          python -m tools.check_secrets
+          python -m tools.check_ci
+          python -m tools.contract --check
+          python -m unittest discover -v
+          python -m tools.notebooks --check
+          python -m tools.test_notebooks
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -57,14 +58,26 @@ jobs:
             plutil -replace CFBundleDisplayName -string "Colab Super" ios/Runner/Info.plist
           fi
 
+      - name: Install iOS Keychain bridge
+        run: cp native/AppDelegate.swift ios/Runner/AppDelegate.swift
+
       - name: Install packages
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
+
+      - name: Report dependency updates and Python advisories
+        run: |
+          flutter pub outdated
+          python -m pip install pip-audit
+          python -m pip_audit -r backend/requirements.txt
 
       - name: Analyze Dart code
-        run: flutter analyze
+        run: flutter analyze --no-pub
 
       - name: Run unit and widget tests
-        run: flutter test
+        run: |
+          flutter test --no-pub test checks
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code -- lib backend pubspec.yaml pubspec.lock native
 
       - name: Build unsigned iOS app
         run: flutter build ios --release --no-codesign
@@ -78,11 +91,18 @@ jobs:
           cd build/ipa
           zip -qry ../../ColabSuper-unsigned.ipa Payload
           cd ../..
-          ls -lh ColabSuper-unsigned.ipa
+          unzip -tq ColabSuper-unsigned.ipa
+          shasum -a 256 ColabSuper-unsigned.ipa > ColabSuper-unsigned.ipa.sha256
+          shasum -a 256 -c ColabSuper-unsigned.ipa.sha256
+          echo "$GITHUB_SHA" > source-commit.txt
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
           name: ColabSuper-unsigned-ipa
-          path: ColabSuper-unsigned.ipa
+          if-no-files-found: error
+          path: |
+            ColabSuper-unsigned.ipa
+            ColabSuper-unsigned.ipa.sha256
+            source-commit.txt
           retention-days: 14

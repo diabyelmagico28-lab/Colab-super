@@ -8,30 +8,47 @@ import secrets
 
 from aiohttp import ClientSession, web
 
+from .contract import Contract, API
 from .chat_jobs import ChatJobs
+from .hub_api import Manager, configured, search_public
 from .pool import Pool, discover
 from .providers import Provider, ProviderError
 
 
-def create_app(host, token, *, probe=discover, providers=None, allow_generation=False):
+def create_app(host, token, *, probe=discover, providers=None, allow_generation=False, database=":memory:", strict=False):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", host):
         raise ValueError("Set COLAB_HOST_ID to a stable unique host name")
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token):
         raise ValueError("Set COLAB_TOKEN to a random URL-safe secret (32+ characters)")
     pool = Pool(host)
+    contract = Contract(host,token,pool.epoch)
     providers = Provider.configured() if providers is None else providers
+    engine = configured(pool)
+    if engine:
+        providers["llama"] = engine.provider
     locks = {name: asyncio.Lock() for name in providers}
-    jobs = ChatJobs(pool, providers, locks, allow_generation)
+    jobs = ChatJobs(pool, providers, locks, allow_generation, database)
+    manager = Manager(engine, jobs)
     sockets = set()
     client = None
 
     @web.middleware
     async def authenticate(request, handler):
         supplied = request.headers.get("Authorization", "").encode()
-        if not secrets.compare_digest(supplied, ("Bearer " + token).encode()):
-            raise web.HTTPUnauthorized()
         if request.headers.get("Origin"):
             raise web.HTTPForbidden()
+        if request.path == "/v1/hello" and request.method=="GET":
+            if request.query.get("api") != str(API):
+                raise web.HTTPUpgradeRequired(headers={"Upgrade": "ColabSuper/2"})
+            nonce = request.query.get("nonce","")
+            if not re.fullmatch("[0-9a-f]{32}",nonce):
+                raise web.HTTPBadRequest()
+            return reply(**contract.hello(nonce))
+        if not secrets.compare_digest(supplied,contract.bearer):
+            if not secrets.compare_digest(supplied, ("Bearer " + token).encode()):
+                raise web.HTTPUnauthorized()
+            if strict and request.method != "GET":
+                raise web.HTTPUpgradeRequired(headers={"Upgrade": "ColabSuper/2"})
         return await handler(request)
 
     app = web.Application(middlewares=[authenticate], client_max_size=65536)
@@ -48,6 +65,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
             await asyncio.sleep(3)
             jobs.prune()
             await measure()
+            await manager.monitor()
 
     async def lifecycle(_):
         nonlocal client
@@ -65,6 +83,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
 
     async def shutdown(_):
         await jobs.close()
+        await manager.close()
         for socket in tuple(sockets):
             await socket.close(code=1001)
 
@@ -75,13 +94,15 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
         return web.json_response(data, headers={"Cache-Control": "no-store"})
 
     async def inventory(_):
-        return reply(hostGroupId=host, epoch=pool.epoch, probeOk=pool.probe_ok,
+        return reply(**contract.info, probeOk=pool.probe_ok, capabilities=["snapshots","poll","ws","claims"],
                      channels={k: v.events[-1] for k, v in pool.channels.items()})
 
     async def events(request):
         key = request.match_info["key"]
         channel = pool.channels.get(key) or jobs.jobs.get(key)
         if channel is None:
+            if jobs.claimed(key):
+                raise web.HTTPGone()
             raise web.HTTPNotFound()
         raw = request.query.get("lastEventId", "0")
         if not re.fullmatch(r"[0-9]{1,18}", raw):
@@ -156,7 +177,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
     async def cloud(request):
         name = request.match_info["name"]
         provider = providers.get(name)
-        if provider is None:
+        if provider is None or name == "llama":
             raise web.HTTPNotFound()
         if locks[name].locked():
             raise web.HTTPConflict()
@@ -175,6 +196,19 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
                 return web.json_response({"error": "provider_unavailable"}, status=502)
             finally:
                 pool.publish(name, jobs.describe(provider))
+
+    async def models(request):
+        if request.method == "POST":
+            payload=await body(request)
+            if payload.get("action")=="inspect" and payload.get("epoch")==pool.epoch:
+                return reply(**manager.status(manager.selected(payload)))
+            if payload.get('action')=='search' and payload.get('epoch')==pool.epoch:
+                return reply(results=await search_public(client,payload.get('query')))
+            await manager.request(payload,client)
+        return reply(**manager.status())
+
+    app.router.add_get("/v1/models",models)
+    app.router.add_post("/v1/models",models)
 
     async def chat(request):
         job = jobs.submit(request.match_info["key"], await body(request), client,
@@ -215,7 +249,11 @@ WebSocket لربط الهاتف. أدخل رمز الاتصال في جلسات 
 استخدم معرّف نموذج صريحًا. التوليد الخارجي مغلق افتراضيًا وقد يستهلك رصيدًا
 عند التفعيل الصريح عبر COLAB_ALLOW_GENERATION=1. لا تضع المفاتيح داخل المشروع.""")
     parser.parse_args()
+    from pathlib import Path
+    state = Path(os.environ.get("COLAB_STATE_DIR", Path.home() / ".colab-super"))
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
     server = create_app(os.getenv("COLAB_HOST_ID", ""), os.getenv("COLAB_TOKEN", ""),
+                        database=state / "claims.sqlite3", strict=True,
                         allow_generation=os.getenv("COLAB_ALLOW_GENERATION") == "1")
     web.run_app(server, host="127.0.0.1", port=int(os.getenv("PORT", "8787")),
                 access_log=None)

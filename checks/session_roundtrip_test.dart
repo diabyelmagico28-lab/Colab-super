@@ -49,14 +49,15 @@ void main() {
     expect(c.gpuPool.totalOnlinePhysicalGpus, 2);
     expect(c.currentShardPlanPreview.topology,
         ShardingTopology.sameHostSplitConnections);
-    expect(c.toggleActivateShardedModel(), isTrue);
+    expect(c.toggleActivateShardedModel(), isFalse);
     await expectLater(sessions.connect(parts[3], token), throwsFormatException);
     expect(c.gpuPool.nodes.length, 2);
     sessions.toggle(first);
-    expect(c.activeShardPlan?.isDegraded, isTrue);
+    expect(c.activeShardPlan, isNull);
     expect(c.gpuPool.pickNodeForChat()?.id, second);
     final api = SessionApi(parts[1], token);
     addTearDown(api.close);
+    await api.handshake('dual');
     final lease = await api.request('reserve', body: {
       'devices': [0, 1]
     });
@@ -100,8 +101,8 @@ void main() {
         'polling release');
     c.selectShardedModelPreset(
         c.shardedModelPresets.firstWhere((m) => m.parameterBillions == 70));
-    expect(c.currentShardPlanPreview.topology,
-        ShardingTopology.crossNodeRpcPipeline);
+    expect(c.currentShardPlanPreview.fitsInCluster, isFalse);
+    expect(c.currentShardPlanPreview.slices, isEmpty);
     c.simulateParallelVideoDistribution();
     sessions.disconnect('dual');
     expect(

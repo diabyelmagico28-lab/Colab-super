@@ -1,0 +1,50 @@
+import asyncio, sys, os, json, re, tempfile, shutil, secrets, subprocess, hashlib, base64, zlib, socket, time
+from pathlib import Path
+from urllib.parse import urlsplit
+from importlib.metadata import version
+if sys.version_info < (3,11): raise RuntimeError("Python 3.11+ required for asyncio.timeout")
+if 'cs_runtime' not in globals():
+    cs_runtime = dict(root=Path(tempfile.mkdtemp(prefix='cs-')),host=PLATFORM+'-'+secrets.token_hex(12),
+                      token=secrets.token_urlsafe(36), process=None, public=None, epoch=None)
+S = cs_runtime
+root = S['root']
+port = 8787
+local = f'http://127.0.0.1:{port}'
+def source_check():
+    for name, digest in hashes.items():
+        if hashlib.sha256((root/name).read_bytes()).hexdigest()!=digest:
+            raise RuntimeError('Source mismatch '+name)
+    if {p.name for p in (root/'backend').iterdir()}!={Path(n).name for n in hashes}:
+        raise RuntimeError('Unexpected backend files')
+if not (root/'backend').exists():
+    files=json.loads(zlib.decompress(base64.b64decode(bundle)))
+    if files.keys()!=hashes.keys(): raise RuntimeError('Manifest mismatch')
+    (root/'backend').mkdir()
+    for name,content in files.items():
+        (root/name).write_bytes(base64.b64decode(content))
+source_check()
+print(PLATFORM,"base",commit,"local source",source,sys.version.split()[0], 'disk free GiB',shutil.disk_usage(root).free//2**30)
+if Path('/proc/meminfo').exists(): print([r.strip() for r in Path('/proc/meminfo').read_text().splitlines() if r.startswith(('MemTotal','MemAvailable'))])
+def detect():
+    rows=subprocess.check_output(['nvidia-smi','--query-gpu=index,uuid,name,memory.total,memory.free','--format=csv,noheader,nounits'],text=True)
+    import csv
+    cards={}
+    for i,u,n,t,f in csv.reader(rows.splitlines(),skipinitialspace=True):
+        if int(i) in cards or u in [c[0] for c in cards.values()] or not u.startswith('GPU-') or not 0<int(f)<=int(t):
+            raise RuntimeError('Invalid GPU inventory or no free memory')
+        cards[int(i)]=(u,n,int(t),int(f))
+    if not cards or sorted(cards)!=list(range(len(cards))): raise RuntimeError('Missing or non-contiguous GPU indices')
+    return cards
+cards=detect()
+for i,c in cards.items():print('CUDA:'+str(i),*c,'MiB total/free')
+def dependencies():
+    try:
+        v=tuple(map(int,version('aiohttp').split('.')[:3]))
+        return (3,12,15)<=v<(4,)
+    except Exception:return False
+if not dependencies():
+    subprocess.run([sys.executable,'-m','pip','install','-r',str(root/'backend/requirements.txt')],check=True)
+if not dependencies():raise RuntimeError('aiohttp version mismatch')
+import aiohttp
+if aiohttp.__version__!=version('aiohttp'):raise RuntimeError('Restart runtime to refresh aiohttp')
+print('aiohttp',aiohttp.__version__,S['host'])

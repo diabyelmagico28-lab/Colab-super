@@ -99,6 +99,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
             pinnedModules: _c.pinnedModules,
             conversations: _c.conversations,
             onPin: _c.toggleChatPin,
+            onDelete: _c.chat.deleteThread,
             isPinned: _c.isPinned,
             onSelectTab: _c.setTab,
             onNewChat: _c.startNewHomeChat,
@@ -137,7 +138,6 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                         onOpenMenu: _openDrawer,
                         onOpenGpuHub: () =>
                             _openModuleById(WorkspaceModuleId.gpuSessions),
-                        onSendMessage: _c.sendHomePreviewMessage,
                         onQuickNotice: _showNotice,
                       ),
                       AgentChatView(

@@ -1,0 +1,15 @@
+async def link(address):
+    S['public']=None
+    u=urlsplit(address)
+    require(u.scheme=='https' and u.hostname and u.username is None and u.password is None and u.path in ('','/') and not u.query and not u.fragment and not any(c in address for c in ('\\','?','#',' ')),'Use a trusted HTTPS origin only')
+    require(S['epoch'] and S['process'].poll() is None,'Start local server first')
+    origin=address.rstrip('/')
+    await check(local,S['token'],S['epoch'])
+    await check(origin,S['token'],S['epoch'])
+    S['public']=origin
+    print('تم التحقق من الرابط',origin,'والمضيف',S['host'])
+address=input('عنوان HTTPS موثوق يخصك وموجّه للسيرفر الحالي فقط، أو اتركه فارغًا ').strip()
+S['public']=None
+if address and input('سيتم التحقق من هوية السيرفر. اكتب اسم النطاق لتأكيد ملكيتك وثقتك به '+address+' ') == urlsplit(address).hostname:
+    await link(address)
+else:print('الاتصال محلي فقط')

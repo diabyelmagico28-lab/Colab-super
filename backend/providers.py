@@ -16,12 +16,15 @@ class Provider:
         self.kind, self.key, self.model = kind, key, model
         self.verified = False
         self.context = 0
+        self.devices = []
         self.tools = False
         if kind == "ollama":
             if model.lower().endswith((":cloud", "-cloud")):
                 raise ValueError("Expected a locally installed model")
             self.base = "http://127.0.0.1:11434/api"
             self.headers = {}
+        elif kind == "llama":
+            self.base, self.headers = "", {}
         elif kind == "gemini":
             self.base = "https://generativelanguage.googleapis.com/v1beta/models/" + model
             self.headers = {"x-goog-api-key": key}
@@ -43,7 +46,7 @@ class Provider:
         return result
 
     def state(self):
-        return dict(provider=self.kind, model=self.model,
+        return dict(provider=self.kind, model=self.model, devices=self.devices,
                     contextTokens=self.context, nativeTools=self.tools,
                     status="ready" if self.verified else "offline")
 

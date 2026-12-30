@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
@@ -14,7 +15,8 @@ class ColabSuperApp extends StatefulWidget {
   State<ColabSuperApp> createState() => _ColabSuperAppState();
 }
 
-class _ColabSuperAppState extends State<ColabSuperApp> {
+class _ColabSuperAppState extends State<ColabSuperApp>
+    with WidgetsBindingObserver {
   late final WorkspaceCoordinator _coordinator;
 
   @override
@@ -23,10 +25,20 @@ class _ColabSuperAppState extends State<ColabSuperApp> {
     _coordinator = WorkspaceCoordinator(
       storage: widget.storage ?? InMemoryWorkspaceStorage(),
     );
+    if (Platform.isIOS) {
+      WidgetsBinding.instance.addObserver(this);
+      _coordinator.sessions.restore();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _coordinator.sessions.restore();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _coordinator.dispose();
     super.dispose();
   }

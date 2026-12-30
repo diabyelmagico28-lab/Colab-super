@@ -8,15 +8,15 @@ class FloatingComposerBar extends StatefulWidget {
   const FloatingComposerBar({
     super.key,
     required this.hintText,
-    required this.onSubmitted,
+    this.onSubmitted,
     this.onAddTap,
     this.onSubmitChecked,
     this.onStop,
     this.onVoiceTap,
-  });
+  }) : assert(onSubmitted != null || onSubmitChecked != null);
 
   final String hintText;
-  final ValueChanged<String> onSubmitted;
+  final ValueChanged<String>? onSubmitted;
   final VoidCallback? onAddTap;
   final bool Function(String)? onSubmitChecked;
   final VoidCallback? onStop;
@@ -52,7 +52,7 @@ class _FloatingComposerBarState extends State<FloatingComposerBar> {
     if (checked != null) {
       if (!checked(text)) return;
     } else {
-      widget.onSubmitted(text);
+      widget.onSubmitted!(text);
     }
     if (mounted) _controller.clear();
   }

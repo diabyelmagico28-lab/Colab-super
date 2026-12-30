@@ -13,9 +13,13 @@ Future<void> waitFor(bool Function() ok, String message) async {
   fail(message);
 }
 
-Future<WorkspaceCoordinator> connect() async {
-  final p =
-      await Process.start('python3', ['-m', 'backend.tests.chat_fixture']);
+Future<WorkspaceCoordinator> connect({String? offlineMarker}) async {
+  final p = await Process.start('python3', [
+    '-m',
+    'backend.tests.chat_fixture'
+  ], environment: {
+    if (offlineMarker != null) 'CHAT_TEST_OFFLINE': offlineMarker
+  });
   final errors = p.stderr.transform(utf8.decoder).join();
   addTearDown(() async {
     p.kill();
@@ -109,7 +113,7 @@ void main() {
     expect(c.homeMessages.last.text, 'البداية ');
     expect(c.chat.retry(), isNotNull);
   });
-  for (final fault in ['drop', 'ack']) {
+  for (final fault in ['drop', 'ack', 'all-acks']) {
     test('recover $fault without duplicate prompt, text or generation',
         () async {
       final c = await connect();

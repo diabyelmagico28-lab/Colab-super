@@ -19,11 +19,15 @@ void main() {
     final context = tester.element(greetingFinder);
     expect(Directionality.of(context), TextDirection.rtl);
 
-    // Send a preview message in Home chat
+    // Offline submit preserves the draft and never appends a simulated reply.
     await tester.enterText(find.byType(TextField).first, 'مرحباً Colab Super');
     await tester.testTextInput.receiveAction(TextInputAction.send);
     await tester.pumpAndSettle();
-    expect(find.text('مرحباً Colab Super'), findsOneWidget);
+    expect(find.textContaining('معاينة التوجيه'), findsNothing);
+    expect(
+        tester.widget<TextField>(find.byType(TextField).first).controller!.text,
+        'مرحباً Colab Super');
+    expect(find.text('كيف يمكنني مساعدتك؟'), findsOneWidget);
 
     // Switch to Agent (Super) tab
     await tester.tap(find.byTooltip('الوكيل Super'));

@@ -17,7 +17,6 @@ class HomeChatView extends StatelessWidget {
     required this.activeGpuCount,
     required this.onOpenMenu,
     required this.onOpenGpuHub,
-    required this.onSendMessage,
     required this.onQuickNotice,
   });
 
@@ -26,7 +25,6 @@ class HomeChatView extends StatelessWidget {
   final int activeGpuCount;
   final VoidCallback onOpenMenu;
   final VoidCallback onOpenGpuHub;
-  final ValueChanged<String> onSendMessage;
   final ValueChanged<String> onQuickNotice;
 
   @override
@@ -194,21 +192,54 @@ class HomeChatView extends StatelessWidget {
                   },
                 ),
         ),
+        if (chat.unresolved case final String key)
+          Wrap(alignment: WrapAlignment.center, children: [
+            TextButton(
+                onPressed: onOpenGpuHub,
+                child: const Text('ربط السيرفر لاستكمال الرد')),
+            TextButton(
+                onPressed: () async {
+                  final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                              title: const Text('إلغاء استعادة الرد؟'),
+                              content: const Text(
+                                  'هيفضل النص الحالي محفوظ. ممكن يكون السيرفر لسه شغال، وإعادة المحاولة هتبدأ طلب جديد.'),
+                              actions: [
+                                TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: const Text('رجوع')),
+                                FilledButton(
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    child: const Text('إلغاء الاستعادة'))
+                              ]));
+                  if (ok == true && context.mounted) chat.abandonRecovery(key);
+                },
+                child: const Text('إلغاء الاستعادة'))
+          ]),
         FloatingComposerBar(
           hintText: 'اسأل عن أي شيء',
           onStop: chat.running ? chat.stop : null,
-          onSubmitChecked: !chat.isLive
-              ? null
-              : (text) {
-                  final error = chat.send(text);
-                  if (error != null) {
-                    onQuickNotice(error);
-                    if (chat.route == null) chooseModel();
-                    return false;
-                  }
-                  return true;
-                },
-          onSubmitted: onSendMessage,
+          onSubmitChecked: (text) {
+            if (!chat.isLive) {
+              ScaffoldMessenger.of(context)
+                ..hideCurrentSnackBar()
+                ..showSnackBar(SnackBar(
+                    behavior: SnackBarBehavior.floating,
+                    margin: const EdgeInsets.fromLTRB(12, 0, 12, 92),
+                    content: const Text('لا يوجد اتصال. احتفظنا بالمسودة.'),
+                    action: SnackBarAction(
+                        label: 'ربط سيرفر', onPressed: onOpenGpuHub)));
+              return false;
+            }
+            final error = chat.send(text);
+            if (error != null) {
+              onQuickNotice(error);
+              if (chat.route == null) chooseModel();
+              return false;
+            }
+            return true;
+          },
           onAddTap: onOpenGpuHub,
           onVoiceTap: () => onQuickNotice(
             'الإدخال الصوتي سيُربط في المرحلة 8.',

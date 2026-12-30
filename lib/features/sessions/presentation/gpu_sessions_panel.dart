@@ -133,9 +133,11 @@ class GpuSessionsPanel extends StatelessWidget {
                       )
                     else
                       Text(
-                        node.provider == RuntimeProvider.ollama
-                            ? 'Ollama'
-                            : _roleLabel(node.role),
+                        node.provider == RuntimeProvider.llama
+                            ? 'llama.cpp'
+                            : node.provider == RuntimeProvider.ollama
+                                ? 'Ollama'
+                                : _roleLabel(node.role),
                         style: const TextStyle(
                           fontSize: 12,
                           color: AppColors.actionBlue,

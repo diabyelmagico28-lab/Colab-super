@@ -3,6 +3,7 @@ enum RuntimeProvider {
   colab,
   kaggle,
   ollama,
+  llama,
   geminiApi,
   openRouterApi,
   customServer,
@@ -38,6 +39,7 @@ class ModelCapabilityProfile {
   const ModelCapabilityProfile({
     required this.modelId,
     required this.displayName,
+    this.deviceIndices = const [],
     this.supportsNativeTools = false,
     this.streaming = false,
     this.enabled = false,
@@ -49,6 +51,7 @@ class ModelCapabilityProfile {
 
   final String modelId;
   final String displayName;
+  final List<int> deviceIndices;
   final bool supportsNativeTools;
   final bool streaming;
   final bool enabled;
@@ -122,7 +125,10 @@ class RuntimeConnection {
 
   bool get isIdleReady => status == NodeStatus.ready;
 
-  bool get isModelService => isCloudApi || provider == RuntimeProvider.ollama;
+  bool get isModelService =>
+      isCloudApi ||
+      provider == RuntimeProvider.ollama ||
+      provider == RuntimeProvider.llama;
 
   bool get isCloudApi =>
       provider == RuntimeProvider.geminiApi ||

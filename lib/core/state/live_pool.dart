@@ -1,3 +1,4 @@
+import '../models/runtime_connection.dart';
 import '../models/gpu_job.dart';
 import '../models/model_sharding.dart';
 import '../runtime/runtime_sessions.dart';
@@ -9,11 +10,12 @@ import 'multi_gpu_pool.dart';
     RuntimeSessions sessions,
     MultiGpuPool previous,
     ModelShardPlan? plan,
-    VideoRenderManifest manifest) {
+    VideoRenderManifest manifest,
+    Map<String, GpuNodeRole> roles) {
   final pool = sessions.active
       ? MultiGpuPool([
           for (final node in sessions.nodes)
-            node.copyWith(role: previous.findById(node.id)?.role),
+            node.copyWith(role: roles[sessions.roleKey(node)]),
         ])
       : const MultiGpuPool(DefaultWorkspaceSeeds.initialNodes);
 

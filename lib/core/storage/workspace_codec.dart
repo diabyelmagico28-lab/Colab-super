@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../models/runtime_connection.dart';
 import '../models/chat_models.dart';
 import 'workspace_storage.dart';
 
@@ -38,6 +39,9 @@ List<PreviewMessage> _messages(dynamic rows) => [
 
 String encodeWorkspace(WorkspaceData data) => jsonEncode({
       'version': 1,
+      'gpuRoles': data.gpuRoles.map((k, v) => MapEntry(k, v.name)),
+      'pending': data.pending,
+      'localModels': data.localModels,
       'theme': data.theme.name,
       'pins': data.pins.toList(),
       'project': data.project,
@@ -110,6 +114,60 @@ WorkspaceData decodeWorkspace(String source) {
   }
   if (data.current != null && !data.threads.containsKey(data.current)) {
     throw const FormatException();
+  }
+  // A broken checkpoint must not discard a readable conversation or trigger a request.
+  final roles = root['gpuRoles'];
+  if (roles is _Row) {
+    for (final entry in roles.entries) {
+      if (!RegExp(r'^[a-zA-Z0-9_-]{1,64}:[a-f0-9]{64}$').hasMatch(entry.key))
+        continue;
+      for (final role in [
+        GpuNodeRole.chatAndAgent,
+        GpuNodeRole.videoRenderOnly
+      ]) {
+        if (entry.value == role.name) data.gpuRoles[entry.key] = role;
+      }
+    }
+  }
+  final choices = root['localModels'];
+  if (choices is _Row) {
+    for (final e in choices.entries) {
+      final model = e.value;
+      if (data.threads.containsKey(e.key) &&
+          model is String &&
+          RegExp(r'^[0-9a-f]{64}\|[A-Za-z0-9_-]{1,64}:(ollama|llama)\|[a-zA-Z0-9._:/-]{1,180}$')
+              .hasMatch(model)) {
+        data.localModels[e.key] = model;
+      }
+    }
+  }
+  final pending = root['pending'];
+  if (pending is _Row) {
+    final seen = <String>{};
+    for (final entry in pending.entries) {
+      final row = entry.value;
+      final messages = data.threads[entry.key];
+      if (row is! _Row ||
+          messages == null ||
+          messages.length < 2 ||
+          messages.last.isUser ||
+          messages.last.id != row['slot'] ||
+          !messages[messages.length - 2].isUser) continue;
+      bool matches(String name, String pattern) =>
+          row[name] is String && RegExp(pattern).hasMatch(row[name]);
+      if (!matches('host', r'^[a-zA-Z0-9_-]{1,64}$') ||
+          !matches('key', r'^chat-[0-9a-f]{32}$') ||
+          !matches('epoch', r'^[0-9a-f]{32}$') ||
+          !matches('identity', r'^[0-9a-f]{64}$') ||
+          !matches('fingerprint', r'^[0-9a-f]{64}$') ||
+          row['cursor'] is! int ||
+          row['cursor'] < 0 ||
+          row['cursor'] > 999999999999999999 ||
+          row['label'] is! String ||
+          row['model'] is! String ||
+          !seen.add(row['key'])) continue;
+      data.pending[entry.key] = row;
+    }
   }
   data.pinnedChats.addAll((root['pinnedChats'] as List).cast<String>());
   data.agent

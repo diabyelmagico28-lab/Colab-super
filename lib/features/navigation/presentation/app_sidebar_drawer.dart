@@ -11,6 +11,7 @@ class AppSidebarDrawer extends StatelessWidget {
     required this.pinnedModules,
     required this.conversations,
     required this.onPin,
+    required this.onDelete,
     required this.isPinned,
     required this.onSelectTab,
     required this.onNewChat,
@@ -22,7 +23,7 @@ class AppSidebarDrawer extends StatelessWidget {
 
   final List<WorkspaceModuleItem> pinnedModules;
   final List<ConversationPreview> conversations;
-  final ValueChanged<String> onPin;
+  final ValueChanged<String> onPin, onDelete;
   final bool Function(String) isPinned;
   final ValueChanged<int> onSelectTab;
   final VoidCallback onNewChat;
@@ -124,6 +125,24 @@ class AppSidebarDrawer extends StatelessWidget {
                 ),
                 for (final chat in conversations)
                   InkWell(
+                    onLongPress: () async {
+                      final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (c) => AlertDialog(
+                                  title: const Text('حذف المحادثة؟'),
+                                  content: const Text(
+                                      'سيُحذف السجل من التطبيق وسنطلب إيقاف أي رد جارٍ. قد يستمر التنفيذ إذا انقطع الاتصال.'),
+                                  actions: [
+                                    TextButton(
+                                        onPressed: () =>
+                                            Navigator.pop(c, false),
+                                        child: const Text('إلغاء')),
+                                    FilledButton(
+                                        onPressed: () => Navigator.pop(c, true),
+                                        child: const Text('حذف المحادثة'))
+                                  ]));
+                      if (ok == true && context.mounted) onDelete(chat.id);
+                    },
                     onTap: () {
                       Navigator.of(context).pop();
                       onSelectConversation(chat);

@@ -91,7 +91,7 @@ class MultiGpuPool {
   /// Builds a VRAM & layer sharding plan preferring same-host connections before cross-host RPC.
   ModelShardPlan buildModelShardPlan(
     ShardedModelSpec model, {
-    bool allowCrossNodeRpc = true,
+    bool allowCrossNodeRpc = false,
   }) {
     final llmGpus = onlineGpuNodes
         .where((n) =>
@@ -176,40 +176,30 @@ class MultiGpuPool {
     // 3) Combine across all eligible nodes (same-host group or cross-host RPC pipeline)
     final rpcNodes = allowCrossNodeRpc
         ? llmGpus
-            .where((n) => n.supports(RuntimeCapability.crossNodeRpcWorker))
+            .where((n) =>
+                n.hostGroupId.isNotEmpty &&
+                n.supports(RuntimeCapability.crossNodeRpcWorker))
             .toList(growable: false)
         : const <RuntimeConnection>[];
 
-    final poolForSplit = rpcNodes.length >= 2 ? rpcNodes : llmGpus;
-    final totalUsable =
-        poolForSplit.fold(0.0, (sum, n) => sum + n.usableVramGb);
+    if (rpcNodes.map((n) => n.hostGroupId).toSet().length < 2) {
+      return ModelShardPlan(
+          model: model,
+          topology: ShardingTopology.singleGpu,
+          slices: const [],
+          totalUsableVramGb: 0,
+          fitsInCluster: false,
+          warningsAr: const [
+            'الذاكرة غير كافية على مضيف واحد. لا يوجد اتصال RPC خاص ومعتمد بين مضيفين.'
+          ]);
+    }
+    final poolForSplit = rpcNodes;
+    final totalUsable = rpcNodes.fold(0.0, (sum, n) => sum + n.usableVramGb);
     final fits = totalUsable >= model.requiredVramGb;
-
-    final distinctHosts = poolForSplit
-        .map((n) => n.hostGroupId.isNotEmpty ? n.hostGroupId : n.id)
-        .toSet();
-    final allShareSameHost =
-        poolForSplit.length >= 2 && distinctHosts.length == 1;
-
-    final ShardingTopology topology;
-    if (allShareSameHost) {
-      topology = ShardingTopology.sameHostSplitConnections;
-    } else if (poolForSplit.length >= 2) {
-      topology = ShardingTopology.crossNodeRpcPipeline;
-    } else {
-      topology = ShardingTopology.singleGpu;
-    }
-
-    final warnings = <String>[];
-    if (topology == ShardingTopology.sameHostSplitConnections) {
-      warnings.add(
-        'الكروت على نفس السيرفر (${distinctHosts.first}) باتصالات منفصلة — ربط محلي بدون تأخير إنترنت.',
-      );
-    } else if (topology == ShardingTopology.crossNodeRpcPipeline) {
-      warnings.add(
-        'التقسيم عبر سيرفرات مختلفة (llama.cpp RPC) يتطلب نفق TCP مستقر (Tailscale/wstunnel) وسرعته أبطأ من كرتين على نفس السيرفر.',
-      );
-    }
+    const topology = ShardingTopology.crossNodeRpcPipeline;
+    final warnings = <String>[
+      'تقدير فقط، يتطلب محركًا متوافقًا وشبكة خاصة معتمدة.'
+    ];
     if (!fits) {
       final need = model.requiredVramGb.toStringAsFixed(1);
       final have = totalUsable.toStringAsFixed(1);

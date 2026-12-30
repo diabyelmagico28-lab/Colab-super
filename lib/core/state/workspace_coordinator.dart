@@ -39,14 +39,26 @@ class WorkspaceCoordinator extends ChangeNotifier {
   final ResilientTransportConfig transportConfig =
       const ResilientTransportConfig();
 
-  late final sessions = RuntimeSessions(_syncDevices, transportConfig);
+  late final sessions = RuntimeSessions(_syncDevices, transportConfig,
+      onForget: (host) {
+        _data.gpuRoles.removeWhere((key, _) => key.startsWith('$host:'));
+        _storage.save();
+      },
+      excludedDevices: () => {
+            for (final n in _gpuPool.gpuNodes)
+              if (n.role == GpuNodeRole.videoRenderOnly) n.id,
+            for (final scene in _videoManifest.chunks)
+              if (scene.status == SceneChunkStatus.rendering &&
+                  scene.assignedNodeId != null)
+                scene.assignedNodeId!,
+          });
 
-  late final chat = LiveChat(sessions, _data, _changed, notifyListeners,
+  late final chat = LiveChat(sessions, _storage, _changed, notifyListeners,
       () => _gpuPool.chatBlockedHosts(shardedLockedNodeIds, _videoManifest));
 
   void _syncDevices() {
-    final (pool, plan, manifest) =
-        reconcilePool(sessions, _gpuPool, _activeShardPlan, _videoManifest);
+    final (pool, plan, manifest) = reconcilePool(
+        sessions, _gpuPool, _activeShardPlan, _videoManifest, _data.gpuRoles);
     _gpuPool = pool;
     _activeShardPlan = plan;
     _videoManifest = manifest;
@@ -180,7 +192,8 @@ class WorkspaceCoordinator extends ChangeNotifier {
         _activeShardPlan!.model.modelId == _selectedShardedModel.modelId) {
       return _activeShardPlan!;
     }
-    return _gpuPool.buildModelShardPlan(_selectedShardedModel);
+    return _gpuPool.buildModelShardPlan(_selectedShardedModel,
+        allowCrossNodeRpc: !sessions.active);
   }
 
   List<WorkspaceModuleItem> get pinnedModules {
@@ -258,13 +271,15 @@ class WorkspaceCoordinator extends ChangeNotifier {
 
   /// Activates or releases large-model sharding, automatically protecting VRAM from video jobs.
   bool toggleActivateShardedModel() {
+    if (sessions.active) return false;
     if (_activeShardPlan != null && _activeShardPlan!.isActive) {
       _activeShardPlan = null;
       _poolChanged();
       return false;
     }
 
-    final plan = _gpuPool.buildModelShardPlan(_selectedShardedModel);
+    final plan = _gpuPool.buildModelShardPlan(_selectedShardedModel,
+        allowCrossNodeRpc: !sessions.active);
     if (!plan.fitsInCluster) {
       _activeShardPlan = plan.copyWith(isActive: false);
       _poolChanged();
@@ -318,6 +333,15 @@ class WorkspaceCoordinator extends ChangeNotifier {
     ];
     final nextRole = roles[(roles.indexOf(node.role) + 1) % roles.length];
     _gpuPool = _gpuPool.updateNode(node.copyWith(role: nextRole));
+    final key = sessions.roleKey(node);
+    if (key != null) {
+      if (nextRole == GpuNodeRole.autoShared) {
+        _data.gpuRoles.remove(key);
+      } else {
+        _data.gpuRoles[key] = nextRole;
+      }
+      _storage.save();
+    }
 
     if (nextRole == GpuNodeRole.videoRenderOnly &&
         _activeShardPlan != null &&

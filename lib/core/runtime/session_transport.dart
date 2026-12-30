@@ -1,10 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'package:crypto/crypto.dart';
+import 'backend_pin.dart';
 
 import '../models/transport_contract.dart';
 
 typedef Json = Map<String, dynamic>;
+
+class IncompatibleServer implements Exception {}
 
 class SessionApi {
   SessionApi(String address, this._token) : base = Uri.parse(address.trim()) {
@@ -25,14 +30,65 @@ class SessionApi {
   final Uri base;
   final String _token;
   final _http = HttpClient()..connectionTimeout = const Duration(seconds: 6);
-  Map<String, String> get _headers => {'Authorization': 'Bearer $_token'};
+  String? _session;
+  Map<String, String> get _headers {
+    if (_session == null) throw StateError('Handshake required');
+    return {'Authorization': 'Bearer $_session'};
+  }
+
+  String _sign(String value) =>
+      Hmac(sha256, utf8.encode(_token)).convert(utf8.encode(value)).toString();
+  String identity(String host) => _sign('host|$host');
+
+  String gpuIdentity(String host, String uuid) => _sign('gpu|$host|$uuid');
+
+  Future<Json> handshake(String? expected) async {
+    _session = null;
+    final random = Random.secure();
+    final nonce = List.generate(
+            16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'))
+        .join();
+    Json hello;
+    try {
+      hello = await request('hello', query: {'api': '2', 'nonce': nonce});
+    } on HttpException catch (e) {
+      if (['HTTP 404', 'HTTP 401', 'HTTP 426'].contains(e.message))
+        throw IncompatibleServer();
+      rethrow;
+    }
+    final host = hello['hostGroupId'], epoch = hello['epoch'];
+    if (hello['api'] != 2 ||
+        hello['base'] != backendBase ||
+        hello['source'] != backendSource) throw IncompatibleServer();
+    final scope = '2|$host|$epoch|$backendSource';
+    if ((expected != null && host != expected) ||
+        hello['proof'] != _sign('hello|$nonce|$scope'))
+      throw const FormatException('Host proof');
+    _session = _sign('session|$scope');
+    try {
+      final info = await request('sessions');
+      if (info['hostGroupId'] != host ||
+          info['epoch'] != epoch ||
+          info['api'] != 2 ||
+          info['source'] != backendSource ||
+          !(info['capabilities'] as List)
+              .toSet()
+              .containsAll(['snapshots', 'poll', 'ws', 'claims']))
+        throw IncompatibleServer();
+      return info;
+    } catch (_) {
+      _session = null;
+      rethrow;
+    }
+  }
 
   Future<Json> request(String path,
       {Map<String, String>? query, Json? body}) async {
+    final headers = path == 'hello' ? null : _headers;
     final uri = base.replace(path: '/v1/$path', queryParameters: query);
     final req = await _http.openUrl(body == null ? 'GET' : 'POST', uri);
     req.followRedirects = false;
-    _headers.forEach(req.headers.set);
+    headers?.forEach(req.headers.set);
     if (body != null) {
       req.headers.contentType = ContentType.json;
       req.add(utf8.encode(jsonEncode(body)));
@@ -62,9 +118,12 @@ class SessionApi {
 class DeviceStream {
   DeviceStream(
       this.api, this.key, this.epoch, int lastId, this.publish, this.offline,
-      {this.config = const ResilientTransportConfig(), this.onExpired})
+      {this.config = const ResilientTransportConfig(),
+      this.onExpired,
+      this.fingerprint})
       : cursor = StreamCursor(jobId: key, lastEventId: lastId);
 
+  final String? fingerprint;
   final void Function()? onExpired;
   final SessionApi api;
   final String key;
@@ -96,7 +155,9 @@ class DeviceStream {
   void accept(Json data, TransportMode mode) {
     if (_closed) return;
     final nextEpoch = data['epoch'] as String;
-    if (nextEpoch != epoch && onExpired != null) {
+    if ((nextEpoch != epoch ||
+            (fingerprint != null && data['fingerprint'] != fingerprint)) &&
+        onExpired != null) {
       onExpired!();
       return;
     }
@@ -150,7 +211,9 @@ class DeviceStream {
               .timeout(config.heartbeatTimeout);
           accept(packet, TransportMode.resumablePolling);
         } on HttpException catch (e) {
-          if (!_closed && onExpired != null && e.message == 'HTTP 404') {
+          if (!_closed &&
+              onExpired != null &&
+              const {'HTTP 404', 'HTTP 410', 'HTTP 401'}.contains(e.message)) {
             onExpired!();
             return;
           }
