@@ -47,6 +47,8 @@ async def main():
                 await asyncio.sleep(6)
             else:
                 await asyncio.sleep(0.65)
+            if prompt == "partial-fail" and calls[prompt] == 2:
+                return response
             await send(f"{prompt} #{calls[prompt]} history={len(msgs)-2}", True)
         except ConnectionError:
             pass
@@ -72,10 +74,20 @@ async def main():
 
     @web.middleware
     async def faults(request, handler):
+        trace = os.getenv("CHAT_TEST_OFFLINE", "")
+        if trace and request.path.startswith("/v1/chat-"):
+            with open(trace + ".events", "a") as log:
+                log.write("1")
         if (request.path.startswith("/v1/chat-") and request.path.endswith(("/ws", "/events"))
                 and os.path.isfile(os.environ.get("CHAT_TEST_OFFLINE", ""))):
+            if os.environ["CHAT_TEST_OFFLINE"].endswith("auth"):
+                raise web.HTTPUnauthorized()
             raise web.HTTPServiceUnavailable()
         if request.path.endswith("/start"):
+            marker = os.environ.get("CHAT_TEST_OFFLINE", "")
+            if marker:
+                with open(marker + ".starts", "a") as log:
+                    log.write("1")
             body = await request.json()
             prompt = body["messages"][-1]["content"]
             key = request.match_info["key"]

@@ -68,7 +68,7 @@ class Manager:
                     await engine.load(entry, client, allowed)
             elif action == "benchmark":
                 async with self.jobs.locks["llama"]:
-                    await engine.benchmark(client)
+                    await engine.benchmark(client, allowed)
             elif action == "stop":
                 async with self.jobs.locks["llama"]:
                     await engine.stop()
@@ -136,6 +136,8 @@ class Manager:
         elif active == name or (active and action == "start"):
             raise web.HTTPConflict()
         allowed = self.selected(data)
+        if action == "benchmark" and not self.engine.can_benchmark(allowed):
+            raise web.HTTPConflict()
         if action in ("start","download"):
             try:
                 allocation(self.engine.pool, store.entries[name], allowed)

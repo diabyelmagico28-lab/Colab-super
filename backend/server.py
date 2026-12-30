@@ -109,7 +109,14 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
             raise web.HTTPBadRequest()
         cursor = int(raw)
         reset = request.query.get("epoch") != pool.epoch
-        packet = dict(epoch=pool.epoch, **channel.read(cursor, reset))
+        def snapshot(reset=False):
+            packet = dict(epoch=pool.epoch, **channel.read(cursor, reset))
+            if key in pool.channels:
+                packet["revision"] = pool.inventory_revision
+                packet["inventory"] = {f"gpu-{i}": card["uuid"] for i, card in pool.cards.items()}
+            return packet
+
+        packet = snapshot(reset)
         if request.path.endswith("/events"):
             return reply(**packet)
         ws = web.WebSocketResponse(heartbeat=10, max_msg_size=4096)
@@ -135,7 +142,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
                     break
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(changed.wait(), 3)
-                packet = dict(epoch=pool.epoch, **channel.read(cursor))
+                packet = snapshot()
         finally:
             reader.cancel()
             await asyncio.gather(reader, return_exceptions=True)
@@ -153,22 +160,39 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
             raise web.HTTPBadRequest()
         return data
 
+    def lease_key(request, data):
+        key = request.headers.get("X-Lease")
+        if key is None:
+            return None
+        if not re.fullmatch("[0-9a-f]{64}", key) or data.get("epoch") != pool.epoch:
+            raise web.HTTPConflict()
+        return contract.sign("manual|" + pool.epoch + "|" + key)
+
     async def reserve(request):
         data = await body(request)
+        key = lease_key(request, data)
+        if key and data.get("check") is True:
+            claim = pool.claims.get(key)
+            return reply(held=bool(claim and claim[1] > pool.clock()))
         ids = data.get("devices")
         if not isinstance(ids, list) or not ids or len(ids) > 64 or any(
                 type(i) is not int or i < 0 for i in ids):
             raise web.HTTPBadRequest()
         try:
-            ticket = pool.acquire(ids)
+            if key in pool.claims:
+                raise web.HTTPConflict()
+            ticket = pool.acquire(ids, ticket=key)
         except ValueError:
             raise web.HTTPBadRequest()
         except RuntimeError:
             raise web.HTTPConflict()
+        if key:
+            return reply(held=True, ttlSeconds=60)
         return reply(ticket=ticket, ttlSeconds=60)
 
     async def release(request):
-        ticket = (await body(request)).get("ticket")
+        data = await body(request)
+        ticket = lease_key(request, data) or data.get("ticket")
         if not isinstance(ticket, str) or not ticket:
             raise web.HTTPBadRequest()
         pool.release(ticket)

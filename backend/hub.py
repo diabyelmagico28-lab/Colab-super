@@ -243,9 +243,13 @@ class Engine:
             raise ValueError("gpu_offload_unverified")
         return used
 
-    async def benchmark(self, client):
+    def can_benchmark(self, allowed):
+        return (self.provider.verified and self.lease in self.pool.claims
+                and bool(self.devices) and set(self.devices).issubset(allowed or []))
+
+    async def benchmark(self, client, allowed):
         # Fixed synthetic input only. The native endpoint reports actual tokenizer counts.
-        if self.lease not in self.pool.claims or not self.provider.verified:
+        if not self.can_benchmark(allowed):
             raise ValueError("engine_or_device_lost")
         started = time.monotonic()
         url = self.provider.base.removesuffix("/v1") + "/completion"

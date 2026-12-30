@@ -18,6 +18,48 @@ Future<void> until(bool Function() ready, String label) async {
 }
 
 void main() {
+  test('live inventory requires trust, returns and detects replacement',
+      () async {
+    final dir = Directory.systemTemp.createTempSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final marker = File('${dir.path}/extra')..createSync();
+    final p = await Process.start('python3', ['-m', 'backend.tests.fixture'],
+        environment: {'CARD_TEST': marker.path});
+    addTearDown(() async {
+      p.kill();
+      await p.exitCode;
+    });
+    final args = (await p.stdout
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .first)
+        .split(' ');
+    final c = WorkspaceCoordinator(storage: InMemoryWorkspaceStorage());
+    addTearDown(c.dispose);
+    final s = c.sessions;
+    await s.connect(args[1], args.first);
+    expect(c.gpuPool.totalOnlinePhysicalGpus, 1);
+    marker.writeAsStringSync('second');
+    await until(() => s.offers('dual').isNotEmpty, 'trust request for GPU1');
+    expect(c.gpuPool.totalOnlinePhysicalGpus, 1);
+    await s.approveGpu('dual', 'gpu-1', 'GPU-second');
+    await until(
+        () => s.mode('dual:gpu-1') == TransportMode.webSocket, 'second socket');
+    expect(c.gpuPool.totalOnlinePhysicalGpus, 2);
+    marker.writeAsStringSync('');
+    await until(() => c.gpuPool.totalOnlinePhysicalGpus == 1, 'disappear');
+    marker.writeAsStringSync('second');
+    await until(() => c.gpuPool.totalOnlinePhysicalGpus == 2, 'return');
+    marker.writeAsStringSync('changed');
+    await until(
+        () => s.offers('dual')['gpu-1'] == 'GPU-changed', 'replacement');
+    expect(s.nodes.length, 2);
+    expect(c.gpuPool.totalOnlinePhysicalGpus, 1);
+    await s.approveGpu('dual', 'gpu-1', 'GPU-changed');
+    expect(s.nodes.length, 2);
+    expect(c.gpuPool.totalOnlinePhysicalGpus, 2);
+  });
+
   test(
       'Flutter coordinator and Python server: independent sockets, busy guard, resume and HTTP fallback',
       () async {
@@ -79,6 +121,9 @@ void main() {
         () =>
             c.gpuPool.onlineGpuNodes.every((n) => n.status == NodeStatus.busy),
         'manual reservation');
+    expect(sessions.reserved('dual'), isTrue);
+    sessions.disconnect('dual');
+    await sessions.connect(parts[1], token);
     expect(sessions.reserved('dual'), isTrue);
     await sessions.release('dual');
     await until(() => c.gpuPool.onlineGpuNodes.every((n) => n.isIdleReady),

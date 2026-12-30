@@ -13,7 +13,8 @@ Future<void> waitFor(bool Function() ok, String message) async {
   fail(message);
 }
 
-Future<WorkspaceCoordinator> connect({String? offlineMarker}) async {
+Future<WorkspaceCoordinator> connect(
+    {String? offlineMarker, List<String>? credentials}) async {
   final p = await Process.start('python3', [
     '-m',
     'backend.tests.chat_fixture'
@@ -31,6 +32,7 @@ Future<WorkspaceCoordinator> connect({String? offlineMarker}) async {
           .transform(const LineSplitter())
           .first)
       .split(' ');
+  credentials?.addAll(parts);
   final c = WorkspaceCoordinator(storage: InMemoryWorkspaceStorage());
   addTearDown(c.dispose);
   await c.sessions.connect(parts.first, parts.last);
@@ -45,6 +47,70 @@ Future<WorkspaceCoordinator> connect({String? offlineMarker}) async {
 }
 
 void main() {
+  test('same label different identity leaves A untouched', () async {
+    final a = <String>[], b = <String>[];
+    final c = await connect(credentials: a);
+    final dir = Directory.systemTemp.createTempSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final marker = '${dir.path}/audit';
+    await connect(credentials: b, offlineMarker: marker);
+    expect(c.chat.send('identity'), isNull);
+    await waitFor(() => c.homeMessages.last.text.isNotEmpty, 'partial');
+    final key = c.chat.current!.key;
+    c.sessions.disconnect('lab');
+    await c.sessions.connect(b.first, b.last);
+    await waitFor(() => c.sessions.mode('lab:ollama') != null, 'B online');
+    expect(File('$marker.events').existsSync(), isFalse);
+    expect(c.chat.unresolved, key);
+    expect(c.chat.retry(), isNotNull);
+    c.sessions.disconnect('lab');
+    await c.sessions
+        .connect(a.first.replaceFirst('127.0.0.1', 'localhost'), a.last);
+    await waitFor(() => c.chat.data.pending.isEmpty, 'restore A');
+    expect(c.homeMessages.last.id, key);
+    expect(c.homeMessages.last.text, 'البداية identity #1 history=0');
+  });
+  test('partial retry failure and stop preserve completed history', () async {
+    final c = await connect();
+    c.chat.send('partial-fail');
+    await waitFor(() => !c.chat.running, 'first');
+    final old = c.homeMessages.last;
+    for (final stop in [false, true]) {
+      expect(c.chat.retry(), isNull);
+      await waitFor(() => c.homeMessages.last.text.isNotEmpty, 'partial');
+      expect(c.history(c.currentChatId!).last, same(old));
+      if (stop) c.chat.stop();
+      await waitFor(() => !c.chat.running, 'failed replacement');
+      expect(c.homeMessages.last, same(old));
+    }
+    expect(c.chat.retry(), isNull);
+    await waitFor(() => !c.chat.running, 'replacement');
+    expect(c.homeMessages, hasLength(2));
+    expect(c.homeMessages.last.text, 'البداية partial-fail #4 history=0');
+  });
+  test('401 waits for authenticated reconnect without another start', () async {
+    final dir = Directory.systemTemp.createTempSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final marker = File('${dir.path}/auth')..createSync();
+    final args = <String>[];
+    final c = await connect(offlineMarker: marker.path, credentials: args);
+    expect(c.chat.send('auth'), isNull);
+    final id = c.chat.current!.key;
+    await waitFor(() => !c.chat.running, 'auth pause');
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    expect(c.chat.unresolved, id);
+    expect(c.chat.canRetry, isFalse);
+    expect(File('${marker.path}.events').readAsStringSync(), '11');
+    marker.deleteSync();
+    c.sessions.disconnect('lab');
+    await c.sessions.connect(args.first, args.last);
+    await waitFor(() => c.chat.data.pending.isEmpty, 'resume');
+    expect(c.homeMessages, hasLength(2));
+    expect(c.homeMessages.last.id, id);
+    expect(c.homeMessages.last.text, 'البداية auth #1 history=0');
+    expect(File('${marker.path}.starts').readAsStringSync(), '1');
+  });
+
   test(
       'real HTTP stream, per-chat isolation, explicit cloud only and conversation context',
       () async {

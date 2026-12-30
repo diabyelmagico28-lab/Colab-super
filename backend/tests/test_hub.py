@@ -117,7 +117,11 @@ class Hub(unittest.IsolatedAsyncioTestCase):
             await manager.task
             self.assertEqual(manager.status()["active"], "demo")
             self.assertEqual(len(self.pool.claims), 1)
-            await manager.request(dict(data, action="benchmark"), client)
+            for blocked in ([], None):
+                with self.assertRaises(web.HTTPConflict):
+                    await manager.request(dict(data, action="benchmark", devices=blocked), client)
+                self.assertIsNone(manager.task)
+            await manager.request(dict(data, action="benchmark", devices=list(engine.devices)), client)
             await manager.task
             self.assertEqual(engine.metrics["tokensPerSecond"], 7.2)
             async with jobs.locks["llama"]:

@@ -147,6 +147,20 @@ class ServerControls extends StatelessWidget {
                     context: context,
                     builder: (_) => ModelManager(sessions, host)),
                 child: const Text('مدير النماذج')),
+            for (final card in sessions.offers(host).entries)
+              TextButton(
+                  onPressed: () async {
+                    try {
+                      await sessions.approveGpu(host, card.key, card.value);
+                    } catch (_) {
+                      if (context.mounted)
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                            content: Text(
+                                'تعذّر التحقق من الكارت. راجع هوية الجهاز.')));
+                    }
+                  },
+                  child: Text(
+                      'تحقق من هوية ${card.key} ثم اضغط للثقة بهذه الجلسة فقط · ${card.value}')),
             if (sessions.reserved(host) ||
                 sessions.nodes
                     .any((n) => n.hostGroupId == host && !n.isModelService))

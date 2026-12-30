@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:colab_super/core/state/workspace_coordinator.dart';
 import 'package:colab_super/core/storage/file_workspace_storage.dart';
 import 'package:colab_super/core/models/chat_models.dart';
-import 'live_chat_test.dart' show waitFor;
+import 'live_chat_test.dart' show waitFor, connect;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -52,6 +52,11 @@ void main() {
     final next =
         WorkspaceCoordinator(storage: await FileWorkspaceStorage.open(dir));
     addTearDown(next.dispose);
+    final other = <String>[];
+    await connect(credentials: other);
+    await next.sessions.connect(other.first, other.last);
+    expect(next.chat.unresolved, id);
+    next.sessions.disconnect('lab', manual: false);
     await next.sessions.restore();
     await waitFor(() => next.homeMessages.last.replyStatus == ReplyStatus.done,
         'recovery');
@@ -59,7 +64,22 @@ void main() {
     expect(next.chat.selection, chosen);
     expect(next.homeMessages.last.id, id);
     expect(next.homeMessages.last.text, 'البداية cold #1 history=0');
+    expect(next.chat.retry(), isNull);
+    await waitFor(
+        () => next.homeMessages.last.text.isNotEmpty, 'partial retry');
+    await next.chat.storage.save();
+    final reopened = await FileWorkspaceStorage.open(dir);
+    expect(reopened.data.pending.values.single['partial'], 'البداية ');
+    expect(reopened.data.messages.last.id, id);
+    expect(reopened.data.messages.last.replyStatus, ReplyStatus.done);
     next.sessions.disconnect('lab');
+    final resumed = WorkspaceCoordinator(storage: reopened);
+    addTearDown(resumed.dispose);
+    await resumed.sessions.restore();
+    await waitFor(() => resumed.chat.data.pending.isEmpty, 'retry recovered');
+    expect(resumed.homeMessages.last.text, 'البداية cold #2 history=0');
+    expect(resumed.homeMessages, hasLength(2));
+    resumed.sessions.disconnect('lab');
     final before = saved;
     await expectLater(next.sessions.relink('lab', 'http://invalid.example'),
         throwsFormatException);

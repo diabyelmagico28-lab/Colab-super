@@ -68,6 +68,7 @@ class Pool:
         self.claims = {}
         self.clock = clock
         self.probe_ok = False
+        self.inventory_revision = 0
 
     def publish(self, key, state):
         if key not in self.channels:
@@ -77,6 +78,9 @@ class Pool:
     def update(self, cards):
         self.probe_ok = cards is not None
         previous, self.cards = self.cards, cards or {}
+        if ({i: c["uuid"] for i, c in previous.items()} !=
+                {i: c["uuid"] for i, c in self.cards.items()}):
+            self.inventory_revision += 1
         for idx, old in previous.items():
             if idx not in self.cards:
                 self.publish(f"gpu-{idx}", dict(old, status="offline"))
@@ -95,7 +99,7 @@ class Pool:
             status = "busy" if idx in busy or card["freeMiB"] * 100 <= card["totalMiB"] * 15 else "ready"
             self.publish(f"gpu-{idx}", dict(card, status=status))
 
-    def acquire(self, indices, duration=60):
+    def acquire(self, indices, duration=60, *, ticket=None):
         # All requested cards or none. A failed acquisition never partially locks a host.
         if not indices or len(indices) != len(set(indices)):
             raise ValueError("duplicate or empty request")
@@ -103,7 +107,7 @@ class Pool:
         for i in indices:
             if i not in self.cards or self.channels[f"gpu-{i}"].events[-1]["state"]["status"] != "ready":
                 raise RuntimeError("unavailable")
-        ticket = secrets.token_urlsafe(24)
+        ticket = ticket or secrets.token_urlsafe(24)
         devices = {i: self.cards[i]["uuid"] for i in indices}
         self.claims[ticket] = devices, self.clock() + duration
         self.refresh()

@@ -70,6 +70,27 @@ class Sessions(AioHTTPTestCase):
             r = await self.client.post('/v1/reserve', headers=AUTH, json={'devices': devices})
             self.assertEqual(r.status, 400)
 
+    async def test_lease_capability_epoch_and_owner(self):
+        epoch = (await (await self.client.get('/v1/sessions', headers=AUTH)).json())['epoch']
+        owner = {**AUTH, "X-Lease": "a"*64}
+        peer = {**AUTH, "X-Lease": "b"*64}
+
+        async def post(path, headers, **body):
+            return await self.client.post('/v1/' + path, headers=headers, json={"epoch": epoch, **body})
+
+        response = await post('reserve', owner, devices=[0])
+        self.assertEqual(await response.json(), {"held": True, "ttlSeconds": 60})
+        self.assertEqual((await post('reserve', owner, devices=[1])).status, 409)
+        self.assertEqual((await post('release', owner, epoch='old')).status, 409)
+        await post('release', peer)
+        self.assertFalse((await (await post('reserve', peer, check=True)).json())['held'])
+        self.assertTrue((await (await post('reserve', owner, check=True)).json())['held'])
+        self.assertEqual((await post('reserve', peer, devices=[0])).status, 409)
+        await post('release', owner)
+        self.assertEqual((await post('reserve', peer, devices=[0])).status, 200)
+        await post('release', owner)
+        self.assertTrue((await (await post('reserve', peer, check=True)).json())['held'])
+
     async def test_websocket_to_polling_and_resume(self):
         info = await (await self.client.get('/v1/sessions', headers=AUTH)).json()
         epoch = info['epoch']

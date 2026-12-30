@@ -67,11 +67,18 @@ void main() {
     expect(c.gpuPool.availableVideoRenderNodes(), isEmpty);
     c.sessions.toggle('pair:gpu-0');
     expect(c.chat.route, isNull);
+    await expectLater(manage('benchmark'), throwsStateError);
     c.sessions.toggle('pair:gpu-0');
     await waitFor(() => c.chat.route != null, 'resume after GPU unpaused');
     expect(c.chat.send('عربي 🚀 "Hello"\ncode'), isNull);
     await waitFor(() => !c.chat.running, 'stream');
     expect(c.homeMessages.last.text, 'answer عربي 🚀 "Hello"\ncode');
+    expect((await manage('benchmark'))['metrics']['tokensPerSecond'], 6.5);
+    c.cycleNodeRole('pair:gpu-0');
+    c.cycleNodeRole('pair:gpu-0');
+    expect(c.chat.route, isNull);
+    await expectLater(manage('benchmark'), throwsStateError);
+    c.cycleNodeRole('pair:gpu-0');
     expect((await manage('benchmark'))['metrics']['tokensPerSecond'], 6.5);
     expect((await manage('stop'))['active'], isNull);
     await waitFor(

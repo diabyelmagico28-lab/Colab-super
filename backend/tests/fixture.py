@@ -1,5 +1,7 @@
 """Loopback integration fixture only. Never use simulation in the production server."""
 import asyncio
+import os
+from pathlib import Path
 import secrets
 
 from aiohttp import web
@@ -14,11 +16,28 @@ async def main():
     urls = []
     for host in ("dual", "remote", "duplicate"):
         async def probe(label=host):
+            marker = os.getenv("CARD_TEST")
+            if label == "dual" and marker:
+                extra = Path(marker).read_text()
+                return parse_cards("0, GPU-first, T4, 15360, 15360" +
+                                   (f"\n1, GPU-{extra}, T4, 15360, 15360" if extra else ""))
             if label == "remote":
                 return parse_cards("0, GPU-third, T4, 15360, 15360")
             return parse_cards("0, GPU-first, T4, 15360, 15360\n1, GPU-second, T4, 15360, 15360")
 
         app = create_app(host, token, probe=probe, providers={})
+        if host == "dual":
+            dropped = set()
+
+            @web.middleware
+            async def lost_reply(request, handler):
+                result = await handler(request)
+                if request.headers.get("X-Lease") and request.path not in dropped:
+                    dropped.add(request.path)
+                    request.transport.abort()
+                return result
+
+            app.middlewares.append(lost_reply)
         if host == "remote":
             # Drop an established channel on the first reservation, before
             # delivery. The following HTTP poll must replay the busy event.

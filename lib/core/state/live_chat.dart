@@ -41,11 +41,16 @@ class LiveChat {
   WorkspaceData get data => storage.data;
   final void Function() changed, refresh;
   final Set<String> Function() blockedHosts;
+  final _authWait = <String, WeakReference<SessionApi>>{};
   final _active = <String, ChatTurn>{};
   // Keep the prior reply on disk until a replacement actually arrives.
   final _retrying = <String, PreviewMessage>{};
   final _notices = <String, String>{};
-  String? get note => current?.note ?? _notices[data.current];
+  final _recoveryNotes = <String, ({String request, String text})>{};
+  String? get note =>
+      current?.note ??
+      _recoveryNotes[data.current]?.text ??
+      _notices[data.current];
   List<PreviewMessage> get visibleMessages {
     final overlay = _retrying[data.current];
     final messages = data.messages;
@@ -138,14 +143,17 @@ class LiveChat {
       final id = entry.key, record = entry.value;
       if (_active.containsKey(id)) continue;
       final endpoint = sessions.lookup(record['host']);
-      if (endpoint == null) continue;
+      if (endpoint == null || _authWait[id]?.target == endpoint.api) continue;
+      _authWait.remove(id);
       final messages = data.threads[id];
+      // A display name can be reused by another authenticated server.
+      if (endpoint.api.identity(record['host']) != record['identity']) continue;
       if (endpoint.epoch != record['epoch'] ||
-          endpoint.api.identity(record['host']) != record['identity'] ||
           messages == null ||
           messages.isEmpty ||
           messages.last.id != record['slot']) {
         data.pending.remove(id);
+        _recoveryNotes.remove(id);
         _notices[id] = 'تغيرت جلسة السيرفر. لم نُعد إرسال الطلب.';
         storage.save();
         continue;
@@ -173,6 +181,8 @@ class LiveChat {
   void abandonRecovery(String key) {
     if (unresolved != key) return;
     _timers.remove(data.current)?.cancel();
+    _recoveryNotes.remove(data.current);
+    _authWait.remove(data.current);
     data.pending.remove(data.current);
     _notices[data.current!] =
         'تم إلغاء الاستعادة على الجهاز. قد يكون التنفيذ مستمرًا على السيرفر.';
@@ -224,6 +234,7 @@ class LiveChat {
     if (scope != id && _choices.containsKey(scope))
       _choices[id] = _choices.remove(scope)!;
     if (!target.isCloudApi) data.localModels[id] = identity;
+    _recoveryNotes.remove(id);
     _notices.remove(id);
     if (history.length > turns.length - 1) {
       _notices[id] =
@@ -262,7 +273,11 @@ class LiveChat {
     final restoring = payload == null;
     final retry = record['slot'] != record['key'];
     final index = restoring || retry ? messages.length - 1 : messages.length;
-    final initial = restoring && !retry ? messages.last.text : '';
+    final initial = restoring && !retry
+        ? messages.last.text
+        : record['partial'] is String
+            ? record['partial'] as String
+            : '';
     late final ChatTurn turn;
     PreviewMessage reply(ReplyStatus status, String value) => PreviewMessage(
         id: turn.key,
@@ -275,12 +290,17 @@ class LiveChat {
         (status, value, note) {
       if (_active[id] != turn) return;
       final next = reply(status, value);
-      if (_retrying.containsKey(id) && value.isEmpty) {
+      if (retry && status != ReplyStatus.done) {
+        // Checkpoint the replacement separately from committed conversation history.
+        record['partial'] = value;
         if (status == ReplyStatus.streaming) {
           _retrying[id] = next;
-          refresh();
-          return;
+        } else {
+          _retrying.remove(id);
+          if (!turn.recoverable)
+            _notices[id] = 'لم يكتمل الرد الجديد. احتفظنا بالرد السابق.';
         }
+      } else if (retry && value.isEmpty) {
         _retrying.remove(id);
         _notices[id] = 'لم يصل رد جديد. احتفظنا بالرد السابق.';
       } else {
@@ -300,7 +320,10 @@ class LiveChat {
       } else {
         _timers.remove(id)?.cancel();
         _active.remove(id);
-        if (!turn.recoverable) {
+        if (turn.recoverable) record['cursor'] = turn.cursor;
+        if (turn.needsAuthentication) {
+          _authWait[id] = WeakReference(api);
+        } else if (!turn.recoverable) {
           data.pending.remove(id);
         } else if (sessions.attached(api)) {
           // The device feed may stay healthy while only chat is unreachable.
@@ -310,10 +333,18 @@ class LiveChat {
             if (identical(data.pending[id], record)) syncConnections();
           });
         }
-        if (status != ReplyStatus.done &&
-            _notices[id]?.startsWith('أُرسل') == true) _notices.remove(id);
-        if (restoring && status == ReplyStatus.interrupted)
-          _notices[id] = 'تعذّرت استعادة المهمة. لم نُعد توليد الرد.';
+        if (!turn.recoverable && _recoveryNotes[id]?.request == turn.key) {
+          _recoveryNotes.remove(id);
+        }
+        if (turn.needsAuthentication ||
+            (restoring && status == ReplyStatus.interrupted)) {
+          _recoveryNotes[id] = (
+            request: turn.key,
+            text: turn.needsAuthentication
+                ? 'أعد ربط السيرفر لاستعادة الرد بعد تحديث المصادقة.'
+                : 'تعذّرت استعادة المهمة. لم نُعد توليد الرد.'
+          );
+        }
         changed();
       }
     },
@@ -356,6 +387,8 @@ class LiveChat {
     _timers.remove(id)?.cancel();
     _retrying.remove(id);
     _notices.remove(id);
+    _authWait.remove(id);
+    _recoveryNotes.remove(id);
     _choices.remove(id);
     data.pending.remove(id);
     data.localModels.remove(id);

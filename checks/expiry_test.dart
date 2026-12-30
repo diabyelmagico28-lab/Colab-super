@@ -18,6 +18,12 @@ void main() {
       expect(c.chat.running, isTrue);
       expire!();
       await waitFor(() => !c.chat.running, 'deadline');
+      final first = expire;
+      await waitFor(
+          () => c.chat.running && first != expire, 'second deadline armed');
+      expire!();
+      await waitFor(() => !c.chat.running, 'second deadline');
+      expect(c.chat.note, contains('تعذّرت'));
       marker.deleteSync();
       final endpoint = c.sessions.lookup('lab')!;
       final result = await endpoint.api.request('$id/events',
@@ -26,6 +32,7 @@ void main() {
       expect(c.chat.unresolved, id);
       expect(c.chat.retry(), isNotNull);
       await waitFor(() => c.chat.data.pending.isEmpty, 'automatic resume');
+      expect(c.chat.note, isNull);
       expect(c.homeMessages, hasLength(2));
       expect(c.homeMessages.last.id, id);
       expect(c.homeMessages.last.text, 'البداية offline #1 history=0');

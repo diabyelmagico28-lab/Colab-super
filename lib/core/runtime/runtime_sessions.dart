@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'session_vault.dart';
 
 import '../models/runtime_connection.dart';
@@ -46,15 +47,28 @@ class RuntimeSessions {
     ];
   }
 
+  bool canBenchmark(String host, String id) {
+    final node = _endpoints['$host:llama']?.node;
+    final model = node?.activeModel;
+    return node?.isIdleReady == true &&
+        model != null &&
+        model.modelId == id &&
+        model.deviceIndices.isNotEmpty &&
+        model.deviceIndices.every(modelDevices(host, loaded: true).contains);
+  }
+
   Future<Json> manage(String host, {String? action, String? id}) async {
     final target = lookup(host);
     if (target == null) throw StateError('offline');
+    if (action == 'benchmark' && (id == null || !canBenchmark(host, id)))
+      throw StateError('GPU unavailable');
     return target.api.request('models', body: {
       'epoch': target.epoch,
       'action': action ?? 'inspect',
       'id': id,
       if (action == null || action == 'start' || action == 'download')
         'devices': modelDevices(host),
+      if (action == 'benchmark') 'devices': modelDevices(host, loaded: true),
     });
   }
 
@@ -68,7 +82,20 @@ class RuntimeSessions {
   final _reserving = <String>{};
   bool _disposed = false;
 
-  bool reserved(String host) => _leases.containsKey(host);
+  String _scope(String host, SessionApi api, String epoch) =>
+      '${api.identity(host)}:$epoch';
+  String? _leaseKey(String host) {
+    final t = lookup(host);
+    return t == null ? null : _scope(host, t.api, t.epoch);
+  }
+
+  bool reserved(String host) => _leases.containsKey(_leaseKey(host));
+
+  Future<bool> _held(SessionApi api, String epoch, String ticket) async =>
+      (await api.leaseRequest(
+          'reserve', ticket, {'epoch': epoch, 'check': true}))['held'] ==
+      true;
+
   bool waiting(String host) => _reserving.contains(host);
 
   Future<void> reserve(String host, List<int> devices) async {
@@ -79,16 +106,30 @@ class RuntimeSessions {
         devices
             .any((i) => _endpoints['$host:gpu-$i']?.node.isIdleReady != true) ||
         !_reserving.add(host)) throw StateError('Unavailable');
+    final epoch = lookup(host)!.epoch;
+    final key = _scope(host, api, epoch);
+    final random = Random.secure();
+    final ticket = List.generate(
+            32, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'))
+        .join();
+    final timer = Timer(const Duration(seconds: 60), () {
+      _leases.remove(key);
+      if (!_disposed) changed();
+    });
+    _leases[key] = (ticket: ticket, timer: timer);
     changed();
     try {
-      final data = await api.request('reserve', body: {'devices': devices});
-      if (_servers[host] != api) return;
-      final ticket = data['ticket'] as String;
-      final timer = Timer(Duration(seconds: data['ttlSeconds'] as int), () {
-        _leases.remove(host);
-        if (!_disposed) changed();
-      });
-      _leases[host] = (ticket: ticket, timer: timer);
+      try {
+        await api.leaseRequest(
+            'reserve', ticket, {'epoch': epoch, 'devices': devices});
+      } catch (_) {
+        // Never reserve twice. Keep the capability if the check also loses connectivity.
+        if (!await _held(api, epoch, ticket)) {
+          if (_leases[key]?.ticket == ticket)
+            _leases.remove(key)?.timer.cancel();
+          rethrow;
+        }
+      }
     } finally {
       _reserving.remove(host);
       if (!_disposed) changed();
@@ -96,12 +137,18 @@ class RuntimeSessions {
   }
 
   Future<void> release(String host) async {
-    final lease = _leases[host];
+    final key = _leaseKey(host);
+    final lease = _leases[key];
     if (lease == null || !_reserving.add(host)) return;
     changed();
     try {
-      await _servers[host]!.request('release', body: {'ticket': lease.ticket});
-      if (_leases[host] == lease) _leases.remove(host)?.timer.cancel();
+      final t = lookup(host)!;
+      try {
+        await t.api.leaseRequest('release', lease.ticket, {'epoch': t.epoch});
+      } catch (_) {
+        if (await _held(t.api, t.epoch, lease.ticket)) rethrow;
+      }
+      if (_leases[key] == lease) _leases.remove(key)?.timer.cancel();
     } finally {
       _reserving.remove(host);
       if (!_disposed) changed();
@@ -294,6 +341,12 @@ class RuntimeSessions {
       if ((expected != null && expected != host) ||
           (hardware != null && hardware != gpu))
         throw const FormatException('Host or GPU changed');
+      final scope = _scope(host, api, epoch);
+      final lease = _leases[scope];
+      if (lease != null && !await _held(api, epoch, lease.ticket)) {
+        _leases.remove(scope)?.timer.cancel();
+      }
+      if (_disposed) return;
       if (remember) {
         await _vault.set(
             host, {'url': api.base.origin, 'token': token.trim(), 'gpu': gpu});
@@ -321,9 +374,79 @@ class RuntimeSessions {
     }
   }
 
+  // Hardware approvals are ephemeral. Never silently extend a Keychain pin.
+  final _offers = <String, Map<String, String>>{};
+  Map<String, String> offers(String host) =>
+      Map.unmodifiable(_offers[host] ?? {});
+
+  final _revision = <String, int>{};
+  void _inventory(_Endpoint source, Json cards, int revision) {
+    final host = source.snapshot.hostGroupId;
+    if (_disposed || _servers[host] != source.api) return;
+    // WS and polling responses can arrive out of order between devices.
+    if (revision <= (_revision[host] ?? -1)) return;
+    _revision[host] = revision;
+    final pending = _offers.putIfAbsent(host, () => {});
+    final old = pending.length;
+    pending.removeWhere((key, uuid) => cards[key] != uuid);
+    var dirty = old != pending.length;
+    for (final entry in cards.entries) {
+      final key = entry.key, uuid = entry.value;
+      final id = '$host:$key';
+      if (!RegExp(r'^gpu-[0-9]+$').hasMatch(key) ||
+          uuid is! String ||
+          uuid.isEmpty ||
+          _uuids[id] == uuid ||
+          pending[key] == uuid) continue;
+      pending[key] = uuid;
+      final previous = _endpoints[id];
+      if (previous != null) previous.lost = true;
+      dirty = true;
+    }
+    if (dirty) changed();
+  }
+
+  Future<void> approveGpu(String host, String key, String uuid) async {
+    final target = lookup(host);
+    if (target == null || _offers[host]?[key] != uuid)
+      throw StateError('stale');
+    final info = await target.api.request('sessions');
+    final row = info['channels'][key] as Json;
+    final state = row['state'] as Json;
+    if (_disposed ||
+        _servers[host] != target.api ||
+        info['epoch'] != target.epoch ||
+        info['hostGroupId'] != host ||
+        state['uuid'] != uuid ||
+        state['status'] == 'offline' ||
+        _offers[host]?[key] != uuid) throw StateError('stale');
+    final id = '$host:$key';
+    final old = _endpoints[id];
+    final prior = _uuids.remove(id);
+    try {
+      final node = _decode(host, key, state, target.api);
+      final e = _Endpoint(target.api, key, node);
+      _bind(e, target.epoch, row['id'] as int);
+      old?.stream.close();
+      _endpoints[id] = e;
+      _offers[host]!.remove(key);
+      unawaited(e.stream.run());
+    } catch (_) {
+      if (prior != null) {
+        _uuids[id] = prior;
+      } else {
+        _uuids.remove(id);
+      }
+      rethrow;
+    }
+    changed();
+  }
+
   void _bind(_Endpoint e, String epoch, int cursor) {
     e.stream = DeviceStream(e.api, e.key, epoch, cursor, (state, mode) {
-      if (_disposed || e.paused) return;
+      if (_disposed ||
+          e.paused ||
+          _offers[e.snapshot.hostGroupId]?.containsKey(e.key) == true) return;
       final dirty = e.lost || state != null || mode != e.mode;
       if (state != null)
         e.snapshot = _decode(e.snapshot.hostGroupId, e.key, state, e.api);
@@ -335,7 +458,9 @@ class RuntimeSessions {
       e.lost = true;
       e.mode = null;
       changed();
-    }, config: config);
+    },
+        config: config,
+        onInventory: (cards, revision) => _inventory(e, cards, revision));
   }
 
   void toggle(String id) {
@@ -369,7 +494,9 @@ class RuntimeSessions {
 
   void disconnect(String host, {bool manual = true}) {
     if (manual) _manual.add(host);
-    _leases.remove(host)?.timer.cancel();
+
+    _revision.remove(host);
+    _offers.remove(host);
     final api = _servers.remove(host);
     _endpoints.removeWhere((id, e) {
       if (e.api != api) return false;
@@ -383,6 +510,10 @@ class RuntimeSessions {
 
   void dispose() {
     _disposed = true;
+    for (final lease in _leases.values) {
+      lease.timer.cancel();
+    }
+    _leases.clear();
     for (final api in _pending) {
       api.close();
     }

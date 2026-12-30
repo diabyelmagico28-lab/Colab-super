@@ -13,24 +13,37 @@ class ModelManager extends StatefulWidget {
 
 class _ModelManagerState extends State<ModelManager> {
   Json? data;
+  final controller = TextEditingController();
+  int generation = 0;
+  bool searching = false;
+  String? searchError;
   String query = '';
   String filter = '';
   List<Json>? public;
   Future<void> search() async {
     final target = widget.sessions.lookup(widget.host);
-    if (target == null || waiting || query.isEmpty) return;
+    if (target == null ||
+        waiting ||
+        searching ||
+        query.isEmpty ||
+        data?['action'] != null) return;
+    final request = ++generation;
     setState(() {
-      waiting = true;
-      error = null;
+      searching = true;
+      searchError = null;
     });
     try {
       final data = await target.api.request('models',
           body: {'epoch': target.epoch, 'action': 'search', 'query': query});
+      if (!mounted ||
+          generation != request ||
+          widget.sessions.lookup(widget.host)?.api != target.api) return;
       public = (data['results'] as List).cast<Json>();
     } catch (_) {
-      error = 'تعذّر البحث في Hugging Face';
+      if (mounted && generation == request)
+        searchError = 'تعذّر البحث في Hugging Face';
     } finally {
-      if (mounted) setState(() => waiting = false);
+      if (mounted && generation == request) setState(() => searching = false);
     }
   }
 
@@ -46,6 +59,7 @@ class _ModelManagerState extends State<ModelManager> {
   @override
   void dispose() {
     timer?.cancel();
+    controller.dispose();
     super.dispose();
   }
 
@@ -93,6 +107,8 @@ class _ModelManagerState extends State<ModelManager> {
 
   Widget tile(Json m) {
     final loaded = data!['active'] == m['id'];
+    final eligible =
+        loaded && widget.sessions.canBenchmark(widget.host, m["id"]);
     final idle = !waiting && data!['action'] == null && error == null;
     final present = m['present'] == true;
     final fits = (m['devices'] as List).isNotEmpty;
@@ -114,6 +130,9 @@ class _ModelManagerState extends State<ModelManager> {
                   : fits
                       ? 'تقدير الكروت المطلوبة ${m["devices"]}'
                       : 'الذاكرة المتاحة غير كافية. جرّب نموذجًا أصغر.'),
+              if (loaded && !eligible)
+                const Text(
+                    'القياس غير متاح. راجع اتصال كروت النموذج ودورها وانشغال الخدمة.'),
               Wrap(children: [
                 if (data!['item'] == m['id'] &&
                     ['start', 'download'].contains(data!['action']))
@@ -123,8 +142,9 @@ class _ModelManagerState extends State<ModelManager> {
                       child: const Text('إلغاء العملية')),
                 if (loaded)
                   TextButton(
-                      onPressed:
-                          idle ? () => refresh('benchmark', m['id']) : null,
+                      onPressed: idle && eligible
+                          ? () => refresh('benchmark', m['id'])
+                          : null,
                       child: const Text('قياس الأداء محليًا على السيرفر')),
                 if (loaded)
                   TextButton(
@@ -157,7 +177,8 @@ class _ModelManagerState extends State<ModelManager> {
           title: Text('مدير النماذج · ${widget.host}'),
           scrollable: true,
           content: Column(mainAxisSize: MainAxisSize.min, children: [
-            if (waiting) const LinearProgressIndicator(),
+            if (waiting || searching) const LinearProgressIndicator(),
+            if (searchError != null) Text(searchError!),
             if (error != null) Text(error!),
             if (data?['configured'] == false)
               const Text('لم يتم إعداد كتالوج GGUF الموثوق على هذا السيرفر.'),
@@ -166,15 +187,24 @@ class _ModelManagerState extends State<ModelManager> {
             if (data?['action'] != null)
               Text('قيد التنفيذ · ${data!["action"]}'),
             TextField(
+                key: const ValueKey('search'),
+                controller: controller,
                 decoration:
                     const InputDecoration(labelText: 'اسم النموذج أو المستودع'),
                 maxLength: 100,
                 onChanged: (s) => setState(() {
+                      generation++;
+                      searching = false;
+                      searchError = null;
+                      filter = '';
                       query = s.toLowerCase().trim();
                       public = null;
                     })),
             TextButton(
-                onPressed: waiting || query.isEmpty || data?['action'] != null
+                onPressed: waiting ||
+                        searching ||
+                        query.isEmpty ||
+                        data?['action'] != null
                     ? null
                     : search,
                 child: const Text('إرسال البحث إلى Hugging Face فقط')),

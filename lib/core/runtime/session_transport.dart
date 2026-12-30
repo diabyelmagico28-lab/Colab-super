@@ -11,6 +11,22 @@ typedef Json = Map<String, dynamic>;
 
 class IncompatibleServer implements Exception {}
 
+// WebSocket.connect opens a GET through this client. An upgrade must stay
+// on the origin that passed the signed handshake, including across ports.
+class _UpgradeClient implements HttpClient {
+  _UpgradeClient(this.client);
+  final HttpClient client;
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    final request = await client.openUrl(method, url);
+    request.followRedirects = false;
+    return request;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class SessionApi {
   SessionApi(String address, this._token) : base = Uri.parse(address.trim()) {
     if (!base.hasAuthority ||
@@ -82,12 +98,19 @@ class SessionApi {
     }
   }
 
-  Future<Json> request(String path,
-      {Map<String, String>? query, Json? body}) async {
+  Future<Json> leaseRequest(String path, String secret, Json body) =>
+      _request(path, body: body, lease: secret);
+
+  Future<Json> request(String path, {Map<String, String>? query, Json? body}) =>
+      _request(path, query: query, body: body);
+
+  Future<Json> _request(String path,
+      {Map<String, String>? query, Json? body, String? lease}) async {
     final headers = path == 'hello' ? null : _headers;
     final uri = base.replace(path: '/v1/$path', queryParameters: query);
     final req = await _http.openUrl(body == null ? 'GET' : 'POST', uri);
     req.followRedirects = false;
+    if (lease != null) req.headers.set('X-Lease', lease);
     headers?.forEach(req.headers.set);
     if (body != null) {
       req.headers.contentType = ContentType.json;
@@ -109,7 +132,7 @@ class SessionApi {
                   queryParameters: query)
               .toString(),
           headers: _headers,
-          customClient: _http);
+          customClient: _UpgradeClient(_http));
 
   void close() => _http.close(force: true);
 }
@@ -120,11 +143,14 @@ class DeviceStream {
       this.api, this.key, this.epoch, int lastId, this.publish, this.offline,
       {this.config = const ResilientTransportConfig(),
       this.onExpired,
+      this.onUnauthorized,
+      this.onInventory,
       this.fingerprint})
       : cursor = StreamCursor(jobId: key, lastEventId: lastId);
 
+  final void Function(Json, int)? onInventory;
   final String? fingerprint;
-  final void Function()? onExpired;
+  final void Function()? onExpired, onUnauthorized;
   final SessionApi api;
   final String key;
   final ResilientTransportConfig config;
@@ -169,6 +195,8 @@ class DeviceStream {
         (reset && events.isEmpty)) {
       throw const FormatException('Invalid cursor');
     }
+    if (nextEpoch == epoch && data['inventory'] is Json)
+      onInventory?.call(data['inventory'], data['revision'] as int);
     var next = reset ? StreamCursor(jobId: key) : cursor;
     Json? state;
     for (final event in events.cast<Json>()) {
@@ -211,9 +239,13 @@ class DeviceStream {
               .timeout(config.heartbeatTimeout);
           accept(packet, TransportMode.resumablePolling);
         } on HttpException catch (e) {
+          if (!_closed && e.message == 'HTTP 401' && onUnauthorized != null) {
+            onUnauthorized!();
+            return;
+          }
           if (!_closed &&
               onExpired != null &&
-              const {'HTTP 404', 'HTTP 410', 'HTTP 401'}.contains(e.message)) {
+              const {'HTTP 404', 'HTTP 410'}.contains(e.message)) {
             onExpired!();
             return;
           }

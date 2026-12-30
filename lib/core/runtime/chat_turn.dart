@@ -24,6 +24,12 @@ class ChatTurn {
   Timer? _deadline;
   bool _ended = false;
   bool stopping = false;
+  bool needsAuthentication = false;
+  void _unauthorized() {
+    needsAuthentication = true;
+    disconnected();
+  }
+
   bool _recoverable = false;
   bool get recoverable => _recoverable;
   String _text;
@@ -93,6 +99,7 @@ class ChatTurn {
         api, key, epoch, cursor, _receive, () => _signal('جارٍ استعادة الطلب…'),
         config: config,
         fingerprint: fingerprint,
+        onUnauthorized: _unauthorized,
         onExpired: () => _finish(ReplyStatus.interrupted));
     _feed = feed;
     unawaited(feed.run());
@@ -125,12 +132,17 @@ class ChatTurn {
             () => _signal('انقطع الاتصال، جارٍ الاستكمال…'),
             config: config,
             fingerprint: fingerprint,
+            onUnauthorized: _unauthorized,
             onExpired: () => _finish(ReplyStatus.interrupted));
         _feed = feed;
         feed.accept(packet, TransportMode.webSocket);
         if (!_ended) unawaited(feed.run());
         return;
       } on HttpException catch (e) {
+        if (e.message == 'HTTP 401' && attempt > 0) {
+          _unauthorized();
+          return;
+        }
         if (e.message == 'HTTP 429') {
           _finish(ReplyStatus.busy);
           return;
