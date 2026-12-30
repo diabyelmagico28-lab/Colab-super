@@ -1,0 +1,10 @@
+analyzer:
+  exclude:
+    - build/**
+    - ios/**
+
+linter:
+  rules:
+    - avoid_print
+    - prefer_const_constructors
+    - prefer_final_locals

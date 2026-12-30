@@ -1,0 +1,152 @@
+import 'package:flutter/material.dart';
+
+import '../theme/app_colors.dart';
+
+/// Floating pill input bar shared by Home Chat and Agent Companion views.
+class FloatingComposerBar extends StatefulWidget {
+  const FloatingComposerBar({
+    super.key,
+    required this.hintText,
+    required this.onSubmitted,
+    this.onAddTap,
+    this.onVoiceTap,
+  });
+
+  final String hintText;
+  final ValueChanged<String> onSubmitted;
+  final VoidCallback? onAddTap;
+  final VoidCallback? onVoiceTap;
+
+  @override
+  State<FloatingComposerBar> createState() => _FloatingComposerBarState();
+}
+
+class _FloatingComposerBarState extends State<FloatingComposerBar> {
+  final TextEditingController _controller = TextEditingController();
+  bool _hasText = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_handleTextChanged);
+  }
+
+  void _handleTextChanged() {
+    final nextHasText = _controller.text.trim().isNotEmpty;
+    if (nextHasText != _hasText) {
+      setState(() {
+        _hasText = nextHasText;
+      });
+    }
+  }
+
+  void _submit() {
+    final text = _controller.text.trim();
+    if (text.isEmpty) {
+      return;
+    }
+    _controller.clear();
+    widget.onSubmitted(text);
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_handleTextChanged);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final shadow = isDark ? AppColors.darkShadow : AppColors.lightShadow;
+    final primaryText =
+        isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final secondaryText =
+        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: surface,
+        borderRadius: const BorderRadius.all(Radius.circular(28)),
+        border: Border.all(color: border),
+        boxShadow: [
+          BoxShadow(
+            color: shadow,
+            blurRadius: 12,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: 'إرفاق أو أدوات',
+            onPressed: widget.onAddTap,
+            icon: Icon(Icons.add_rounded, color: primaryText, size: 24),
+          ),
+          Expanded(
+            child: TextField(
+              controller: _controller,
+              textAlign: TextAlign.center,
+              textInputAction: TextInputAction.send,
+              onSubmitted: (_) => _submit(),
+              style: TextStyle(color: primaryText, fontSize: 15),
+              decoration: InputDecoration(
+                hintText: widget.hintText,
+                hintStyle: TextStyle(color: secondaryText, fontSize: 15),
+                border: InputBorder.none,
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 10,
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 48,
+            height: 48,
+            child: Center(
+              child: _hasText
+                  ? Tooltip(
+                      message: 'إرسال',
+                      child: Material(
+                        color: primaryText,
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          onTap: _submit,
+                          customBorder: const CircleBorder(),
+                          child: Padding(
+                            padding: const EdgeInsets.all(8),
+                            child: Icon(
+                              Icons.arrow_upward_rounded,
+                              size: 18,
+                              color: isDark
+                                  ? AppColors.darkBackground
+                                  : AppColors.lightBackground,
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+                  : IconButton(
+                      tooltip: 'إدخال صوتي',
+                      onPressed: widget.onVoiceTap,
+                      icon: Icon(
+                        Icons.mic_none_rounded,
+                        color: primaryText,
+                        size: 22,
+                      ),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
