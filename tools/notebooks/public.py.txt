@@ -8,8 +8,27 @@ async def link(address):
     await check(origin,S['token'],S['epoch'])
     S['public']=origin
     print('تم التحقق من الرابط',origin,'والمضيف',S['host'])
+def pairing_code():
+    require(S['public'] is not None and S['epoch'] and S['process'] is not None
+            and S['process'].poll() is None,'تحقق من رابط HTTPS وشغّل السيرفر أولًا')
+    return '|'.join(('COLABSUPER1',commit,source,S['public'],S['token']))
+
+async def show_pairing():
+    from IPython.display import clear_output
+    require(S['public'] is not None,'تحقق من رابط HTTPS أولًا')
+    if input('رمز الربط سري. اكتب PRIVATE فقط إذا كانت هذه الجلسة خاصة ')!='PRIVATE':
+        print('لم يُعرض الرمز')
+        return
+    await check(S['public'],S['token'],S['epoch'])
+    try:
+        print(pairing_code())
+        await asyncio.sleep(45)
+    finally:
+        clear_output(wait=False)
+
 address=input('عنوان HTTPS موثوق يخصك وموجّه للسيرفر الحالي فقط، أو اتركه فارغًا ').strip()
 S['public']=None
 if address and input('سيتم التحقق من هوية السيرفر. اكتب اسم النطاق لتأكيد ملكيتك وثقتك به '+address+' ') == urlsplit(address).hostname:
     await link(address)
+    await show_pairing()
 else:print('الاتصال محلي فقط')
