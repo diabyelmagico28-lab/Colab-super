@@ -4,9 +4,13 @@ import 'session_transport.dart';
 
 class RemoteArticle {
   RemoteArticle(this.api, this.epoch,
-      {this.interactive = false, this.ocr = false});
+      {this.interactive = false,
+      this.ocr = false,
+      this.live = false,
+      this.vision = false});
   final bool interactive;
-  final bool ocr;
+  final bool ocr, live, vision;
+  int _visionRequests = 0;
   final SessionApi api;
   final String epoch;
   String? _pending;
@@ -25,8 +29,9 @@ class RemoteArticle {
     _pending = step;
     try {
       final result = await api.request('agent/browser-use', body: {
-        ..._body(step, interactive ? 'interactive' : 'read'),
-        if (interactive) 'ocr': ocr,
+        ..._body(step, live ? 'live' : (interactive ? 'interactive' : 'read')),
+        if (interactive && !live) 'ocr': ocr,
+        if (live) 'vision': vision && _visionRequests++ < 2,
         'url': url
       });
       if (_closed) throw StateError('Stopped');

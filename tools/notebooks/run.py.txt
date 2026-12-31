@@ -125,6 +125,11 @@ async def launch():
         sock.bind(('127.0.0.1',port))
     env={k:os.environ[k] for k in ('PATH','HOME','LD_LIBRARY_PATH','CUDA_VISIBLE_DEVICES','LANG','VIRTUAL_ENV','COLAB_MODEL_MANIFEST','COLAB_MODEL_DIR',
         'COLAB_LLAMA_BIN','COLAB_LLAMA_SHA256','OLLAMA_MODEL') if k in os.environ}
+    for key in ('COLAB_BROWSER_USE_PYTHON','COLAB_BROWSER_USE_CHROME','COLAB_BROWSER_USE_HOSTS',
+                'COLAB_BROWSER_USE_DYNAMIC_HOSTS','COLAB_BROWSER_USE_LIVE_PYTHON','COLAB_BROWSER_USE_LIVE_HOSTS',
+                'COLAB_BROWSER_VISION_MODEL'):
+        if os.getenv(key):
+            env[key]=os.environ[key]
     env.update(provider_env())
     env.update(notice_env())
     env.update(COLAB_STATE_DIR=str(root/'state'),COLAB_HOST_ID=S['host'],COLAB_TOKEN=S['token'],PORT=str(port),PYTHONDONTWRITEBYTECODE='1')

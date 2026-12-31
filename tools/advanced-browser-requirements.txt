@@ -1,0 +1,4 @@
+# Optional Linux isolated live worker only. Playwright 1.62.0: Apache-2.0.
+# aiohttp uses the existing backend range, Apache-2.0/MIT.
+playwright==1.62.0
+aiohttp>=3.12.15,<4

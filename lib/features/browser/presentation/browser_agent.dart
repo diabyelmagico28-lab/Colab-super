@@ -22,6 +22,7 @@ class _BrowserAgentState extends State<BrowserAgent>
   String? server;
   bool waiting = false;
   static const actions = {
+    'live': 'Browser Use · تصفح ديناميكي حي (معزول)',
     'interactive': 'Browser Use · تفاعل وتحليل صور',
     'remote': 'Browser Use · بحث على السيرفر',
     'explore': 'بحث ذاتي عبر مواقع مختارة',
@@ -52,7 +53,8 @@ class _BrowserAgentState extends State<BrowserAgent>
   RemoteArticle? reader;
   bool ocr = false;
   bool get interactive => action == 'interactive';
-  bool get remote => interactive || action == 'remote';
+  bool get live => action == 'live';
+  bool get remote => live || interactive || action == 'remote';
   bool get multi => remote || action == 'explore';
   bool get browsing => multi || action == 'research';
   List<Article> candidates = [];
@@ -99,7 +101,10 @@ class _BrowserAgentState extends State<BrowserAgent>
       }
       if (remote)
         reader = RemoteArticle(target.api, target.epoch,
-            interactive: interactive, ocr: ocr);
+            interactive: interactive,
+            ocr: ocr,
+            live: live,
+            vision: live && ocr);
       final mission = BrowserResearch(target.api, target.epoch,
           () => current && widget.c.sessions.lookup(h) == target && server == h,
           (url) async {
@@ -264,7 +269,17 @@ class _BrowserAgentState extends State<BrowserAgent>
             if (['open', 'search', 'type', 'click'].contains(action))
               TextField(controller: input, enabled: !waiting, maxLength: 500),
             if (browsing) ...[
-              if (interactive) ...[
+              if (live) ...[
+                const Text(
+                    'قراءة موقع عام حي على سيرفر Linux مع عزل شبكة Chromium. لا حسابات أو نماذج أو إرسال بيانات. النطاقات المسموحة تُضبط في السيرفر.'),
+                CheckboxListTile(
+                    value: ocr,
+                    title: const Text(
+                        'السماح بالرؤية الدلالية الاختيارية عند تعذر النص (حد أقصى استدعاءان؛ قد تستهلك رصيدًا)'),
+                    onChanged: waiting
+                        ? null
+                        : (v) => setState(() => ocr = v == true)),
+              ] else if (interactive) ...[
                 const Text(
                     'نسخة مؤقتة بلا اتصال مباشر بالموقع. تسمح بتشغيل السكربتات المضمّنة ونقرتين لإظهار المزيد لكل صفحة. لا تسجيل دخول أو إرسال نماذج.'),
                 CheckboxListTile(

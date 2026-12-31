@@ -13,6 +13,9 @@ from urllib.parse import urljoin, urlsplit
 from aiohttp import ClientError, ClientSession, DummyCookieJar, TCPConnector, web
 from aiohttp.resolver import ThreadedResolver
 
+from . import advanced_browser, browser_vision
+from .log_redaction import redact
+
 LIMIT = 1_048_576
 PRIVATE = re.compile("logout|signout|delete|confirm|checkout|billing|login|account|auth|token|admin|session|unsubscribe|reset|payment", re.I)
 
@@ -103,6 +106,7 @@ class RemoteReader:
         self.pool = pool
         self.running = {}
         self.cancelled = {}
+        self.vision_budget = browser_vision.VisionBudget()
 
     async def call(self, d):
         if not isinstance(d, dict) or d.get("epoch") != self.pool.epoch:
@@ -123,26 +127,61 @@ class RemoteReader:
         if step in self.cancelled:
             raise web.HTTPConflict()
         interactive = d.get("action") == "interactive"
-        if interactive:
+        live = d.get("action") == "live"
+        if live:
+            if set(d) != base | {"url", "vision"} or type(d["vision"]) is not bool:
+                raise web.HTTPBadRequest()
+        elif interactive:
             if set(d) != base | {"url", "ocr"} or type(d["ocr"]) is not bool:
                 raise web.HTTPBadRequest()
         elif d.get("action") != "read" or set(d) != base | {"url"}:
             raise web.HTTPBadRequest()
-        python = os.getenv("COLAB_BROWSER_USE_PYTHON", "")
+        python = os.getenv("COLAB_BROWSER_USE_LIVE_PYTHON" if live else "COLAB_BROWSER_USE_PYTHON", "")
         chrome = os.getenv("COLAB_BROWSER_USE_CHROME", "")
         domains = set(os.getenv("COLAB_BROWSER_USE_HOSTS", "").split(","))
         if os.name != "posix" or not all(os.path.isabs(p) and os.path.isfile(p) and os.access(p, os.X_OK)
                                          for p in (python, chrome)):
             raise web.HTTPServiceUnavailable()
         url = d["url"]
-        if interactive:
+        if interactive or live:
             domains &= set(os.getenv("COLAB_BROWSER_USE_DYNAMIC_HOSTS", "").split(","))
+        if live:
+            domains &= set(os.getenv("COLAB_BROWSER_USE_LIVE_HOSTS", "").split(","))
         if not allowed(url, domains):
             raise web.HTTPForbidden()
         if self.running:
             raise web.HTTPTooManyRequests()
 
         async def read():
+            if live:
+                settings = browser_vision.config() if d["vision"] else None
+                raw = await asyncio.wait_for(advanced_browser.worker(python, chrome, url, bool(settings)), 19 if settings else 26)
+                image = raw.pop("image", None)
+                if d["epoch"] != self.pool.epoch:
+                    raise web.HTTPConflict()
+                # Model output is prose only. No tool, selector or URL is derived
+                # from it; the existing deterministic mission uses allowed links.
+                result = article(url, raw)
+                result["excerpt"] = redact(result["excerpt"])[:4000]
+                result["links"] = [[href, redact(title)[:100]] for href, title in result["links"]]
+                if d["vision"] and not settings:
+                    notice = "الرؤية الدلالية غير مفعلة أو غير مهيأة."
+                elif image and settings:
+                    if not self.vision_budget.reserve():
+                        notice = "تم بلوغ سقف الرؤية (استدعاءان لكل 75 ثانية)."
+                    else:
+                        try:
+                            description = await browser_vision.describe(image, settings)
+                            notice = "وصف بصري غير موثوق — " + redact(description)
+                        except ValueError:
+                            notice = "تعذّر تحليل الصورة الدلالي."
+                elif d["vision"]:
+                    notice = "لم تُستخدم الرؤية: النص كافٍ أو لا توجد صورة canvas مؤهلة."
+                else:
+                    notice = ""
+                if notice:
+                    result["excerpt"] = (notice + "\n" + result["excerpt"])[:4000]
+                return result
             html = await fetch(url)
             if d["epoch"] != self.pool.epoch:
                 raise web.HTTPConflict()
