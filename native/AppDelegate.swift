@@ -140,6 +140,8 @@ private final class ProfileBrowserFactory: NSObject, FlutterPlatformViewFactory 
       guard let self = self else { reply(browserError("closed")); return }
       if call.method == "safari" {
         let sites = ["colab": "https://colab.research.google.com/",
+                     "colab-notebook": "https://colab.research.google.com/github/diabyelmagico28-lab/Colab-super/blob/7207e1b10321f218a577a8ef42da9ab735356eee/notebooks/ColabSuper_Launcher.ipynb",
+                     "kaggle-notebook": "https://github.com/diabyelmagico28-lab/Colab-super/blob/7207e1b10321f218a577a8ef42da9ab735356eee/notebooks/KaggleSuper_Launcher.ipynb",
                      "kaggle": "https://www.kaggle.com/code",
                      "chat": "https://www.google.com/"]
         guard let key = call.arguments as? String, let site = sites[key],
