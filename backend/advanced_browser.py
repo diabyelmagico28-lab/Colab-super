@@ -25,6 +25,7 @@ MAX_RESOURCE = 1_048_576
 MAX_TOTAL = 12 * MAX_RESOURCE
 MAX_REQUESTS = 64
 MAX_STEPS = 8
+MAX_DIAGNOSTIC_COUNT = 1_000_000
 PRIVATE = re.compile(r"logout|signout|delete|confirm|checkout|billing|login|account|auth|token|admin|session|unsubscribe|reset|payment|password|secret|credential|purchase|remove|transfer|submit", re.I)
 SAFE_TYPE = re.compile(r"^(?:text/(?:html|plain|css|javascript)|application/(?:json|javascript|x-javascript|wasm|font-woff)|image/(?:png|jpeg|webp|gif|svg\+xml)|font/(?:woff2?|ttf|otf))$")
 RESOURCES = {"document","script","stylesheet","xhr","fetch","image","font"}
@@ -90,7 +91,7 @@ class Broker:
     def __init__(self, policy):
         self.policy = policy
         self.requests = self.total = 0
-        self.denied = 0
+        self.denied = self.capped = self.unavailable = 0
         self.client = None
 
     async def __aenter__(self):
@@ -111,13 +112,20 @@ class Broker:
         if result is _RETRY:
             await asyncio.sleep(.25)
             result = await self._fetch_once(url, method, resource)
-        return None if result is _RETRY else result
+        if result is _RETRY:
+            self.denied += 1
+            self.unavailable += 1
+            return None
+        return result
 
     async def _fetch_once(self, url, method, resource):
         if (method != "GET" or resource not in RESOURCES or
-                not self.policy.allows(url) or self.requests >= MAX_REQUESTS or
-                self.total >= MAX_TOTAL):
+                not self.policy.allows(url)):
             self.denied += 1
+            return None
+        if self.requests >= MAX_REQUESTS or self.total >= MAX_TOTAL:
+            self.denied += 1
+            self.capped += 1
             return None
         self.requests += 1
         try:
@@ -128,12 +136,14 @@ class Broker:
                 if (response.status != 200 or response.headers.get("Content-Encoding","identity") != "identity"
                         or not SAFE_TYPE.fullmatch(content_type) or response.headers.get("Content-Disposition")):
                     self.denied += 1
+                    self.unavailable += 1
                     return None
                 data = bytearray()
                 async for chunk in response.content.iter_chunked(32768):
                     self.total += len(chunk)
                     if self.total > MAX_TOTAL or len(data)+len(chunk)>MAX_RESOURCE:
                         self.denied += 1
+                        self.capped += 1
                         return None
                     data.extend(chunk)
                 headers = {"Content-Type":response.headers.get("Content-Type", content_type),
@@ -144,6 +154,7 @@ class Broker:
                 return dict(status=200,headers=headers,body=bytes(data))
         except (ClientError, OSError, asyncio.TimeoutError, ValueError):
             self.denied += 1
+            self.unavailable += 1
             return None
 
 
@@ -177,8 +188,10 @@ EXTRACT = r"""() => {
  const area=document.querySelector('main,article')||document.body;
  if(!area) return {excerpt:'',links:[]};
  const text=n=>(n.innerText||'').replace(/\s+/g,' ').trim();
- return {excerpt:Array.from(area.querySelectorAll('h1,h2,h3,p,li')).slice(0,120).filter(visible).map(text).filter(Boolean).join('\n').slice(0,3900),
- links:Array.from(area.querySelectorAll('a[href]:not([download])')).slice(0,60).filter(visible).map(n=>[n.getAttribute('href').slice(0,480),text(n).slice(0,100)])};
+ const paragraphs=area.querySelectorAll('h1,h2,h3,p,li'), anchors=area.querySelectorAll('a[href]:not([download])');
+ const excerpt=Array.from(paragraphs).slice(0,120).filter(visible).map(text).filter(Boolean).join('\n');
+ return {excerpt:excerpt.slice(0,3900), truncated:paragraphs.length>120||anchors.length>60||excerpt.length>3900,
+ links:Array.from(anchors).slice(0,60).filter(visible).map(n=>[n.getAttribute('href').slice(0,480),text(n).slice(0,100)])};
 }"""
 # All selectors/actions are fixed by code, including exact labels. Page text
 # cannot become a selector, URL, tool call or command.
@@ -200,57 +213,101 @@ async def settle(page):
 async def collect(page, policy, vision):
     """DOM-first bounded task. Same-origin frames; safe disclosure/close only."""
     visited = set()
-    steps = 0
+    steps = action_failures = frame_failures = 0
+    frames_omitted = 0
+    content_truncated = False
+    def contexts():
+        nonlocal frames_omitted
+        frames = page.frames
+        eligible = [f for f in frames[:5] if policy.allows(f.url)]
+        frames_omitted = min(MAX_DIAGNOSTIC_COUNT, max(frames_omitted, len(frames) - len(eligible)))
+        return eligible
+
     for _ in range(3):
-        await settle(page)
-        contexts = [f for f in page.frames[:5] if policy.allows(f.url)]
+        try:
+            await settle(page)
+        except Exception:
+            action_failures += 1
         progress = False
-        for frame in contexts:
-            if steps >= MAX_STEPS: break
+        for frame in contexts():
+            if steps >= MAX_STEPS:
+                break
             for selector, pattern in [
                 ('[role="dialog"] button[type="button"],dialog button[type="button"]', CLOSE),
                 ('details:not([open]) > summary,button[type="button"][aria-expanded="false"]', MORE)
             ]:
-                # A page could have a million nodes: inspect only the first 30.
-                nodes = frame.locator(selector).filter(has_text=pattern)
-                for n in range(min(await nodes.count(),30)):
-                    if steps >= MAX_STEPS: break
-                    target = nodes.nth(n)
-                    if not await target.is_visible(): continue
-                    if await target.evaluate("""n=>Boolean(n.closest('form,a,[contenteditable],[download]')||n.form||n.querySelector('a,input,select,textarea,button'))"""):
-                        continue
-                    label = (await target.inner_text())[:100]
-                    state = (frame.url, selector, label, (await frame.locator('body').inner_text(timeout=1000))[:300])
-                    if state in visited: continue
-                    visited.add(state)
-                    steps += 1  # failed actions consume the same strict budget
-                    try:
-                        await target.click(timeout=1500, no_wait_after=True)
-                    except Exception:
-                        # An overlay/navigation may have invalidated this candidate.
-                        continue
-                    progress = True
+                try:
+                    nodes = frame.locator(selector).filter(has_text=pattern)
+                    count = await nodes.count()
+                    if count > 30:
+                        content_truncated = True
+                    for n in range(min(count,30)):
+                        if steps >= MAX_STEPS:
+                            break
+                        target = nodes.nth(n)
+                        if not await target.is_visible():
+                            continue
+                        if await target.evaluate("""n=>Boolean(n.closest('form,a,[contenteditable],[download]')||n.form||n.querySelector('a,input,select,textarea,button'))"""):
+                            continue
+                        label = (await target.inner_text())[:100]
+                        state = (frame.url, selector, label, (await frame.locator('body').inner_text(timeout=1000))[:300])
+                        if state in visited:
+                            continue
+                        visited.add(state)
+                        if not policy.allows(frame.url):
+                            action_failures += 1
+                            break
+                        steps += 1
+                        try:
+                            await target.click(timeout=1500, no_wait_after=True)
+                        except Exception:
+                            action_failures += 1
+                            continue
+                        progress = True
+                        break
+                except Exception:
+                    action_failures += 1
+                if steps >= MAX_STEPS:
                     break
-                if steps >= MAX_STEPS: break
         if steps < MAX_STEPS:
-            # Fixed scrolling only, no arbitrary JS or user-provided coordinates.
-            await page.evaluate("() => window.scrollBy(0, Math.max(200, innerHeight*0.8))")
             steps += 1
-        if not progress and steps >= 3: break
-    await settle(page)
+            try:
+                # Fixed scrolling only; no untrusted selectors or coordinates.
+                await page.evaluate("() => window.scrollBy(0, Math.max(200, innerHeight*0.8))")
+            except Exception:
+                action_failures += 1
+        if not progress and steps >= 3:
+            break
+    try:
+        await settle(page)
+    except Exception:
+        action_failures += 1
     texts, links = [], []
     image = None
-    for frame in [f for f in page.frames[:5] if policy.allows(f.url)]:
+    for frame in contexts():
         try:
+            if not policy.allows(frame.url):
+                frame_failures += 1
+                continue
             result = await frame.evaluate(EXTRACT)
-        except Exception:
-            continue  # frame vanished; other valid frames remain usable
-        if isinstance(result, dict) and isinstance(result.get("excerpt"), str):
+            if (not policy.allows(frame.url) or not isinstance(result, dict)
+                    or not isinstance(result.get("excerpt"), str)
+                    or not isinstance(result.get("links"), list)):
+                frame_failures += 1
+                continue
+            if result.get("truncated") is True or len(result["excerpt"]) > 3900 or len(result["links"]) > 60:
+                content_truncated = True
             texts.append(result["excerpt"][:3900])
-            for item in result.get("links", [])[:60]:
+            for item in result["links"][:60]:
                 if isinstance(item,list) and len(item)==2 and all(isinstance(x,str) for x in item):
                     links.append(item)
-    excerpt = "\n".join(x for x in texts if x)[:3900]
+                else:
+                    frame_failures += 1
+        except Exception:
+            frame_failures += 1
+    excerpt = "\n".join(x for x in texts if x)
+    content_truncated = content_truncated or len(excerpt) > 3900 or len(links) > 100
+    excerpt = excerpt[:3900]
     # DOM-first. Only an explicit request, empty/very short usable text and a
     # visible standalone canvas; no whole-page, password/form/account screenshots.
     if vision and len(excerpt.strip()) < 60 and policy.allows(page.url):
@@ -264,11 +321,14 @@ async def collect(page, policy, vision):
                 try:
                     png = await canvas.screenshot(type="jpeg",quality=55,timeout=1800)
                 except Exception:
+                    action_failures += 1
                     break
                 if len(png) <= 180_000:
                     image = base64.b64encode(png).decode("ascii")
                 break
-    return dict(excerpt=excerpt,links=links[:100],image=image,steps=steps)
+    return dict(excerpt=excerpt,links=links[:100],image=image,steps=steps,
+                action_failures=action_failures,frame_failures=frame_failures,
+                frames_omitted=int(frames_omitted), content_truncated=int(content_truncated))
 
 
 async def live_read(url, chrome, home, *, vision=False, lab_origin=None):
@@ -286,10 +346,22 @@ async def live_read(url, chrome, home, *, vision=False, lab_origin=None):
             async def route(r):
                 req = r.request
                 data = await broker.fetch(req.url, req.method, req.resource_type)
-                if data is None: await r.abort()
-                else: await r.fulfill(**data)
+                try:
+                    if data is None:
+                        await r.abort()
+                    else:
+                        await r.fulfill(**data)
+                except Exception:
+                    if data is not None:
+                        broker.denied += 1
+                        broker.unavailable += 1
+                    # A frame may have closed. Never use continue_(), which
+                    # would bypass the broker's public GET / SSRF policy.
+            async def close_socket(ws):
+                broker.denied += 1
+                await ws.close()
             await context.route("**/*",route)
-            await context.route_web_socket("**/*",lambda ws: ws.close())
+            await context.route_web_socket("**/*",close_socket)
             page = await context.new_page()
             page.on("dialog",lambda d: d.dismiss())
             page.on("popup",lambda p: p.close())
@@ -298,7 +370,9 @@ async def live_read(url, chrome, home, *, vision=False, lab_origin=None):
                 raise ValueError("Navigation refused")
             result = await collect(page,policy,vision)
             result["requests"] = broker.requests
-            result["denied"] = broker.denied
+            result["denied"] = min(broker.denied, MAX_DIAGNOSTIC_COUNT)
+            result["capped"] = min(broker.capped, MAX_DIAGNOSTIC_COUNT)
+            result["unavailable"] = min(broker.unavailable, MAX_DIAGNOSTIC_COUNT)
             return result
         finally:
             try:

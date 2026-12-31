@@ -60,6 +60,7 @@ class _BrowserAgentState extends State<BrowserAgent>
   List<Article> candidates = [];
   final allowed = <String>{};
   final results = <Excerpt>[];
+  final liveNotices = <String, LiveReadNotice>{};
   BrowserResearch? research;
   bool reading = false;
   void stop() {
@@ -90,6 +91,7 @@ class _BrowserAgentState extends State<BrowserAgent>
       waiting = true;
       notice = '';
       results.clear();
+      liveNotices.clear();
     });
     try {
       if (candidates.isEmpty) {
@@ -104,7 +106,12 @@ class _BrowserAgentState extends State<BrowserAgent>
             interactive: interactive,
             ocr: ocr,
             live: live,
-            vision: live && ocr);
+            vision: live && ocr,
+            onLiveNotice: (url, diagnostic) {
+              if (mounted && current) {
+                setState(() => liveNotices[url] = diagnostic);
+              }
+            });
       final mission = BrowserResearch(target.api, target.epoch,
           () => current && widget.c.sessions.lookup(h) == target && server == h,
           (url) async {
@@ -122,7 +129,9 @@ class _BrowserAgentState extends State<BrowserAgent>
           candidates.where((c) => allowed.contains(c.url)).toList(),
           (result) => setState(() => results.add(result)));
       if (mounted && current && !mission.stopped)
-        notice = 'اكتملت قراءة ${results.length} مصادر.';
+        notice = liveNotices.values.any((d) => d.partial)
+            ? 'انتهت المهمة بنتائج غير مكتملة (${results.length} مصادر لها مقتطفات).'
+            : 'اكتملت قراءة ${results.length} مصادر.';
     } catch (_) {
       notice = remote
           ? 'توقفت القراءة البعيدة. راجع تفعيل Browser Use والمواقع المسموحة على السيرفر.'
@@ -264,6 +273,7 @@ class _BrowserAgentState extends State<BrowserAgent>
                           candidates = [];
                           allowed.clear();
                           results.clear();
+                          liveNotices.clear();
                           notice = '';
                         })),
             if (['open', 'search', 'type', 'click'].contains(action))
@@ -326,6 +336,9 @@ class _BrowserAgentState extends State<BrowserAgent>
                                   allowed.remove(item.url);
                                 }
                               })),
+                for (final entry in liveNotices.entries)
+                  if (entry.value.partial || entry.value.visionNotice.isNotEmpty)
+                    LiveBrowserWarning(entry.key, entry.value),
                 for (final result in results)
                   SelectableText('${result.url}\n${result.text}'),
               ]
@@ -356,4 +369,28 @@ class _BrowserAgentState extends State<BrowserAgent>
                         : 'أوافق على البحث المحدد')
                     : 'أوافق على الخطوة'))
           ]);
+}
+
+
+/// UI-only diagnostic panel. Never included in citations or research summaries.
+class LiveBrowserWarning extends StatelessWidget {
+  const LiveBrowserWarning(this.url, this.diagnostic, {super.key});
+  final String url;
+  final LiveReadNotice diagnostic;
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(Uri.tryParse(url)?.host ?? '', textDirection: TextDirection.ltr),
+      if (diagnostic.partial)
+        Text(
+          diagnostic.warning,
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+      if (diagnostic.visionNotice.isNotEmpty)
+        SelectableText(
+          'ملاحظة الرؤية (ليست نص المصدر)\n${diagnostic.visionNotice}',
+        ),
+    ],
+  );
 }

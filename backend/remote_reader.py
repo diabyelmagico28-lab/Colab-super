@@ -101,6 +101,47 @@ def article(url, result):
     return dict(excerpt=text, links=list(map(list, links.items())))
 
 
+def live_diagnostics(raw):
+    """Only bounded counts and fixed machine-readable reasons cross the API."""
+    limits = dict(steps=advanced_browser.MAX_STEPS,
+                  requests=advanced_browser.MAX_REQUESTS,
+                  denied=advanced_browser.MAX_DIAGNOSTIC_COUNT,
+                  capped=advanced_browser.MAX_DIAGNOSTIC_COUNT,
+                  unavailable=advanced_browser.MAX_DIAGNOSTIC_COUNT,
+                  action_failures=advanced_browser.MAX_DIAGNOSTIC_COUNT,
+                  frame_failures=advanced_browser.MAX_DIAGNOSTIC_COUNT,
+                  frames_omitted=advanced_browser.MAX_DIAGNOSTIC_COUNT,
+                  content_truncated=1)
+    counts = {}
+    missing = False
+    for key, limit in limits.items():
+        if key not in raw:
+            missing = True
+            counts[key] = 0
+            continue
+        value = raw[key]
+        if type(value) is not int or not 0 <= value <= limit:
+            raise ValueError("Invalid live browser diagnostic")
+        counts[key] = value
+    if (counts["capped"] + counts["unavailable"] > counts["denied"]):
+        raise ValueError("Inconsistent live browser diagnostic")
+    reasons = []
+    if counts["denied"]:
+        reasons.append("resource_denied")
+    if counts["capped"] or counts["requests"] == limits["requests"]:
+        reasons.append("resource_budget")
+    if counts["unavailable"]:
+        reasons.append("resource_unavailable")
+    if counts["steps"] == limits["steps"]:
+        reasons.append("step_budget")
+    for key in ("action_failures", "frame_failures", "frames_omitted", "content_truncated"):
+        if counts[key]:
+            reasons.append(key)
+    if missing:
+        reasons.append("diagnostics_unavailable")
+    return dict(partial=bool(reasons), reasons=reasons, counts=counts)
+
+
 class RemoteReader:
     def __init__(self, pool):
         self.pool = pool
@@ -162,8 +203,10 @@ class RemoteReader:
                 # Model output is prose only. No tool, selector or URL is derived
                 # from it; the existing deterministic mission uses allowed links.
                 result = article(url, raw)
+                result.update(live_diagnostics(raw))
                 result["excerpt"] = redact(result["excerpt"])[:4000]
                 result["links"] = [[href, redact(title)[:100]] for href, title in result["links"]]
+                result["source_excerpt"] = result["excerpt"]
                 if d["vision"] and not settings:
                     notice = "الرؤية الدلالية غير مفعلة أو غير مهيأة."
                 elif image and settings:
@@ -179,6 +222,7 @@ class RemoteReader:
                     notice = "لم تُستخدم الرؤية: النص كافٍ أو لا توجد صورة canvas مؤهلة."
                 else:
                     notice = ""
+                result["vision_notice"] = notice
                 if notice:
                     result["excerpt"] = (notice + "\n" + result["excerpt"])[:4000]
                 return result
