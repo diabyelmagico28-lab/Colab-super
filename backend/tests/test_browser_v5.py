@@ -16,6 +16,8 @@ from backend.remote_reader import RemoteReader
 class Selection(unittest.TestCase):
     def setUp(self):
         self.home = self.enterContext(tempfile.TemporaryDirectory())
+        # Exercise the Linux launcher selection on every CI host.
+        self.enterContext(patch.object(ab.sys, "platform", "linux"))
         self.enterContext(patch.object(os, "geteuid", return_value=1001, create=True))
         self.enterContext(patch.object(os, "access", return_value=True))
         self.enterContext(patch.object(Path, "is_file", return_value=True))
@@ -67,6 +69,21 @@ class Selection(unittest.TestCase):
         ):
             with self.assertRaises(ab.IsolationUnavailable):
                 ab.isolated_launcher(self.home, "/opt/google/chrome/chrome")
+
+    def test_non_linux_rejects_before_service_or_fallback(self):
+        for platform in ("darwin", "win32"):
+            with self.subTest(platform=platform), patch.object(
+                ab.sys, "platform", platform
+            ), patch.object(pipe, "configured", return_value=True) as configured, patch(
+                "shutil.which", return_value="/usr/bin/bwrap"
+            ) as which:
+                with self.assertRaisesRegex(
+                    ab.IsolationUnavailable, "Non-root Linux with Chrome required"
+                ):
+                    ab.isolated_launcher(self.home, "/opt/google/chrome/chrome")
+                configured.assert_not_called()
+                which.assert_not_called()
+                self.assertFalse(list(Path(self.home).iterdir()))
 
     def test_reject_wrong_owner_type_mode(self):
         for uid, mode in [(1, 0o140660), (0, 0o100660), (0, 0o140666)]:
