@@ -13,7 +13,7 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
         db = sqlite3.connect(":memory:")
         self.addCleanup(db.close)
         a = SimpleNamespace(
@@ -42,6 +42,17 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
             (folder / name).write_text("changed")
             with self.assertRaises(web.HTTPConflict):
                 await self.call("create", approval=report["approval"], **inputs)
+
+    async def test_factory_rejects_symlink_root(self):
+        alias = self.root / "alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+        self.f.root = str(alias)
+        inputs = dict(kind="flutter", name="demo_app")
+        report = await self.call("preview", **inputs)
+        self.assertFalse(report["configured"])
+        with self.assertRaises(web.HTTPForbidden):
+            await self.call("create", approval=report["approval"], **inputs)
+        self.assertFalse((self.root / report["folder"]).exists())
 
     async def test_no_mutating_ci(self):
         for action in ["push", "shell", "build", "deploy", "dispatch", "release"]:

@@ -197,11 +197,17 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
     async def test_export_requires_approved_revision(self):
         t = await self.plan()
         with tempfile.TemporaryDirectory() as output, patch.dict(
-            os.environ, COLAB_AGENT_EXPORT_ROOT=output
+            os.environ, COLAB_AGENT_EXPORT_ROOT=str(Path(output).resolve())
         ):
             with self.assertRaises(web.HTTPForbidden):
                 await self.req("export", id=self.key, receipt="wrong")
             done = await self.req("apply", id=self.key, approval=t["approval"])
+            alias = self.root / "output-link"
+            alias.symlink_to(Path(output).resolve(), target_is_directory=True)
+            with patch.dict(os.environ, COLAB_AGENT_EXPORT_ROOT=str(alias)):
+                with self.assertRaises(web.HTTPServiceUnavailable):
+                    await self.req("export", id=self.key, receipt=done["receipt"])
+                self.assertFalse(any(Path(output).iterdir()))
             saved = await self.req("export", id=self.key, receipt=done["receipt"])
             self.assertEqual((Path(output) / saved["output"]).read_text(), "new")
             self.assertEqual(await self.req("export", id=self.key, receipt=done["receipt"]), saved)
