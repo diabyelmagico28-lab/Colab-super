@@ -35,13 +35,14 @@ def validate(data):
 
 
 class Job(Channel):
-    def __init__(self, key, fingerprint):
+    def __init__(self, key, fingerprint, notify=None):
         super().__init__(key)
         self.events = deque(maxlen=1)
         self.fingerprint = fingerprint
         self.text = ""
         self.task = None
         self.finished = None
+        self.notify = notify
         self.emit("streaming")
 
     def read(self, cursor, reset=False):
@@ -55,16 +56,19 @@ class Job(Channel):
         if status != "streaming":
             self.finished = time.monotonic()
         self.publish({"status": status, "text": self.text})
+        if self.notify is not None and status in ("done", "failed"):
+            self.notify(status)
 
 
 class ChatJobs:
-    def __init__(self, pool, providers, locks, enabled, database=":memory:"):
+    def __init__(self, pool, providers, locks, enabled, database=":memory:", notify=None):
         # A committed claim precedes generation. Only opaque identifiers survive
         # snapshot expiry. Never re-run an uncertain job after a process crash.
         self.db = sqlite3.connect(database, timeout=1)
         self.db.execute("CREATE TABLE IF NOT EXISTS claims (host TEXT, id TEXT, digest BLOB, PRIMARY KEY(host,id))")
         self.pool, self.providers, self.locks = pool, providers, locks
         self.enabled = enabled
+        self.notify = notify
         self.jobs = {}
 
     def describe(self, provider):
@@ -110,7 +114,7 @@ class ChatJobs:
             # Cancellation can arrive before a delayed original POST.
             if old is None:
                 self.claim(key, None)
-            job = old or Job(key, None)
+            job = old or Job(key, None, self.notify)
             self.jobs[key] = job
             if job.finished is None:
                 job.emit("stopped")
@@ -132,7 +136,7 @@ class ChatJobs:
         if not self.describe(provider)["generationEnabled"]:
             raise web.HTTPForbidden()
         self.claim(key, digest)
-        job = self.jobs[key] = Job(key, digest)
+        job = self.jobs[key] = Job(key, digest, self.notify)
         job.task = asyncio.create_task(self.run(job, provider, client, data["messages"]))
         return job
 

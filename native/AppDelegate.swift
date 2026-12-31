@@ -1,8 +1,10 @@
 import Flutter
 import UIKit
+import UserNotifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private let taskPresenter = TaskNoticePresenter()
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -15,10 +17,52 @@ import UIKit
     if let browser = engineBridge.pluginRegistry.registrar(forPlugin: "ProfileBrowser") {
       browser.register(ProfileBrowserFactory(browser.messenger()), withId: "colab_super/page")
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "TaskNotices") {
+      let channel = FlutterMethodChannel(name: "colab_super/notices", binaryMessenger: registrar.messenger())
+      channel.setMethodCallHandler { [weak self] call, result in
+        guard let self = self else { result(false); return }
+        let center = UNUserNotificationCenter.current()
+        switch call.method {
+        case "request":
+          center.requestAuthorization(options: [.alert, .sound]) { allowed, _ in
+            DispatchQueue.main.async {
+              if allowed { center.delegate = self.taskPresenter }
+              result(allowed)
+            }
+          }
+        case "show":
+          guard let arguments = call.arguments as? [String: Any], let id = arguments["id"] as? Int,
+                let kind = arguments["kind"] as? String,
+                let message = ["completed": "انتهت المهمة", "failed": "تعذّرت المهمة", "interrupted": "انقطع الاتصال بالمهمة"][kind]
+          else { result(false); return }
+          center.getNotificationSettings { settings in
+            guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
+              DispatchQueue.main.async { result(false) }; return
+            }
+            let content = UNMutableNotificationContent()
+            content.title = "Colab Super"
+            content.body = message
+            content.sound = .default
+            let request = UNNotificationRequest(identifier: "colab-task-\(id)", content: content, trigger: nil)
+            center.add(request) { error in DispatchQueue.main.async { result(error == nil) } }
+          }
+        default: result(FlutterMethodNotImplemented)
+        }
+      }
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "SessionVault") {
       let channel = FlutterMethodChannel(name: "colab_super/vault", binaryMessenger: registrar.messenger())
       channel.setMethodCallHandler(SessionVault.handle)
     }
+  }
+}
+
+private final class TaskNoticePresenter: NSObject, UNUserNotificationCenterDelegate {
+  func userNotificationCenter(_ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+    if #available(iOS 14.0, *) { completionHandler([.banner, .list, .sound]) }
+    else { completionHandler([.alert, .sound]) }
   }
 }
 

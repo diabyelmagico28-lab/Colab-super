@@ -11,7 +11,7 @@ from urllib.parse import quote
 from aiohttp import web
 from .agent_tasks import checked, valid_path, digest
 from .github_recovery import recover
-from .github_delivery import Delivery, group, TRUSTED, WORKFLOW
+from .github_delivery import Delivery, group, WORKFLOW, check_workflow_paths, check_workflow_content
 from .github_installation import Installation, check
 
 
@@ -243,9 +243,10 @@ class Batch(Delivery):
         paths = [p for p in self.a.entries if p.startswith(".github/workflows/")]
         if not paths:
             return False
-        check(paths == [WORKFLOW])
-        content = await self.a.read(self.client, WORKFLOW, self.a.entries)
-        check(hashlib.sha256(content.encode()).hexdigest() == TRUSTED)
+        check_workflow_paths(paths)
+        for path in paths:
+            content = await self.a.read(self.client, path, self.a.entries)
+            check_workflow_content(path, content.encode())
         return True
 
     async def change(self, d):

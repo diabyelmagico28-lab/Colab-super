@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../../../core/state/workspace_coordinator.dart';
@@ -31,6 +32,7 @@ class BrowserProfilesPanel extends StatefulWidget {
 }
 
 class _PanelState extends State<BrowserProfilesPanel> {
+  bool get android => Platform.isAndroid;
   bool busy = false;
   String? notice;
   WorkspaceCoordinator get c => widget.coordinator;
@@ -51,8 +53,9 @@ class _PanelState extends State<BrowserProfilesPanel> {
             'انتهت المهلة. تحقق من حالة الملف وأعد اختيار الكروت بعد التأكد من الحساب.';
     } catch (_) {
       if (mounted)
-        notice =
-            'تعذّر تنفيذ العملية. العزل الداخلي يتطلب iOS 17 أو أحدث. راجع الاتصال أو استخدم Safari داخل التطبيق.';
+        notice = android
+            ? 'تعذّر فتح المتصفح الخارجي.'
+            : 'تعذّر تنفيذ العملية. العزل الداخلي يتطلب iOS 17 أو أحدث. راجع الاتصال أو استخدم Safari داخل التطبيق.';
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -62,19 +65,22 @@ class _PanelState extends State<BrowserProfilesPanel> {
     final yes = await showDialog<bool>(
         context: context,
         builder: (d) => AlertDialog(
-                title: const Text('Safari داخل التطبيق'),
+                title: Text(
+                    android ? 'متصفح Android الخارجي' : 'Safari داخل التطبيق'),
                 scrollable: true,
-                content: Text(
-                    'جلسة Safari قد تكون مشتركة بين الحسابات داخل التطبيق. تأكد من الحساب، فقد تحتاج لتسجيل الدخول هنا حتى لو دخلت في Safari الخارجي. تسجيل الدخول لن ينتقل إلى التبويب المعزول.\n\n'
-                    '${site == 'chat' ? '' : 'شغّل الدفتر هنا وخذ الرابط والرمز قبل الإغلاق. '}'
-                    'زر Done يغلق الصفحة ولا يصغّرها. إعادة الفتح تبدأ من صفحة الموقع.'),
+                content: Text(android
+                    ? 'المتصفح الخارجي غير معزول. تأكد من الحساب ثم ارجع للتطبيق واربط السيرفر بالرابط والرمز.'
+                    : 'جلسة Safari قد تكون مشتركة بين الحسابات داخل التطبيق. تأكد من الحساب، فقد تحتاج لتسجيل الدخول هنا حتى لو دخلت في Safari الخارجي. تسجيل الدخول لن ينتقل إلى التبويب المعزول.\n\n'
+                        '${site == 'chat' ? '' : 'شغّل الدفتر هنا وخذ الرابط والرمز قبل الإغلاق. '}'
+                        'زر Done يغلق الصفحة ولا يصغّرها. إعادة الفتح تبدأ من صفحة الموقع.'),
                 actions: [
                   TextButton(
                       onPressed: () => Navigator.pop(d, false),
                       child: const Text('إلغاء')),
                   FilledButton(
                       onPressed: () => Navigator.pop(d, true),
-                      child: const Text('متابعة في Safari'))
+                      child: Text(
+                          android ? 'متابعة في المتصفح' : 'متابعة في Safari'))
                 ]));
     if (mounted && yes == true) await BrowserBridge.call('safari', site);
   }
@@ -260,9 +266,11 @@ class _PanelState extends State<BrowserProfilesPanel> {
   Widget build(BuildContext context) =>
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         InfoBannerCard(
-            text: widget.showIsolated
-                ? 'افتح Colab أو Kaggle في تبويب الحساب داخل التطبيق. لكل ملف مخزن دائم مستقل على iOS 17+. لو تعذّر دخول Google، شغّل الدفتر في Safari داخل التطبيق ثم اربط السيرفر بالرابط والرمز. Safari خارج عزل الحسابات، فتأكد من الحساب قبل التشغيل.'
-                : 'متصفح الشات له مخزن دائم مستقل على iOS 17+. الرجوع يغلق التبويبات. Safari داخل التطبيق خارج العزل.',
+            text: android
+                ? 'التصفح المعزول غير متاح على Android في هذه النسخة. استخدم المتصفح الخارجي ثم اربط السيرفر؛ لا يشارك التطبيق بيانات المتصفح.'
+                : widget.showIsolated
+                    ? 'افتح Colab أو Kaggle في تبويب الحساب داخل التطبيق. لكل ملف مخزن دائم مستقل على iOS 17+. لو تعذّر دخول Google، شغّل الدفتر في Safari داخل التطبيق ثم اربط السيرفر بالرابط والرمز. Safari خارج عزل الحسابات، فتأكد من الحساب قبل التشغيل.'
+                    : 'متصفح الشات له مخزن دائم مستقل على iOS 17+. الرجوع يغلق التبويبات. Safari داخل التطبيق خارج العزل.',
             cardBg: widget.cardBg,
             border: widget.border,
             textColor: widget.secondaryText),
@@ -275,13 +283,16 @@ class _PanelState extends State<BrowserProfilesPanel> {
               child: const Text('ربط سيرفر بالرابط والرمز')),
         if (notice != null) Text(notice!),
         if (c.storageError.value != null) Text(c.storageError.value!),
-        for (final p in profiles) card(p),
+        if (!android)
+          for (final p in profiles) card(p),
         Wrap(children: [
           for (final site
               in widget.showIsolated ? ['colab', 'kaggle'] : ['chat'])
             TextButton(
                 onPressed: busy ? null : () => run(() => openSafari(site)),
-                child: Text('Safari داخل التطبيق · $site'))
+                child: Text(android
+                    ? 'متصفح خارجي · $site'
+                    : 'Safari داخل التطبيق · $site'))
         ]),
       ]);
 }

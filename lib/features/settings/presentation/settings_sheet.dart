@@ -12,12 +12,15 @@ class SettingsSheet extends StatefulWidget {
     required this.activeGpuCount,
     required this.onToggleTheme,
     required this.onOpenModule,
+    this.onOpenNotices,
+    this.onOpenDiagnostics,
   });
 
   final bool isDarkMode;
   final int activeGpuCount;
   final VoidCallback onToggleTheme;
   final ValueChanged<WorkspaceModuleId> onOpenModule;
+  final VoidCallback? onOpenNotices, onOpenDiagnostics;
 
   @override
   State<SettingsSheet> createState() => _SettingsSheetState();
@@ -173,8 +176,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
                           trailingLabel: '${widget.activeGpuCount} متصل',
                           primaryText: primaryText,
                           secondaryText: secondaryText,
-                          onTap: () =>
-                              _openModuleAndClose(WorkspaceModuleId.gpuSessions),
+                          onTap: () => _openModuleAndClose(
+                              WorkspaceModuleId.gpuSessions),
                         ),
                         const Divider(indent: 52),
                         _SettingsRow(
@@ -192,8 +195,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
                           title: 'استوديو الفيديو (GPU Render)',
                           primaryText: primaryText,
                           secondaryText: secondaryText,
-                          onTap: () =>
-                              _openModuleAndClose(WorkspaceModuleId.videoStudio),
+                          onTap: () => _openModuleAndClose(
+                              WorkspaceModuleId.videoStudio),
                         ),
                         const Divider(indent: 52),
                         _SettingsRow(
@@ -211,8 +214,9 @@ class _SettingsSheetState extends State<SettingsSheet> {
                           title: 'الإشعارات',
                           primaryText: primaryText,
                           secondaryText: secondaryText,
-                          onTap: () =>
-                              _showInlineNotice('إشعارات الخلفية في المرحلة 8'),
+                          onTap: widget.onOpenNotices ??
+                              () => _showInlineNotice(
+                                  'الإشعارات المحلية غير متاحة في هذا العرض'),
                         ),
                         const Divider(indent: 52),
                         _SettingsRow(
@@ -220,9 +224,10 @@ class _SettingsSheetState extends State<SettingsSheet> {
                           title: 'الأمان والاتصال',
                           primaryText: primaryText,
                           secondaryText: secondaryText,
-                          onTap: () => _showInlineNotice(
-                            'WebSocket + Polling قابل للاستكمال (بدون SSE)',
-                          ),
+                          onTap: widget.onOpenDiagnostics ??
+                              () => _showInlineNotice(
+                                    'WebSocket + Polling قابل للاستكمال (بدون SSE)',
+                                  ),
                         ),
                       ],
                     ),

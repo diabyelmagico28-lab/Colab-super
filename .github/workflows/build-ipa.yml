@@ -58,8 +58,8 @@ jobs:
             plutil -replace CFBundleDisplayName -string "Colab Super" ios/Runner/Info.plist
           fi
 
-      - name: Install iOS Keychain bridge
-        run: cp native/AppDelegate.swift ios/Runner/AppDelegate.swift
+      - name: Install iOS Keychain bridge and permissions
+        run: python3 -m tools.configure_mobile ios
 
       - name: Install packages
         run: flutter pub get --enforce-lockfile

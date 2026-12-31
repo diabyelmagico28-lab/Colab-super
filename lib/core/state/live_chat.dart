@@ -35,7 +35,10 @@ List<Json> chatHistory(
 
 class LiveChat {
   LiveChat(this.sessions, this.storage, this.changed, this.refresh,
-      this.blockedHosts);
+      this.blockedHosts,
+      {this.onTerminal});
+  final void Function(
+      String request, ReplyStatus status, bool needsAuthentication)? onTerminal;
   final RuntimeSessions sessions;
   final WorkspaceStorage storage;
   WorkspaceData get data => storage.data;
@@ -346,6 +349,7 @@ class LiveChat {
           );
         }
         changed();
+        onTerminal?.call(turn.key, status, turn.needsAuthentication);
       }
     },
         existing: record['key'],

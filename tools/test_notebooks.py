@@ -34,11 +34,15 @@ async def test(path, n):
             "OLLAMA_MODEL",
             "COLAB_PROVIDERS",
             "COLAB_ALLOW_GENERATION",
+            "COLAB_NTFY_ENABLED",
+            "COLAB_NTFY_URL",
+            "COLAB_NTFY_TOKEN",
         ]:
             os.environ.pop(key, None)
         try:
             await cell(1)
             await cell(3)
+            assert g["notice_env"]() == {}
             s = g["S"]
             pid = s["process"].pid
             epoch = s["epoch"]

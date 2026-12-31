@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../core/state/workspace_coordinator.dart';
 import 'chat_model_sheet.dart';
 import 'chat_reply.dart';
+import '../../voice/presentation/voice_read_dialog.dart';
 
 import '../../../core/models/chat_models.dart';
 import '../../../core/theme/app_colors.dart';
@@ -107,10 +108,18 @@ class HomeChatView extends StatelessWidget {
               const SizedBox(width: 8),
               CircleIconButton(
                 icon: Icons.graphic_eq_rounded,
-                tooltip: 'المحادثة الصوتية (المرحلة 8)',
-                onTap: () => onQuickNotice(
-                  'المحادثة الصوتية ستُفعّل في المرحلة 8 بعد ربط السيرفر.',
-                ),
+                tooltip: 'سماع آخر رد مكتمل',
+                onTap: () {
+                  final replies = messages.where((m) =>
+                      !m.isUser &&
+                      m.replyStatus == ReplyStatus.done &&
+                      m.text.isNotEmpty);
+                  if (replies.isEmpty) {
+                    onQuickNotice('لا يوجد رد مكتمل لسماعه.');
+                    return;
+                  }
+                  openVoiceRead(context, replies.last.text);
+                },
               ),
             ],
           ),
@@ -241,9 +250,7 @@ class HomeChatView extends StatelessWidget {
             return true;
           },
           onAddTap: onOpenGpuHub,
-          onVoiceTap: () => onQuickNotice(
-            'الإدخال الصوتي سيُربط في المرحلة 8.',
-          ),
+          voiceEnabled: true,
         ),
       ],
     );

@@ -441,3 +441,23 @@
 - dyn-red أثبت أن الإيقاف السابق لوصول القراءة لم يكن يمنعها، وأن وضع التفاعل غير مدعوم. سجّلنا الإلغاء 75 ثانية ضمن حد 256 معرّفًا. dyn-interactive تعطل بسبب تجهيز حلقة asyncio داخل setUp وتم إصلاح تجهيز الاختبار في asyncSetUp. الاختبارات اللاحقة نجحت.
 - PASS تحليل Flutter وفحص Python وJavaScript وتطابق العقد والدفترين وفحوص الأسرار وإعدادات CI محليًا.
 - المحاكاة تغطي النقر على DOM بديل وCDP والاتصال بين الأجهزة. OCR إنجليزي حقيقي وقياسات محلية. لم تُختبر بيانات العربية والألمانية أو متصفح فعلي أو API أو E2E أو موارد حية. لا بناء أو رفع.
+
+## المرحلة الثامنة — مراجعة وتنفيذ محلي 2026-12-31
+
+الأساس المرفوع `8a7724b93a6ee5002982885ed7dc8ab298c2d750`. لم يتم رفع أو دمج أو بناء تطبيق. Flutter 3.44.0 / Dart 3.12.0. تم تجميد المرحلة السابعة المتقدمة، ولا تشمل النتائج المرحلة السادسة المفقودة.
+
+| الفحص الموجّه | النتيجة | الدليل |
+|---|---|---|
+| فحص مسارات Android والاستعادة والصوت في Dart | PASS | `dart analyze` للأجزاء المعدلة |
+| Flutter الجولة الأولى | FAIL (1) | 10 نجحوا و`checks/reopen_test.dart` رفض بصمة Backend غير المحدثة؛ بعد إعادة توليد البصمة والدفترين نجح نفس الاختبار |
+| فحص سماح Workflow جديد قبل الإصلاح | FAIL (2) | `python -m unittest -v backend.tests.test_stage8_workflows`، الحارس رفض ملفين يدويين معتمدين |
+| فحص Workflow بعد الإصلاح الأول | FAIL (1) | 45 نجحوا؛ `test_semantically_invalid_model_draft` كشف اعتماد إشعار الوكيل على حقل غير موجود في بديل الاختبار. فُصلت تبعية ناشر الإشعارات عن ChatJobs وأعيد الفحص |
+| Python المستهدف النهائي | PASS 72/72 | `python -m unittest -v backend.tests.test_task_notices backend.tests.test_mobile_config backend.tests.test_chat backend.tests.test_agent_tasks backend.tests.test_stage8_workflows backend.tests.test_release backend.tests.test_cycle backend.tests.test_workspace74` |
+| Flutter المستهدف النهائي | PASS 43/43 | `flutter test --no-pub test/stage8_test.dart test/live_chat_widget_test.dart checks/reopen_test.dart test/runtime_sessions_test.dart checks/browser_test.dart checks/browser_scope_test.dart -r expanded`، منها اختبار تسريب مفعّل واختبارات أذونات وتخزين بمحاكاة وعودة الرد عبر خادم محلي |
+| إعداد Runner نظيف | PASS بنيويًا | Flutter create لقالب Android وiOS دون Build؛ مفاتيح الصوت موجودة في plist ومحتوى AppDelegate مطابق، لا APNs |
+| عقد السيرفر والدفتران | PASS | `python -m tools.contract --check`، `python -m tools.notebooks --check`، `python -m tools.test_notebooks` محاكاة كارت واحد وكارتين واتصال محلي |
+| فحص الأسرار/CI/فروق Git | PASS | `python -m tools.check_secrets`، `python -m tools.check_ci`، `git diff --check` |
+
+هذه 115 حالة اختبار موجهة فريدة ضمن الجولتين النهائيتين فقط؛ عدم وجود أخطاء في النطاق المختبر لا يثبت الاستعداد للإصدار. لم تُنفذ الحزمة الشاملة أو APK/IPA أو تسجيل دخول GitHub فعلي من التطبيق أو إرسال ntfy فعلي أو قياس RAM/بطارية/GPU على جهاز حقيقي. فحص Gitleaks/MobSF/CodeQL أضيف كإجراء يدوي لم يُشغّل على CI؛ Secret Scanning لم يتم تغيير إعداداته على GitHub. Android WebView المعزول مؤجل ويُعرض المتصفح الخارجي بصراحة. Faster-Whisper وPatrol اختياريان مؤجلان.
+
+- Gitleaks CLI 8.30.1 محليًا: الفحص الخام أعطى 3 إنذارات في النسخة الحالية و15 في التاريخ. تحققنا أن fixture اختبار HMAC اصطناعي، وأن باقي القيم هي SHA256 لملف backend/hub_api.py مطابقًا للمصدر في كل commit (3 بصمات تاريخية). أضفنا قائمة استثناء مقيدة بالمسار والقاعدة والقيمة المطابقة فقط؛ لم يتم تعطيل قواعد عامة. إعادة الفحص الحالي والتاريخ: exit=0، صفر نتائج غير مستثناة. اختبار قيمتين اصطناعيتين مختلفتين في نفس المسارين: exit=1، تم اكتشافهما. لم يتم تشغيل MobSF أو CodeQL أو تغيير Secret Scanning.

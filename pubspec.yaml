@@ -10,12 +10,16 @@ dependencies:
   crypto: ^3.0.7
   path_provider: ^2.1.5
   markdown: ^7.3.0
+  flutter_secure_storage: 11.2.0
+  speech_to_text: 7.5.0
+  flutter_tts: 4.2.5
   flutter:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
 
 dev_dependencies:
+  leak_tracker_flutter_testing: 3.0.10
   flutter_test:
     sdk: flutter
 

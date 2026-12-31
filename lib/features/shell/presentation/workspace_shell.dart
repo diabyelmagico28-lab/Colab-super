@@ -10,6 +10,7 @@ import '../../more/presentation/more_grid_view.dart';
 import '../../navigation/presentation/app_sidebar_drawer.dart';
 import '../../navigation/presentation/workspace_search.dart';
 import '../../settings/presentation/settings_sheet.dart';
+import '../../settings/presentation/stage8_panels.dart';
 
 /// Root workspace shell coordinating all tabs, drawer, settings, and module sheets.
 class WorkspaceShell extends StatefulWidget {
@@ -80,6 +81,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
               activeGpuCount: _c.gpuPool.onlineGpuNodes.length,
               onToggleTheme: _c.toggleTheme,
               onOpenModule: _openModuleById,
+              onOpenNotices: () => showTaskNotices(context, _c.taskNotices),
+              onOpenDiagnostics: () => showDiagnostics(context, _c),
             );
           },
         );
@@ -150,7 +153,9 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                         onSendMessage: (text) async {
                           final project = _c.activeProjectId;
                           final saved = await _c.sendAgentPreviewMessage(text);
-                          if (!mounted || !saved || _c.activeProjectId != project) return;
+                          if (!mounted ||
+                              !saved ||
+                              _c.activeProjectId != project) return;
                           _showNotice(
                             'تم تسجيل الرسالة محليًا. لفحص المشروع افتح لوحة Super في وضع المراجعة.',
                           );

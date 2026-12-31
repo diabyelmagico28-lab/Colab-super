@@ -26,7 +26,7 @@ class _ColabSuperAppState extends State<ColabSuperApp>
     _coordinator = WorkspaceCoordinator(
       storage: widget.storage ?? InMemoryWorkspaceStorage(),
     );
-    if (Platform.isIOS) {
+    if (Platform.isIOS || Platform.isAndroid) {
       WidgetsBinding.instance.addObserver(this);
       _coordinator.sessions.restore();
     }

@@ -1,0 +1,19 @@
+# Only independently verified non-secret lookalikes. All default rules remain active.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic loopback HMAC fixture only"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['^checks/trust_test\.dart$']
+regexTarget = "secret"
+regexes = ['^1234567890abcdef1234567890abcdef$']
+
+[[allowlists]]
+description = "Exact SHA256 values of hub_api.py in generated notebook manifests, recomputed against historical source"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['^notebooks/(Colab|Kaggle)Super_Launcher\.ipynb$']
+regexTarget = "secret"
+regexes = ['''^01c9df6b2d33092874ced8d0655b6266845db3ffa3d961c0d15982cef50a2ee4$''', '''^1805700240f93a809efecda10640619a5e482ea5736d735f1ae6f7851eb40f04$''', '''^b5af8b73c60bf0cc87c67dae2e17072a7431aa1139b538c1aa52f8e722578cd2$''']

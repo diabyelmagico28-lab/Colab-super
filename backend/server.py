@@ -17,6 +17,7 @@ from .browser_agent import decide
 from .remote_reader import RemoteReader
 from .contract import Contract, API
 from .chat_jobs import ChatJobs
+from .task_notices import TaskPublisher
 from .hub_api import Manager, configured, search_public
 from .pool import Pool, discover
 from .providers import Provider, ProviderError
@@ -35,7 +36,8 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
     if engine:
         providers["llama"] = engine.provider
     locks = {name: asyncio.Lock() for name in providers}
-    jobs = ChatJobs(pool, providers, locks, allow_generation, database)
+    notices = TaskPublisher()
+    jobs = ChatJobs(pool, providers, locks, allow_generation, database, notify=notices.enqueue)
     manager = Manager(engine, jobs)
     sockets = set()
     # Expiring, bounded per-process challenges. Replays never renew a challenge.
@@ -100,6 +102,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
         for name, provider in providers.items():
             pool.publish(name, jobs.describe(provider))
         async with ClientSession() as client:
+            notices.start(client)
             task = asyncio.create_task(monitor())
             try:
                 yield
@@ -107,6 +110,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+                await notices.close()
 
     async def shutdown(_):
         factory.accounts.prune(close=True)
@@ -291,7 +295,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
     app.router.add_post("/v1/chat/{key}/start", chat)
     app.router.add_post("/v1/chat/{key}/stop", chat)
     review = ProjectReview()
-    agent = AgentTasks(review, jobs)
+    agent = AgentTasks(review, jobs, notify=notices.enqueue)
     factory = Factory(agent)
 
     async def factory_request(request):

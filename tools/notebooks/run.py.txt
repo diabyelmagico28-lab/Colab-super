@@ -81,6 +81,25 @@ def provider_env():
         settings['COLAB_ALLOW_GENERATION']='1'
     return settings
 
+def notice_env():
+    if os.getenv('COLAB_NTFY_ENABLED')!='1':
+        return {}
+    key='COLAB_NTFY_TOKEN'
+    value=os.getenv(key,'').strip()
+    if not value:
+        try:
+            if PLATFORM=='Colab':
+                from google.colab import userdata
+                value=userdata.get(key)
+            else:
+                from kaggle_secrets import UserSecretsClient
+                value=UserSecretsClient().get_secret(key)
+        except Exception:
+            raise RuntimeError('Missing platform secret COLAB_NTFY_TOKEN') from None
+    url=os.getenv('COLAB_NTFY_URL','').strip()
+    require(isinstance(value,str) and value.strip() and url,'Missing notification configuration')
+    return dict(COLAB_NTFY_ENABLED='1',COLAB_NTFY_URL=url,COLAB_NTFY_TOKEN=value.strip())
+
 async def launch():
     source_check()
     proc=S['process']
@@ -95,6 +114,7 @@ async def launch():
     env={k:os.environ[k] for k in ('PATH','HOME','LD_LIBRARY_PATH','CUDA_VISIBLE_DEVICES','LANG','VIRTUAL_ENV','COLAB_MODEL_MANIFEST','COLAB_MODEL_DIR',
         'COLAB_LLAMA_BIN','COLAB_LLAMA_SHA256','OLLAMA_MODEL') if k in os.environ}
     env.update(provider_env())
+    env.update(notice_env())
     env.update(COLAB_STATE_DIR=str(root/'state'),COLAB_HOST_ID=S['host'],COLAB_TOKEN=S['token'],PORT=str(port),PYTHONDONTWRITEBYTECODE='1')
     proc=S['process']=subprocess.Popen([sys.executable,'-m','backend.server'],cwd=root,env=env,stdout=subprocess.DEVNULL)
     try:

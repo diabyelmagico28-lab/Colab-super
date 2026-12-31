@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'arabic_menu.dart';
+import '../../features/voice/presentation/voice_input_dialog.dart';
 
 import '../theme/app_colors.dart';
 
@@ -13,6 +14,7 @@ class FloatingComposerBar extends StatefulWidget {
     this.onSubmitChecked,
     this.onStop,
     this.onVoiceTap,
+    this.voiceEnabled = false,
   }) : assert(onSubmitted != null || onSubmitChecked != null);
 
   final String hintText;
@@ -21,6 +23,7 @@ class FloatingComposerBar extends StatefulWidget {
   final bool Function(String)? onSubmitChecked;
   final VoidCallback? onStop;
   final VoidCallback? onVoiceTap;
+  final bool voiceEnabled;
 
   @override
   State<FloatingComposerBar> createState() => _FloatingComposerBarState();
@@ -29,6 +32,23 @@ class FloatingComposerBar extends StatefulWidget {
 class _FloatingComposerBarState extends State<FloatingComposerBar> {
   final TextEditingController _controller = TextEditingController();
   bool _hasText = false;
+  bool _voiceOpen = false;
+
+  Future<void> _dictate() async {
+    if (_voiceOpen || widget.onStop != null) return;
+    _voiceOpen = true;
+    try {
+      final result = await openVoiceInput(context);
+      if (mounted && result != null && widget.onStop == null) {
+        final prior = _controller.text;
+        _controller.text = prior.trim().isEmpty ? result : "$prior $result";
+        _controller.selection =
+            TextSelection.collapsed(offset: _controller.text.length);
+      }
+    } finally {
+      _voiceOpen = false;
+    }
+  }
 
   @override
   void initState() {
@@ -155,7 +175,9 @@ class _FloatingComposerBarState extends State<FloatingComposerBar> {
                         )
                       : IconButton(
                           tooltip: 'إدخال صوتي',
-                          onPressed: widget.onVoiceTap,
+                          onPressed: widget.voiceEnabled
+                              ? _dictate
+                              : widget.onVoiceTap,
                           icon: Icon(
                             Icons.mic_none_rounded,
                             color: primaryText,

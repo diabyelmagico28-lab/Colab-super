@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/models/chat_models.dart';
 import '../../../core/widgets/message_body.dart';
+import '../../voice/presentation/voice_read_dialog.dart';
 
 class ChatReply extends StatelessWidget {
   const ChatReply(this.message,
@@ -47,6 +48,11 @@ class ChatReply extends StatelessWidget {
                 padding: const EdgeInsets.only(top: 6),
                 child:
                     Text(label, style: Theme.of(context).textTheme.bodySmall)),
+          if (status == ReplyStatus.done && message.text.isNotEmpty)
+            TextButton.icon(
+                onPressed: () => openVoiceRead(context, message.text),
+                icon: const Icon(Icons.volume_up, size: 17),
+                label: const Text('سماع الرد')),
           if (retry != null)
             TextButton.icon(
                 onPressed: retry,

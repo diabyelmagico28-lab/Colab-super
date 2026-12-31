@@ -16,6 +16,8 @@ import 'live_pool.dart';
 import 'live_chat.dart';
 import '../runtime/runtime_sessions.dart';
 import '../runtime/browser_session.dart';
+import '../runtime/task_notices.dart';
+import '../runtime/diagnostics.dart';
 
 /// Single source of truth connecting Chat, Multi-GPU Pool, Sharded LLMs, Video, and Agent.
 class WorkspaceCoordinator extends ChangeNotifier {
@@ -27,6 +29,9 @@ class WorkspaceCoordinator extends ChangeNotifier {
         _videoManifest = initialManifest;
 
   final WorkspaceStorage _storage;
+  final taskNotices = TaskNotices();
+  final diagnostics = Diagnostics();
+  int? _lastConnections;
   WorkspaceData get _data => _storage.data;
   ValueNotifier<String?> get storageError => _storage.error;
   Future<void> retrySave() => _storage.save();
@@ -42,6 +47,7 @@ class WorkspaceCoordinator extends ChangeNotifier {
       const ResilientTransportConfig();
 
   late final sessions = RuntimeSessions(_syncDevices, transportConfig,
+      onDiagnostic: diagnostics.record,
       onForget: (host) {
         for (final links in _clearing.values) {
           if (links.isNotEmpty && links.first.startsWith('$host:'))
@@ -62,7 +68,20 @@ class WorkspaceCoordinator extends ChangeNotifier {
           });
 
   late final chat = LiveChat(sessions, _storage, _changed, notifyListeners,
-      () => _gpuPool.chatBlockedHosts(shardedLockedNodeIds, _videoManifest));
+      () => _gpuPool.chatBlockedHosts(shardedLockedNodeIds, _videoManifest),
+      onTerminal: (key, status, needsAuthentication) {
+    final code = needsAuthentication
+        ? DiagnosticCode.authRequired
+        : switch (status) {
+            ReplyStatus.done => DiagnosticCode.completed,
+            ReplyStatus.failed => DiagnosticCode.generationFailed,
+            ReplyStatus.interrupted => DiagnosticCode.interrupted,
+            ReplyStatus.busy => DiagnosticCode.providerBusy,
+            _ => null,
+          };
+    if (code != null) diagnostics.record(code);
+    unawaited(taskNotices.terminal(key, status));
+  });
 
   void _syncDevices() {
     final (pool, plan, manifest) = reconcilePool(
@@ -71,6 +90,18 @@ class WorkspaceCoordinator extends ChangeNotifier {
     _activeShardPlan = plan;
     _videoManifest = manifest;
     chat.syncConnections();
+    final count = sessions.hosts.length;
+    if (_lastConnections != count) {
+      if (count > (_lastConnections ?? 0))
+        diagnostics.record(DiagnosticCode.connected);
+      if (_lastConnections != null && count < _lastConnections!)
+        diagnostics.record(DiagnosticCode.disconnected);
+      _lastConnections = count;
+    }
+    if (sessions.warning != null)
+      diagnostics.record(DiagnosticCode.restoreFailed);
+    if (storageError.value != null)
+      diagnostics.record(DiagnosticCode.storageFailed);
     notifyListeners();
   }
 
@@ -81,6 +112,8 @@ class WorkspaceCoordinator extends ChangeNotifier {
     chatDeck.dispose();
     chat.dispose();
     sessions.dispose();
+    taskNotices.dispose();
+    diagnostics.dispose();
     super.dispose();
   }
 
@@ -103,13 +136,17 @@ class WorkspaceCoordinator extends ChangeNotifier {
       DefaultWorkspaceSeeds.browserProfiles;
   Set<String> browserDevices(String id) =>
       Set.unmodifiable(_data.browserDevices[id] ?? <String>{});
-  late final chatDeck = BrowserDeck(_storage,browserProfiles.where((p)=>!p.isIsolated).toList(),chatOnly:true);
+  late final chatDeck = BrowserDeck(
+      _storage, browserProfiles.where((p) => !p.isIsolated).toList(),
+      chatOnly: true);
   late final browserDeck = BrowserDeck(_storage, browserProfiles);
   bool _closed = false;
   final _clearing = <String, Set<String>>{};
   Future<void> clearProfile(String id, Future<void> Function() erase) async {
-    if (_closed || browserDeck.has(id) || chatDeck.has(id) || _clearing.containsKey(id))
-      throw StateError('Busy');
+    if (_closed ||
+        browserDeck.has(id) ||
+        chatDeck.has(id) ||
+        _clearing.containsKey(id)) throw StateError('Busy');
     final previous = _data.browserDevices.remove(id)?.toSet() ?? <String>{};
     _clearing[id] = previous;
     Future<void> persist() async {
@@ -176,7 +213,8 @@ class WorkspaceCoordinator extends ChangeNotifier {
   VideoRenderManifest get videoManifest => _videoManifest;
   HybridAgentConfig get agentConfig => _agentConfig;
   List<PreviewMessage> get homeMessages => chat.visibleMessages;
-  List<PreviewMessage> get legacyAgentMessages => List.unmodifiable(_data.legacyAgent);
+  List<PreviewMessage> get legacyAgentMessages =>
+      List.unmodifiable(_data.legacyAgent);
   List<PreviewMessage> get agentMessages => List.unmodifiable(_data.agent);
   Set<String> get pinnedModuleIds => Set.unmodifiable(_data.pins);
   String get activeProjectId => _data.project;

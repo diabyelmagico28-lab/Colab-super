@@ -177,9 +177,7 @@ class AgentChatView extends StatelessWidget {
           hintText: 'مراسلة Super',
           onSubmitted: onSendMessage,
           onAddTap: onOpenAgentPanel,
-          onVoiceTap: () => onQuickNotice(
-            'الإدخال الصوتي للوكيل في المرحلة 8.',
-          ),
+          voiceEnabled: true,
         ),
       ],
     );

@@ -16,7 +16,23 @@ from .agent_tasks import digest, valid_path
 from .github_installation import check
 from .github_result import track, download, WORKFLOW
 
+# Only byte-identical reviewed workflows may coexist. Both added workflows
+# are manual-only; the existing iOS build is still the sole automatic workflow.
 TRUSTED = "4a1c13b7965424c2aa2c1ac60e84bc680e71251ae3d4e1f9b7e717225f5f1e5f"
+TRUSTED_WORKFLOWS = {
+    WORKFLOW: {TRUSTED, "1b36a72cebc57cffd0c208e6960a2753cedc90d8e566ab185e468b918e5870a8"},
+    ".github/workflows/build-apk.yml": {"292dba55a8fe8b2734a6dfc8dd0ea65d243d5aa512f813be30eff8e527e1537c"},
+    ".github/workflows/security-review.yml": {"513cdab8ef16e69a149449d7de454762f8da79baa5a6077b08d342b7e36f6fcc"},
+}
+
+
+def check_workflow_paths(paths):
+    check(WORKFLOW in paths and len(paths) == len(set(paths)) and set(paths) <= set(TRUSTED_WORKFLOWS))
+
+
+def check_workflow_content(path, content):
+    check(hashlib.sha256(content).hexdigest() in TRUSTED_WORKFLOWS[path])
+
 MUTATION = """mutation Update($input:CreateCommitOnBranchInput!) {
   createCommitOnBranch(input:$input){commit{oid}}
 }"""
@@ -168,11 +184,13 @@ class Delivery:
         files = await _git(
             root, "ls-tree", "-r", "--name-only", "-z", self.meta["base"], "--", ".github/workflows"
         )
-        check(files.split(b"\0") == [WORKFLOW.encode(), b""])
+        paths = [path.decode() for path in files.split(b"\0") if path]
+        check_workflow_paths(paths)
         if d["action"] == "dispatch":
             self.check_dispatch()
-        workflow = await _git(root, "cat-file", "blob", self.meta["base"] + ":" + WORKFLOW)
-        check(hashlib.sha256(workflow).hexdigest() == TRUSTED)
+        for path in paths:
+            content = await _git(root, "cat-file", "blob", self.meta["base"] + ":" + path)
+            check_workflow_content(path, content)
         return True
 
     async def preview(self, client, d):

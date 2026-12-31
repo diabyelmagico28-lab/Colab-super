@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'session_vault.dart';
+import 'diagnostics.dart';
 
 import '../models/runtime_connection.dart';
 import '../models/transport_contract.dart';
@@ -24,7 +25,8 @@ class _Endpoint {
 /// Ephemeral connections. Credentials and live hardware are never written to disk.
 class RuntimeSessions {
   RuntimeSessions(this.changed, this.config,
-      {this.excludedDevices, this.onForget});
+      {this.excludedDevices, this.onForget, this.onDiagnostic});
+  final void Function(DiagnosticCode)? onDiagnostic;
   final void Function(String host)? onForget;
   String? roleKey(RuntimeConnection node) {
     final host = node.hostGroupId;
@@ -59,9 +61,14 @@ class RuntimeSessions {
 
   Future<Json> manage(String host, {String? action, String? id}) async {
     final target = lookup(host);
-    if (target == null) throw StateError('offline');
-    if (action == 'benchmark' && (id == null || !canBenchmark(host, id)))
+    if (target == null) {
+      onDiagnostic?.call(DiagnosticCode.runtimeUnavailable);
+      throw StateError('offline');
+    }
+    if (action == 'benchmark' && (id == null || !canBenchmark(host, id))) {
+      onDiagnostic?.call(DiagnosticCode.gpuUnavailable);
       throw StateError('GPU unavailable');
+    }
     return target.api.request('models', body: {
       'epoch': target.epoch,
       'action': action ?? 'inspect',
@@ -305,7 +312,13 @@ class RuntimeSessions {
   Future<void> connect(String address, String token,
       {bool remember = false, String? expected, String? hardware}) async {
     if (_disposed) return;
-    final api = SessionApi(address, token.trim());
+    final SessionApi api;
+    try {
+      api = SessionApi(address, token.trim());
+    } catch (error) {
+      if (!_disposed) onDiagnostic?.call(connectionDiagnostic(error));
+      rethrow;
+    }
     _pending.add(api);
     final staged = <_Endpoint>[];
     String? joining;
@@ -362,6 +375,9 @@ class RuntimeSessions {
         unawaited(e.stream.run());
       }
       changed();
+    } catch (error) {
+      if (!_disposed) onDiagnostic?.call(connectionDiagnostic(error));
+      rethrow;
     } finally {
       _joining.remove(joining);
       _pending.remove(api);

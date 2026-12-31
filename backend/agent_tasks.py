@@ -36,8 +36,9 @@ def checked(text):
 
 
 class AgentTasks:
-    def __init__(self, review, jobs):
+    def __init__(self, review, jobs, notify=None):
         self.review, self.jobs = review, jobs
+        self.notify = notify
         self.scope = digest([jobs.pool.host, review.root, review.project, review.branch, review.commit])
         self.mode = os.getenv("COLAB_AGENT_ACCESS", "off")
         self.db = jobs.db
@@ -184,12 +185,16 @@ class AgentTasks:
                     t["checks"].append(dict(check="python-ast", ok=True))
                 with self.db:
                     self.preview(t, text, model)
+                if self.notify is not None:
+                    self.notify("review")
                 return
         except (Exception, asyncio.CancelledError) as exc:
             if self.lookup(t["id"])["status"] == "planning":
                 t["error"] = exc.status if isinstance(exc, web.HTTPException) else 502
                 with self.db:
                     self.save(t, "failed")
+                if self.notify is not None:
+                    self.notify("failed")
         finally:
             self.running.pop(t["id"], None)
 
