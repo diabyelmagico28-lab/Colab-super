@@ -1,6 +1,6 @@
 """Defensive redaction for diagnostic text; never log raw headers or bodies."""
 import re
-from urllib.parse import unquote
+from urllib.parse import unquote, unquote_plus
 
 # Match raw headers and Python/JSON mapping keys. Quoted values can contain
 # escaped quotes and newlines. For malformed or composite values, discard
@@ -51,17 +51,22 @@ def redact(value):
     # decoding reveals a sensitive format, discard the diagnostic as a whole:
     # decoding can turn escaped delimiters in a password into literal ones,
     # so a partial substitution on the decoded copy would not be safe.
-    decoded = text
-    for _ in range(4):
-        if not _PERCENT.search(decoded):
-            break
-        candidate = unquote(decoded)
-        if candidate == decoded:
-            break
-        if _raw_redaction(candidate) != candidate or _DECODED_PROXY.search(candidate):
-            return "[REDACTED]"
-        decoded = candidate
-    else:
-        if _PERCENT.search(decoded):
-            return "[REDACTED]"
+    # Inspect both URI percent encoding and HTML form encoding. A literal
+    # '+' is preserved in ordinary diagnostic output; only the detection copy
+    # treats it as a space. Repeat each decoder at most four layers, never
+    # return decoded text, and fail closed if an encoded layer remains.
+    for decoder in (unquote, unquote_plus):
+        decoded = text
+        for _ in range(4):
+            if not (_PERCENT.search(decoded) or (decoder is unquote_plus and "+" in decoded)):
+                break
+            candidate = decoder(decoded)
+            if candidate == decoded:
+                break
+            if _raw_redaction(candidate) != candidate or _DECODED_PROXY.search(candidate):
+                return "[REDACTED]"
+            decoded = candidate
+        else:
+            if _PERCENT.search(decoded) or (decoder is unquote_plus and "+" in decoded):
+                return "[REDACTED]"
     return text
