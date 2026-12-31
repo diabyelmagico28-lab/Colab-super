@@ -123,6 +123,16 @@ def live_diagnostics(raw):
         if type(value) is not int or not 0 <= value <= limit:
             raise ValueError("Invalid live browser diagnostic")
         counts[key] = value
+    # Optional pair retains the previous wire contract for older worker
+    # fixtures; the current worker always emits both counters.
+    settle_limits = dict(dom_unsettled=advanced_browser.MAX_SETTLE_ROUNDS,
+                         dom_samples=advanced_browser.MAX_SETTLE_SAMPLES)
+    if any(key in raw for key in settle_limits):
+        for key, limit in settle_limits.items():
+            value = raw.get(key)
+            if type(value) is not int or not 0 <= value <= limit:
+                raise ValueError("Invalid DOM settle diagnostic")
+            counts[key] = value
     if (counts["capped"] + counts["unavailable"] > counts["denied"]):
         raise ValueError("Inconsistent live browser diagnostic")
     reasons = []
@@ -137,6 +147,8 @@ def live_diagnostics(raw):
     for key in ("action_failures", "frame_failures", "frames_omitted", "content_truncated"):
         if counts[key]:
             reasons.append(key)
+    if counts.get("dom_unsettled", 0):
+        reasons.append("dom_unsettled")
     if missing:
         reasons.append("diagnostics_unavailable")
     return dict(partial=bool(reasons), reasons=reasons, counts=counts)

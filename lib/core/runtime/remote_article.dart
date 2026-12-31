@@ -21,6 +21,10 @@ class LiveReadNotice {
     'frames_omitted': 1000000,
     'content_truncated': 1,
   };
+  static const settleLimits = {
+    'dom_unsettled': 4,
+    'dom_samples': 24,
+  };
   static const labels = {
     'resource_denied': 'موارد لم تُحمّل',
     'resource_budget': 'بلوغ حد الموارد',
@@ -30,6 +34,7 @@ class LiveReadNotice {
     'frame_failures': 'فشل قراءة بعض الإطارات',
     'frames_omitted': 'إطارات خارج النطاق أو الحد',
     'content_truncated': 'تم اقتطاع جزء من المحتوى أو العناصر',
+    'dom_unsettled': 'لم يستقر محتوى الصفحة خلال مهلة الانتظار',
     'diagnostics_unavailable': 'تشخيص القراءة غير متاح',
   };
 
@@ -37,14 +42,20 @@ class LiveReadNotice {
     final reasons = article['reasons'];
     final counts = article['counts'];
     final notice = article['vision_notice'];
+    final hasSettleCounts = counts is Json &&
+        settleLimits.keys.any((key) => counts.containsKey(key));
+    final expectedLimits = {
+      ...limits,
+      if (hasSettleCounts) ...settleLimits,
+    };
     if (article['partial'] is! bool ||
         reasons is! List ||
         reasons.length > labels.length ||
         reasons.any((item) => item is! String || !labels.containsKey(item)) ||
         reasons.toSet().length != reasons.length ||
         counts is! Json ||
-        counts.length != limits.length ||
-        limits.entries.any(
+        counts.length != expectedLimits.length ||
+        expectedLimits.entries.any(
           (entry) =>
               counts[entry.key] is! int ||
               (counts[entry.key] as int) < 0 ||
@@ -62,6 +73,7 @@ class LiveReadNotice {
         'resource_budget',
       if (values['unavailable']! > 0) 'resource_unavailable',
       if (values['steps'] == limits['steps']) 'step_budget',
+      if ((values['dom_unsettled'] ?? 0) > 0) 'dom_unsettled',
       for (final key in ['action_failures', 'frame_failures', 'frames_omitted', 'content_truncated'])
         if (values[key]! > 0) key,
     ];
@@ -88,6 +100,8 @@ class LiveReadNotice {
       if (counts['frame_failures']! > 0) 'إطارات: ${counts['frame_failures']}',
       if (counts['frames_omitted']! > 0)
         'إطارات مستبعدة: ${counts['frames_omitted']}',
+      if ((counts['dom_unsettled'] ?? 0) > 0)
+        'جولات لم تستقر: ${counts['dom_unsettled']}، عينات: ${counts['dom_samples']}',
     ];
     return 'قراءة غير مكتملة: $labelsText${details.isEmpty ? '' : ' (${details.join('، ')})'}';
   }

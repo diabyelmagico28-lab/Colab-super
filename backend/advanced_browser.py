@@ -25,6 +25,9 @@ MAX_RESOURCE = 1_048_576
 MAX_TOTAL = 12 * MAX_RESOURCE
 MAX_REQUESTS = 64
 MAX_STEPS = 8
+MAX_SETTLE_ROUNDS = 4
+SETTLE_DELAYS = (.10,.16,.24,.36,.48,.48)
+MAX_SETTLE_SAMPLES = MAX_SETTLE_ROUNDS * len(SETTLE_DELAYS)
 MAX_DIAGNOSTIC_COUNT = 1_000_000
 PRIVATE = re.compile(r"logout|signout|delete|confirm|checkout|billing|login|account|auth|token|admin|session|unsubscribe|reset|payment|password|secret|credential|purchase|remove|transfer|submit", re.I)
 SAFE_TYPE = re.compile(r"^(?:text/(?:html|plain|css|javascript)|application/(?:json|javascript|x-javascript|wasm|font-woff)|image/(?:png|jpeg|webp|gif|svg\+xml)|font/(?:woff2?|ttf|otf))$")
@@ -200,14 +203,24 @@ CLOSE = re.compile(r"^(close|dismiss|schließen|إغلاق|اغلاق|×)$",re.I
 
 
 async def settle(page):
+    """Return (settled, samples attempted, failed) within six samples."""
     prior, stable = None, 0
-    for delay in (.10,.16,.24,.36,.48,.48):
+    samples = 0
+    for delay in SETTLE_DELAYS:
         await asyncio.sleep(delay)
-        value = await page.evaluate("() => [(document.body?.innerText||'').slice(0,4000),document.body?.scrollHeight||0]")
+        samples += 1
+        try:
+            value = await page.evaluate("() => [(document.body?.innerText||'').slice(0,4000),document.body?.scrollHeight||0]")
+            if (not isinstance(value, list) or len(value) != 2 or
+                    not isinstance(value[0], str) or type(value[1]) is not int):
+                return False, samples, True
+        except Exception:
+            return False, samples, True
         stable = stable+1 if value == prior and value[0] else 0
         if stable >= 2:
-            return
+            return True, samples, False
         prior = value
+    return False, samples, False
 
 
 async def collect(page, policy, vision):
@@ -216,6 +229,23 @@ async def collect(page, policy, vision):
     steps = action_failures = frame_failures = 0
     frames_omitted = 0
     content_truncated = False
+    dom_unsettled = dom_samples = 0
+
+    async def sample_dom():
+        nonlocal dom_unsettled, dom_samples, action_failures
+        try:
+            stable, samples, failed = await settle(page)
+        except Exception:
+            # Unexpected sampler failure is uncertainty, never a complete result.
+            dom_unsettled += 1
+            action_failures += 1
+            return
+        dom_samples += samples
+        if not stable:
+            dom_unsettled += 1
+        if failed:
+            action_failures += 1
+
     def contexts():
         nonlocal frames_omitted
         frames = page.frames
@@ -223,11 +253,8 @@ async def collect(page, policy, vision):
         frames_omitted = min(MAX_DIAGNOSTIC_COUNT, max(frames_omitted, len(frames) - len(eligible)))
         return eligible
 
-    for _ in range(3):
-        try:
-            await settle(page)
-        except Exception:
-            action_failures += 1
+    for _ in range(MAX_SETTLE_ROUNDS - 1):
+        await sample_dom()
         progress = False
         for frame in contexts():
             if steps >= MAX_STEPS:
@@ -278,10 +305,7 @@ async def collect(page, policy, vision):
                 action_failures += 1
         if not progress and steps >= 3:
             break
-    try:
-        await settle(page)
-    except Exception:
-        action_failures += 1
+    await sample_dom()
     texts, links = [], []
     image = None
     for frame in contexts():
@@ -328,7 +352,8 @@ async def collect(page, policy, vision):
                 break
     return dict(excerpt=excerpt,links=links[:100],image=image,steps=steps,
                 action_failures=action_failures,frame_failures=frame_failures,
-                frames_omitted=int(frames_omitted), content_truncated=int(content_truncated))
+                frames_omitted=int(frames_omitted), content_truncated=int(content_truncated),
+                dom_unsettled=dom_unsettled, dom_samples=dom_samples)
 
 
 async def live_read(url, chrome, home, *, vision=False, lab_origin=None):
