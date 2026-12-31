@@ -149,7 +149,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                         onSendMessage: (text) {
                           _c.sendAgentPreviewMessage(text);
                           _showNotice(
-                            'تم تسجيل الرسالة في المعاينة — الوكيل الفعلي في المرحلة 7.',
+                            'تم تسجيل الرسالة محليًا. لفحص المشروع افتح لوحة Super في وضع المراجعة.',
                           );
                         },
                         onQuickNotice: _showNotice,

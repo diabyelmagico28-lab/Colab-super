@@ -10,6 +10,7 @@ import secrets
 
 from aiohttp import ClientSession, web
 
+from .agent_review import ProjectReview
 from .contract import Contract, API
 from .chat_jobs import ChatJobs
 from .hub_api import Manager, configured, search_public
@@ -280,6 +281,12 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
 
     app.router.add_post("/v1/chat/{key}/start", chat)
     app.router.add_post("/v1/chat/{key}/stop", chat)
+    review = ProjectReview()
+
+    async def review_project(request):
+        return reply(**await review.inspect(await body(request), pool.epoch))
+
+    app.router.add_post("/v1/agent/review", review_project)
     app.router.add_get("/v1/sessions", inventory)
     app.router.add_get("/v1/{key}/events", events)
     app.router.add_get("/v1/{key}/ws", events)

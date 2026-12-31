@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'project_review.dart';
 import '../../../core/models/agent_models.dart';
 import '../../../core/state/workspace_coordinator.dart';
 import '../../../core/widgets/info_banner_card.dart';
@@ -115,8 +116,15 @@ class AgentControlPanel extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
+        if (!isExecute) ...[
+          SelectableText('معرّف المشروع ${coordinator.activeProjectId}'),
+          ProjectReview(coordinator.sessions, coordinator.activeProjectId,
+              key: ValueKey(coordinator.activeProjectId)),
+          const SizedBox(height: 12),
+        ] else
+          const Text('التنفيذ غير متاح في هذه النسخة. اختر المراجعة لفهرسة المشروع.'),
         InfoBannerCard(
-          text: 'فحص الجاهزية (Preflight):\n• $reasonsText',
+          text: 'فحص جاهزية التنفيذ (Preflight):\n• $reasonsText',
           cardBg: cardBg,
           border: border,
           textColor: secondaryText,
