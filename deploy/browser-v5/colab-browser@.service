@@ -1,0 +1,35 @@
+[Unit]
+Description=Isolated Chromium session
+ConditionSecurity=apparmor
+Requires=colab-browser-host.service
+After=colab-browser-host.service
+
+[Service]
+Type=exec
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RootDirectory=/opt/colab-browser-v5
+MountAPIVFS=yes
+BindReadOnlyPaths=/usr /opt/google/chrome /etc/fonts /etc/ssl/certs /etc/ld.so.cache /etc/passwd /etc/group /run/colab-browser-host
+TemporaryFileSystem=/tmp:rw,nosuid,nodev,mode=1777,size=384M
+PrivateNetwork=yes
+PrivateIPC=yes
+PrivateDevices=yes
+ProtectHostname=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_SYS_CHROOT
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+TasksMax=256
+MemoryMax=2G
+CPUQuota=200%
+LimitCORE=0
+RuntimeMaxSec=45
+TimeoutStopSec=2
+KillMode=control-group
+ExecStart=/bin/sh /start

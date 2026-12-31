@@ -1,0 +1,14 @@
+[Unit]
+Description=Colab Super isolated browser (one private session per connection)
+
+[Socket]
+ListenStream=/run/colab-browser-v5.sock
+SocketMode=0660
+SocketUser=root
+SocketGroup=colab-browser
+Accept=yes
+MaxConnections=2
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

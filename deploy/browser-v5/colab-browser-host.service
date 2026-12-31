@@ -1,0 +1,8 @@
+[Unit]
+Description=Record host namespace identities before browser isolation
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=colab-browser-host
+ExecStart=/bin/sh -ec 'readlink /proc/self/ns/net /proc/self/ns/mnt /proc/self/ns/ipc /proc/self/ns/uts /proc/self/ns/pid /proc/self/ns/user > /run/colab-browser-host/namespaces'

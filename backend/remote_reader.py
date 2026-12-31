@@ -194,7 +194,7 @@ class RemoteReader:
         domains = set(os.getenv("COLAB_BROWSER_USE_HOSTS", "").split(","))
         if os.name != "posix" or not all(os.path.isabs(p) and os.path.isfile(p) and os.access(p, os.X_OK)
                                          for p in (python, chrome)):
-            raise web.HTTPServiceUnavailable()
+            raise web.HTTPServiceUnavailable(text="BROWSER_ISOLATION_UNAVAILABLE" if live else None)
         url = d["url"]
         if interactive or live:
             domains &= set(os.getenv("COLAB_BROWSER_USE_DYNAMIC_HOSTS", "").split(","))
@@ -254,6 +254,8 @@ class RemoteReader:
             raise web.HTTPConflict() from None
         except TimeoutError:
             raise web.HTTPGatewayTimeout() from None
+        except advanced_browser.IsolationUnavailable:
+            raise web.HTTPServiceUnavailable(text="BROWSER_ISOLATION_UNAVAILABLE") from None
         except (ClientError, OSError, ValueError, KeyError, TypeError):
             raise web.HTTPBadGateway() from None
         finally:

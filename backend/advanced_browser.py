@@ -161,15 +161,42 @@ class Broker:
             return None
 
 
+class IsolationUnavailable(RuntimeError):
+    """No trusted, working isolated browser on this host."""
+
+
 def isolated_launcher(home, chrome):
     """Require a real network namespace; never fall back to unsafe Chrome."""
     from shutil import which
     home, chrome = Path(home).resolve(), Path(chrome).resolve()
-    bwrap = which("bwrap")
-    if not bwrap or os.geteuid() == 0 or not chrome.is_file() or not os.access(chrome, os.X_OK):
-        raise RuntimeError("Isolated Chromium unavailable")
+    if (sys.platform != "linux" or os.geteuid() == 0 or not chrome.is_file()
+            or not os.access(chrome, os.X_OK)):
+        raise IsolationUnavailable("Non-root Linux with Chrome required")
     if not (chrome.is_relative_to("/usr") or chrome.is_relative_to("/opt")):
-        raise RuntimeError("Chromium must be installed in /usr or /opt")
+        raise IsolationUnavailable("Chromium must be installed in /usr or /opt")
+    if __package__:
+        from . import browser_pipe
+    else:
+        # The isolated worker runs with python -I. Never search the caller's cwd.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("browser_pipe", Path(__file__).with_name("browser_pipe.py"))
+        browser_pipe = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(browser_pipe)
+    try:
+        service = browser_pipe.configured()
+    except OSError as exc:
+        raise IsolationUnavailable("Invalid browser service") from exc
+    if service:
+        if chrome != Path("/opt/google/chrome/chrome"):
+            raise IsolationUnavailable("Service browser mismatch")
+        launcher = home / "isolated-chromium"
+        command = shlex.join([sys.executable, "-I", str(Path(browser_pipe.__file__).resolve())])
+        launcher.write_text("#!/bin/sh\nexec " + command + "\n")
+        launcher.chmod(0o700)
+        return str(launcher)
+    bwrap = which("bwrap")
+    if not bwrap:
+        raise IsolationUnavailable("No isolated launcher installed")
     args = [bwrap,"--die-with-parent","--unshare-net","--unshare-pid","--unshare-ipc",
             "--unshare-uts","--new-session","--proc","/proc","--dev","/dev","--tmpfs","/tmp",
             "--ro-bind","/usr","/usr"]
@@ -361,9 +388,12 @@ async def live_read(url, chrome, home, *, vision=False, lab_origin=None):
     policy = OriginPolicy(url, lab_origin=lab_origin)
     launcher = isolated_launcher(home, chrome)
     async with Broker(policy) as broker, async_playwright() as pw:
-        browser = await pw.chromium.launch(executable_path=launcher, chromium_sandbox=True,
-            headless=True, timeout=10000, args=["--disable-background-networking","--disable-quic",
-                "--host-resolver-rules=MAP * ~NOTFOUND","--disable-extensions"])
+        try:
+            browser = await pw.chromium.launch(executable_path=launcher, chromium_sandbox=True,
+                headless=True, timeout=10000, args=["--disable-background-networking","--disable-quic",
+                    "--host-resolver-rules=MAP * ~NOTFOUND","--disable-extensions"])
+        except Exception as exc:
+            raise IsolationUnavailable("Isolated browser launch failed") from exc
         context = None
         try:
             context = await browser.new_context(accept_downloads=False,service_workers="block",
@@ -416,6 +446,8 @@ async def worker(python, chrome, url, vision):
             stderr=asyncio.subprocess.DEVNULL,start_new_session=True)
         try:
             out,_ = await proc.communicate(json.dumps(dict(url=url,vision=vision)).encode())
+            if proc.returncode == 78:
+                raise IsolationUnavailable("Browser isolation unavailable")
             if proc.returncode or len(out)>340_000: raise ValueError("Isolated live worker unavailable")
             result = json.loads(out)
             if not isinstance(result,dict): raise ValueError("Invalid worker result")
@@ -437,4 +469,7 @@ async def main():
     result = await live_read(args["url"],os.environ["CHROMIUM_BINARY"],os.environ["HOME"],vision=args["vision"])
     sys.stdout.write(json.dumps(result,ensure_ascii=False))
 if __name__=="__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except IsolationUnavailable:
+        sys.exit(78)

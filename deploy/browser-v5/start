@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
+set -f
+set -- $(cat /run/colab-browser-host/namespaces)
+test "$#" = 6
+exec /usr/bin/unshare --pid --fork --kill-child --mount-proc /usr/bin/python3 -I -B /bootstrap.py "$@"
