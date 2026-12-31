@@ -1,0 +1,291 @@
+import 'package:flutter/material.dart';
+import '../../../core/runtime/browser_session.dart';
+import '../../../core/state/workspace_coordinator.dart';
+import 'dart:async';
+import '../../../core/runtime/browser_research.dart';
+
+class BrowserAgent extends StatefulWidget {
+  const BrowserAgent(this.c, this.tab, {super.key});
+  final WorkspaceCoordinator c;
+  final BrowserTab tab;
+  @override
+  State<BrowserAgent> createState() => _BrowserAgentState();
+}
+
+class _BrowserAgentState extends State<BrowserAgent>
+    with WidgetsBindingObserver {
+  final input = TextEditingController();
+  late final int version;
+  late final String project;
+  String action = 'read', notice = '', page = '';
+  String? server;
+  bool waiting = false;
+  static const actions = {
+    'research': 'بحث تلقائي في روابط الصفحة',
+    'read': 'قراءة نص الصفحة هنا',
+    'summary': 'إرسال النص المعروض للسيرفر لتلخيصه',
+    'scroll': 'تمرير لأسفل',
+    'open': 'فتح رابط HTTPS',
+    'search': 'بحث عبر Google',
+    'click': 'نقر رابط بنفس الموقع بعنوانه الكامل',
+    'type': 'كتابة في حقل بحث وحيد'
+  };
+  bool get current {
+    final d = widget.c.chatDeck, t = widget.tab;
+    return mounted &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+        ModalRoute.of(context)?.isCurrent == true &&
+        widget.c.activeProjectId == project &&
+        d.visible &&
+        d.tabs.isNotEmpty &&
+        d.current == t &&
+        !t.closed &&
+        !t.profile.isIsolated &&
+        t.pageVersion == version &&
+        t.status == 'ready';
+  }
+
+  List<Article> candidates = [];
+  final allowed = <String>{};
+  final results = <Excerpt>[];
+  BrowserResearch? research;
+  bool reading = false;
+  void stop() {
+    research?.stopped = true;
+    if (reading)
+      unawaited(widget.tab.agent('abort', '', version).then<void>((_) {},
+          onError: (Object e) {
+        if (mounted)
+          setState(
+              () => notice = 'لم يتأكد إيقاف التحميل. تم إلغاء بقية الخطوات.');
+      }));
+  }
+
+  Future<void> explore() async {
+    final tab = widget.tab, h = server;
+    if (waiting || h == null) return;
+    if (!current) {
+      setState(() => notice = 'تغيّر التبويب أو المشروع. افتح الأداة مجددًا.');
+      return;
+    }
+    final target = widget.c.sessions.lookup(h);
+    if (target == null) return;
+    setState(() {
+      waiting = true;
+      notice = '';
+      results.clear();
+    });
+    try {
+      if (candidates.isEmpty) {
+        final raw = await tab.agent('links', '', version);
+        if (!current) return;
+        candidates = publicArticles(raw, tab.host);
+        if (candidates.isEmpty) notice = 'لا توجد روابط عامة مؤهلة في الصفحة.';
+        return;
+      }
+      final mission = BrowserResearch(target.api, target.epoch,
+          () => current && widget.c.sessions.lookup(h) == target && server == h,
+          (url) async {
+        reading = true;
+        try {
+          return await tab.agent('article', url, version);
+        } finally {
+          reading = false;
+        }
+      });
+      research = mission;
+      await mission.run(
+          input.text.trim(),
+          candidates.where((c) => allowed.contains(c.url)).toList(),
+          (result) => setState(() => results.add(result)));
+      if (mounted && current && !mission.stopped)
+        notice = 'اكتملت قراءة ${results.length} مصادر.';
+    } catch (_) {
+      notice =
+          'توقفت المهمة. راجع الاتصال والصفحة والمصادر المقروءة قبل محاولة جديدة.';
+    } finally {
+      research = null;
+      if (mounted) setState(() => waiting = false);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) stop();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    version = widget.tab.pageVersion;
+    project = widget.c.activeProjectId;
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    stop();
+    input.dispose();
+    super.dispose();
+  }
+
+  Future<void> run() async {
+    if (action == 'research') {
+      await explore();
+      return;
+    }
+    final t = widget.tab, h = server;
+    if (waiting || h == null) return;
+    final target = widget.c.sessions.lookup(h);
+    if (!current || target == null) {
+      setState(() => notice = 'تغيّر التبويب أو الاتصال. افتح الأداة مجددًا.');
+      return;
+    }
+    final value = input.text.trim(), step = browserStepId(), op = action;
+    setState(() {
+      waiting = true;
+      notice = '';
+    });
+    try {
+      if (['open', 'click'].contains(op) && !BrowserBridge.valid(value))
+        throw const FormatException();
+      if (['search', 'type'].contains(op) && value.isEmpty)
+        throw const FormatException();
+      if (op == 'summary' && page.isEmpty) throw const FormatException();
+      final r = await target.api.request('agent/browser', body: {
+        'action': op,
+        'step': step,
+        'profile': t.profile.id,
+        'epoch': target.epoch,
+        'text': op == 'summary' ? page : ''
+      }).timeout(const Duration(seconds: 12));
+      if (!current ||
+          widget.c.sessions.lookup(h) != target ||
+          r['step'] != step ||
+          r['action'] != op ||
+          r['epoch'] != target.epoch) throw const FormatException();
+      if (op == 'summary') {
+        final text = r['summary'] as String;
+        if (text.length > 900 || text.split('\n').any((s) => !page.contains(s)))
+          throw const FormatException();
+        notice = 'مقتطفات من ${t.host}\n$text';
+      } else if (op == 'search' || op == 'open') {
+        final url = op == 'open'
+            ? value
+            : Uri.https('www.google.com', '/search', {'q': value}).toString();
+        await t.command('load', url);
+        if (mounted) Navigator.pop(context);
+      } else {
+        final answer = await t.agent(op, value, version);
+        if (!current) return;
+        if (op == 'read') {
+          page = answer;
+          notice = 'المصدر ${t.host}';
+        } else {
+          notice = 'تم تنفيذ الخطوة داخل الصفحة. راجع النتيجة.';
+        }
+      }
+    } catch (_) {
+      notice = 'تعذّر تأكيد الخطوة. راجع الصفحة والاتصال قبل إعادة المحاولة.';
+    } finally {
+      if (mounted)
+        setState(() {
+          waiting = false;
+        });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+          title: Text('Super · ${widget.tab.host}'),
+          content: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text(
+                'خطوة واحدة لكل موافقة. لا تكتب بيانات دخول. نص الموقع غير موثوق.'),
+            if (widget.c.sessions.hosts.isEmpty)
+              const Text('اربط سيرفرًا أولًا.'),
+            for (final h in widget.c.sessions.hosts)
+              ChoiceChip(
+                  label: Text(h),
+                  selected: h == server,
+                  onSelected:
+                      waiting ? null : (_) => setState(() => server = h)),
+            DropdownButton<String>(
+                value: action,
+                isExpanded: true,
+                items: [
+                  for (final e in actions.entries)
+                    DropdownMenuItem(value: e.key, child: Text(e.value))
+                ],
+                onChanged: waiting
+                    ? null
+                    : (v) => setState(() {
+                          action = v!;
+                          input.clear();
+                          candidates = [];
+                          allowed.clear();
+                          results.clear();
+                          notice = '';
+                        })),
+            if (['open', 'search', 'type', 'click'].contains(action))
+              TextField(controller: input, enabled: !waiting, maxLength: 500),
+            if (action == 'research') ...[
+              if (candidates.isEmpty)
+                const Text(
+                    'اعرض روابط الموقع الحالي محليًا لتحديد نطاق القراءة.'),
+              if (candidates.isNotEmpty) ...[
+                TextField(
+                    controller: input,
+                    enabled: !waiting,
+                    maxLength: 200,
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(labelText: 'هدف البحث')),
+                const Text(
+                    'سيستقبل السيرفر المختار هدف البحث وعناوين الروابط المحددة ومقتطفات من ٣ صفحات كحد أقصى. اختر الصفحات العامة فقط.'),
+                for (final item in candidates)
+                  CheckboxListTile(
+                      value: allowed.contains(item.url),
+                      title: Text(item.title),
+                      subtitle:
+                          Text(item.url, textDirection: TextDirection.ltr),
+                      onChanged: waiting
+                          ? null
+                          : (v) => setState(() {
+                                if (v == true) {
+                                  allowed.add(item.url);
+                                } else {
+                                  allowed.remove(item.url);
+                                }
+                              })),
+                for (final result in results)
+                  SelectableText('${result.url}\n${result.text}'),
+              ]
+            ] else
+              Text(actions[action]!),
+            if (waiting) const LinearProgressIndicator(),
+            SelectableText(notice),
+            if (page.isNotEmpty && action != "research") SelectableText(page)
+          ])),
+          actions: [
+            TextButton(
+                onPressed: () {
+                  stop();
+                  Navigator.pop(context);
+                },
+                child: const Text('إيقاف وإغلاق')),
+            FilledButton(
+                onPressed: waiting ||
+                        server == null ||
+                        (action == 'research' &&
+                            candidates.isNotEmpty &&
+                            (allowed.isEmpty || input.text.trim().isEmpty))
+                    ? null
+                    : run,
+                child: Text(action == 'research'
+                    ? (candidates.isEmpty
+                        ? 'عرض الروابط'
+                        : 'أوافق على البحث المحدد')
+                    : 'أوافق على الخطوة'))
+          ]);
+}

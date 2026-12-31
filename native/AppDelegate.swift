@@ -161,6 +161,117 @@ private final class BlockedPage: NSObject, FlutterPlatformView {
 
 private final class ProfilePage: NSObject, FlutterPlatformView, WKNavigationDelegate {
   private let web: WKWebView
+  private var document = ""
+  private var pageURL: URL?
+  @available(iOS 17.0, *)
+  private func chatStep(_ args: Any?, _ reply: @escaping FlutterResult) {
+    guard let data = args as? [String:String],
+          !document.isEmpty, data["document"] == document, !web.isLoading,
+          let url = web.url, pageURL == url, safePage(url),
+          let host = url.host, host == data["host"],
+          let action = data["action"], ["read","click","type","scroll","links","article","abort"].contains(action),
+          let value = data["value"], value.utf8.count <= 2048,
+          web.window != nil, web.window?.windowScene?.activationState == .foregroundActive,
+          !["kaggle.com","colab.research.google.com","accounts.google.com"].contains(where: {
+             host.lowercased() == $0 || host.lowercased().hasSuffix("." + $0)
+          }) else { reply(browserError("scope")); return }
+    let current = document
+    let script = """
+    if(action==='abort') {globalThis.__superFetch?.abort();return 'ok';}
+    if (document.hidden || location.href !== expected || document.querySelector('input[type=password]')) return null;
+    const hidden = e => e.matches('[hidden],[inert],[aria-hidden=true]') ||
+      getComputedStyle(e).opacity === '0' || getComputedStyle(e).visibility !== 'visible';
+    const shown = e => {
+      if (!e.getClientRects().length) return false;
+      for (let node=e;node;node=node.parentElement) if (hidden(node)) return false;
+      return true;
+    };
+    const eligible = e => {
+      if (!shown(e) || e.hasAttribute('download') || e.closest('form,[contenteditable]')) return false;
+      const u=new URL(e.href);
+      return u.origin===location.origin && u.protocol==='https:' && !u.username && !u.password &&
+        !u.search && !u.hash && u.href!==expected && u.href.length<=480 &&
+        /^[/a-zA-Z0-9_.-]+$/.test(u.pathname) &&
+        !/(logout|signout|delete|confirm|checkout|billing|login|account|auth|token|admin|session|unsubscribe|reset|payment)/i.test(u.pathname);
+    };
+    if (action==='links' || action==='article') {
+      const links=[...document.querySelectorAll('a[href]')].slice(0,300).filter(eligible);
+      if(action==='links') {
+        const items=new Map();
+        for(const e of links) {
+          if(!items.has(e.href) && ![...e.querySelectorAll('*')].some(hidden))
+            items.set(e.href,e.innerText.trim().slice(0,100));
+          if(items.size===10) break;
+        }
+        return JSON.stringify([...items]);
+      }
+      if(!links.some(e=>e.href===value) || globalThis.__superFetch) return null;
+      const controller=new AbortController();
+      globalThis.__superFetch=controller;
+      const timer=setTimeout(()=>controller.abort(),6000);
+      try {
+        const res=await fetch(value,{method:'GET',mode:'same-origin',credentials:'omit',redirect:'error',
+          referrerPolicy:'no-referrer',cache:'no-store',signal:controller.signal});
+        if(!res.ok || res.url!==value || res.headers.get('Content-Type')?.split(';')[0].trim()!=='text/html' ||
+          Number(res.headers.get('Content-Length'))>262144) {await res.body?.cancel();return null;}
+        const reader=res.body.getReader(), decoder=new TextDecoder();
+        let bytes=0, html='';
+        for(;;){
+          const part=await reader.read();
+          if(part.done)break;
+          bytes+=part.value.byteLength;
+          if(bytes>262144){await reader.cancel();return null;}
+          html+=decoder.decode(part.value,{stream:true});
+        }
+        if(document.hidden || location.href!==expected || controller.signal.aborted) return null;
+        const template=document.createElement('template');
+        template.innerHTML=html+decoder.decode();
+        const tree=template.content;
+        if(tree.querySelector('input[type=password]'))return null;
+        tree.querySelectorAll('script,style,link,iframe,noscript,form,nav,header,footer,template,svg,[style],[hidden],[inert],[aria-hidden=true],[contenteditable]').forEach(n=>n.remove());
+        const region=tree.querySelector('article,main')||tree;
+        return [...region.querySelectorAll('h1,h2,h3,p')].slice(0,100).map(n=>n.textContent.trim()).filter(Boolean).join('\n').slice(0,4000);
+      }finally{
+        clearTimeout(timer);
+        if(globalThis.__superFetch===controller)delete globalThis.__superFetch;
+      }
+    }
+    if (action === 'scroll') {
+      const start=window.scrollY;
+      window.scrollBy({top:innerHeight*0.75,behavior:'instant'});
+      return window.scrollY>start?'ok':null;
+    }
+    if (action === 'read') {
+      const nodes = [...document.querySelectorAll('h1,h2,h3,p,li')].slice(0,500);
+      return nodes.filter(e => shown(e) && !e.closest('form,[contenteditable],nav') &&
+        ![...e.querySelectorAll('*')].some(hidden) &&
+        !e.querySelector('input,textarea,select,[contenteditable]')).map(e=>e.innerText.trim()).filter(Boolean).join('\\n').slice(0,6000);
+    }
+    if (action === 'type') {
+      const inputs=[...document.querySelectorAll('input[type=search]:enabled')].filter(shown);
+      if (inputs.length!==1 || inputs[0].readOnly ||
+          !['','off','on'].includes(inputs[0].autocomplete) ||
+          inputs[0].closest('[contenteditable]')) return null;
+      inputs[0].value=value;
+      inputs[0].dispatchEvent(new Event('input',{bubbles:true}));
+      return inputs[0].value===value ? 'ok':null;
+    }
+    if (action === 'click') {
+      const links=[...document.links].filter(e => shown(e) && e.href===value && e.origin===location.origin && !e.hasAttribute('download'));
+      if (links.length!==1) return null;
+      links[0].click(); return 'ok';
+    }
+    return null;
+    """
+    web.callAsyncJavaScript(script, arguments: ["expected":url.absoluteString,"action":action,"value":value],
+                            in: nil, in: .defaultClient) { [weak self] result in
+      guard let self = self, self.document == current, self.web.url == url,
+            case let .success(raw) = result, let text = raw as? String, !text.isEmpty else {
+        reply(browserError("changed")); return
+      }
+      reply(text)
+    }
+  }
   private var safeReturn: URL?
   private let channel: FlutterMethodChannel
   @available(iOS 17.0, *)
@@ -176,6 +287,11 @@ private final class ProfilePage: NSObject, FlutterPlatformView, WKNavigationDele
       guard let self = self else { reply(browserError("closed")); return }
       let page = self.web
       switch call.method {
+      case "chatStep":
+        guard #available(iOS 17.0, *), id.uuidString == partitions["browser-chat"] else {
+          reply(browserError("scope")); return
+        }
+        self.chatStep(call.arguments, reply)
       case "load":
         guard let raw = call.arguments as? String, raw.utf8.count <= 4096,
               let url = URL(string: raw), safePage(url) else { reply(browserError("invalid")); return }
@@ -202,7 +318,10 @@ private final class ProfilePage: NSObject, FlutterPlatformView, WKNavigationDele
     web.stopLoading()
   }
   private func send(_ status: String) {
+    document = status == "ready" ? UUID().uuidString : ""
+    pageURL = status == "ready" ? web.url : nil
     channel.invokeMethod("state", arguments: [
+      "document": document,
       "status": status, "host": web.url?.host ?? "", "back": web.canGoBack, "forward": web.canGoForward
     ])
   }

@@ -156,7 +156,6 @@ class _PanelState extends State<BrowserProfilesPanel> {
   }
 
   Future<void> openPage(BrowserSessionProfile p, String initialUrl) async {
-    final available = profiles;
     await BrowserBridge.call('available', p.id);
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
     if (p.isIsolated) {
@@ -168,11 +167,11 @@ class _PanelState extends State<BrowserProfilesPanel> {
       Navigator.of(context).popUntil((route) => route.isFirst);
       return;
     }
-    if (mounted)
-      await Navigator.push<void>(
-          context,
-          MaterialPageRoute(
-              builder: (_) => BrowserTabs(available, p, initialUrl)));
+    if (!c.chatDeck.add(p, initialUrl)) {
+      notice = 'أغلق أحد تبويبات الشات أولًا.';
+      return;
+    }
+    Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   Widget card(BrowserSessionProfile p) {

@@ -208,19 +208,4 @@ abstract final class DefaultWorkspaceSeeds {
     ),
   ];
 
-  static const List<PreviewMessage> initialAgentMessages = [
-    PreviewMessage(
-      id: 'agent-1',
-      isUser: false,
-      timestampLabel: 'اليوم',
-      text:
-          'أهلاً بك في Colab Super.\nهذه مساحة الوكيل الهجين (Super): يمكن تشغيل كرتي نفس السيرفر باتصالين منفصلين — كرت للوكيل أو الشات وكرت للرندر، أو دمجهما لنموذج 32B.',
-    ),
-    PreviewMessage(
-      id: 'agent-2',
-      isUser: true,
-      text:
-          'الأساس المترابط جاهز — نقدر نختبر الاتصالين المنفصلين من نفس السيرفر وتقسيم النماذج.',
-    ),
-  ];
 }

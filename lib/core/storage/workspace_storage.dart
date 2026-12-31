@@ -13,7 +13,10 @@ class WorkspaceData {
   final projects = [...DefaultWorkspaceSeeds.projects];
   final chats = [...DefaultWorkspaceSeeds.conversations];
   final threads = <String, List<PreviewMessage>>{};
-  final agent = [...DefaultWorkspaceSeeds.initialAgentMessages];
+  final legacyAgent = <PreviewMessage>[];
+  final agentThreads = <String, List<PreviewMessage>>{};
+  List<PreviewMessage> get agent => agentThreads.putIfAbsent(
+      project, () => <PreviewMessage>[]);
   final browserTabs = <Map<String, dynamic>>[];
   final browserDevices = <String, Set<String>>{};
   final gpuRoles = <String, GpuNodeRole>{};

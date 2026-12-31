@@ -78,6 +78,7 @@ class WorkspaceCoordinator extends ChangeNotifier {
   void dispose() {
     _closed = true;
     browserDeck.dispose();
+    chatDeck.dispose();
     chat.dispose();
     sessions.dispose();
     super.dispose();
@@ -102,11 +103,12 @@ class WorkspaceCoordinator extends ChangeNotifier {
       DefaultWorkspaceSeeds.browserProfiles;
   Set<String> browserDevices(String id) =>
       Set.unmodifiable(_data.browserDevices[id] ?? <String>{});
+  late final chatDeck = BrowserDeck(_storage,browserProfiles.where((p)=>!p.isIsolated).toList(),chatOnly:true);
   late final browserDeck = BrowserDeck(_storage, browserProfiles);
   bool _closed = false;
   final _clearing = <String, Set<String>>{};
   Future<void> clearProfile(String id, Future<void> Function() erase) async {
-    if (_closed || browserDeck.has(id) || _clearing.containsKey(id))
+    if (_closed || browserDeck.has(id) || chatDeck.has(id) || _clearing.containsKey(id))
       throw StateError('Busy');
     final previous = _data.browserDevices.remove(id)?.toSet() ?? <String>{};
     _clearing[id] = previous;
@@ -174,6 +176,7 @@ class WorkspaceCoordinator extends ChangeNotifier {
   VideoRenderManifest get videoManifest => _videoManifest;
   HybridAgentConfig get agentConfig => _agentConfig;
   List<PreviewMessage> get homeMessages => chat.visibleMessages;
+  List<PreviewMessage> get legacyAgentMessages => List.unmodifiable(_data.legacyAgent);
   List<PreviewMessage> get agentMessages => List.unmodifiable(_data.agent);
   Set<String> get pinnedModuleIds => Set.unmodifiable(_data.pins);
   String get activeProjectId => _data.project;
@@ -470,7 +473,7 @@ class WorkspaceCoordinator extends ChangeNotifier {
     chat.preview(text, routeLabel);
   }
 
-  void sendAgentPreviewMessage(String text) {
+  Future<bool> sendAgentPreviewMessage(String text) async {
     _data.agent.add(
       PreviewMessage(
         id: 'au-${_data.agent.length}',
@@ -478,6 +481,13 @@ class WorkspaceCoordinator extends ChangeNotifier {
         isUser: true,
       ),
     );
-    _changed();
+    notifyListeners();
+    try {
+      await _storage.save();
+      return storageError.value == null;
+    } catch (_) {
+      storageError.value = 'تعذّر حفظ رسالة الوكيل. أعد الحفظ.';
+      return false;
+    }
   }
 }

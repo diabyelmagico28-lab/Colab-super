@@ -141,13 +141,16 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                         onQuickNotice: _showNotice,
                       ),
                       AgentChatView(
+                        key: ValueKey(_c.activeProjectId),
                         messages: _c.agentMessages,
                         executionMode: _c.agentConfig.executionMode,
                         onOpenMenu: _openDrawer,
                         onOpenAgentPanel: () =>
                             _openModuleById(WorkspaceModuleId.agentFactory),
-                        onSendMessage: (text) {
-                          _c.sendAgentPreviewMessage(text);
+                        onSendMessage: (text) async {
+                          final project = _c.activeProjectId;
+                          final saved = await _c.sendAgentPreviewMessage(text);
+                          if (!mounted || !saved || _c.activeProjectId != project) return;
                           _showNotice(
                             'تم تسجيل الرسالة محليًا. لفحص المشروع افتح لوحة Super في وضع المراجعة.',
                           );

@@ -11,6 +11,9 @@ import secrets
 from aiohttp import ClientSession, web
 
 from .agent_review import ProjectReview
+from .agent_tasks import AgentTasks
+from .factory import Factory
+from .browser_agent import decide
 from .contract import Contract, API
 from .chat_jobs import ChatJobs
 from .hub_api import Manager, configured, search_public
@@ -103,6 +106,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
                     await task
 
     async def shutdown(_):
+        await agent.close()
         await jobs.close()
         await manager.close()
         for socket in tuple(sockets):
@@ -282,6 +286,30 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
     app.router.add_post("/v1/chat/{key}/start", chat)
     app.router.add_post("/v1/chat/{key}/stop", chat)
     review = ProjectReview()
+    agent = AgentTasks(review, jobs)
+    factory = Factory(agent)
+
+    async def factory_request(request):
+        try:
+            return reply(**await factory.handle(await body(request), client))
+        except TimeoutError:
+            raise web.HTTPGatewayTimeout()
+        except OSError:
+            raise web.HTTPServiceUnavailable()
+
+    app.router.add_post("/v1/agent/factory", factory_request)
+
+    async def agent_task(request):
+        try:
+            return reply(**await agent.handle(await body(request), client))
+        except TimeoutError:
+            raise web.HTTPGatewayTimeout()
+
+    app.router.add_post("/v1/agent/task", agent_task)
+    async def browser_step(request):
+        return reply(**decide(await body(request), pool.epoch))
+
+    app.router.add_post("/v1/agent/browser", browser_step)
 
     async def review_project(request):
         return reply(**await review.inspect(await body(request), pool.epoch))

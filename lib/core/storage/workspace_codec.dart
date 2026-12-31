@@ -69,7 +69,9 @@ String encodeWorkspace(WorkspaceData data) => jsonEncode({
             'messages': data.threads[c.id]?.map(_message).toList() ?? []
           },
       ],
-      'agent': data.agent.map(_message).toList(),
+      'agent': data.legacyAgent.map(_message).toList(),
+      'agentThreads': data.agentThreads.map(
+          (id, rows) => MapEntry(id, rows.map(_message).toList())),
     });
 
 class UnsupportedWorkspaceVersion implements Exception {}
@@ -212,8 +214,10 @@ WorkspaceData decodeWorkspace(String source) {
     }
   }
   data.pinnedChats.addAll((root['pinnedChats'] as List).cast<String>());
-  data.agent
-    ..clear()
-    ..addAll(_messages(root['agent']));
+  data.legacyAgent.addAll(_messages(root['agent']));
+  for (final entry in (root['agentThreads'] as _Row? ?? {}).entries) {
+    if (!ids.contains(entry.key)) throw const FormatException();
+    data.agentThreads[entry.key] = _messages(entry.value);
+  }
   return data;
 }

@@ -13,16 +13,16 @@ SYSTEM = (
 )
 
 
-def upstream(provider, messages):
+def upstream(provider, messages, *, system=SYSTEM):
     if provider.kind == "gemini":
         return ":streamGenerateContent?alt=sse", {
-            "systemInstruction": {"parts": [{"text": SYSTEM}]},
+            "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "model" if m["role"] == "assistant" else "user",
                           "parts": [{"text": m["content"]}]} for m in messages],
             "generationConfig": {"maxOutputTokens": 2048},
         }
     common = {"model": provider.model, "stream": True,
-              "messages": [{"role": "system", "content": SYSTEM}, *messages]}
+              "messages": [{"role": "system", "content": system}, *messages]}
     if provider.kind == "ollama":
         return "/chat", dict(common, options={"num_predict": 2048}, keep_alive=0)
     if provider.kind == "llama":
@@ -67,9 +67,9 @@ def unpack(kind, data):
     return text, reason
 
 
-async def stream_text(provider, client, messages):
+async def stream_text(provider, client, messages, *, system=SYSTEM):
     """SSE is confined to the upstream hop. Ollama streams NDJSON."""
-    path, payload = upstream(provider, messages)
+    path, payload = upstream(provider, messages, system=system)
     async with client.post(provider.base + path, json=payload, headers=provider.headers,
                            allow_redirects=False, read_bufsize=262144,
                            timeout=aiohttp.ClientTimeout(total=180, sock_read=60)) as response:

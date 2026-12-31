@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'browser_agent.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/models/browser_profile.dart';
@@ -17,7 +18,9 @@ class BrowserHost extends StatefulWidget {
 }
 
 class _BrowserHostState extends State<BrowserHost> with WidgetsBindingObserver {
-  BrowserDeck get deck => widget.coordinator.browserDeck;
+  BrowserDeck get chat => widget.coordinator.chatDeck;
+  BrowserDeck get isolated => widget.coordinator.browserDeck;
+  BrowserDeck get deck => chat.visible ? chat : isolated;
   @override
   void initState() {
     super.initState();
@@ -31,7 +34,11 @@ class _BrowserHostState extends State<BrowserHost> with WidgetsBindingObserver {
   }
 
   @override
-  void didHaveMemoryPressure() => deck.pressure();
+  void didHaveMemoryPressure() {
+    chat.pressure();
+    isolated.pressure();
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && deck.visible)
@@ -44,7 +51,7 @@ class _BrowserHostState extends State<BrowserHost> with WidgetsBindingObserver {
     deck.minimize();
   }
 
-  Future<void> restore() async {
+  Future<void> restore(BrowserDeck deck) async {
     final target = deck.current;
     if (!target.resident) {
       try {
@@ -65,7 +72,7 @@ class _BrowserHostState extends State<BrowserHost> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-      listenable: deck,
+      listenable: Listenable.merge([chat, isolated]),
       builder: (context, _) => PopScope(
           canPop: !deck.visible,
           onPopInvokedWithResult: (didPop, result) {
@@ -75,38 +82,49 @@ class _BrowserHostState extends State<BrowserHost> with WidgetsBindingObserver {
             Offstage(
                 offstage: deck.visible,
                 child: TickerMode(enabled: !deck.visible, child: widget.child)),
-            if (deck.tabs.isNotEmpty)
-              Offstage(
-                  offstage: !deck.visible,
-                  child: ExcludeFocus(
-                      excluding: !deck.visible,
-                      child: TickerMode(
-                          enabled: deck.visible,
-                          child: BrowserTabs(
-                              deck.profiles.where((p) => p.isIsolated).toList(),
-                              deck.current.profile,
-                              deck.current.url,
-                              deck: deck,
-                              minimize: minimize)))),
-            if (!deck.visible && deck.tabs.isNotEmpty)
-              PositionedDirectional(
-                  end: 12,
-                  top: MediaQuery.paddingOf(context).top + 60,
-                  child: Material(
-                      elevation: 3,
-                      shape: const CircleBorder(),
-                      child: IconButton(
-                          tooltip: 'استعادة المتصفح',
-                          onPressed: restore,
-                          icon: Badge.count(
-                              count: deck.tabs.length,
-                              child: const Icon(Icons.web_asset))))),
+            for (final deck in [isolated, chat])
+              if (deck.tabs.isNotEmpty)
+                Offstage(
+                    key: ObjectKey(deck),
+                    offstage: !deck.visible,
+                    child: ExcludeFocus(
+                        excluding: !deck.visible,
+                        child: TickerMode(
+                            enabled: deck.visible,
+                            child: BrowserTabs(
+                                deck.profiles
+                                    .where((p) => p.isIsolated != deck.chatOnly)
+                                    .toList(),
+                                deck.current.profile,
+                                deck.current.url,
+                                deck: deck,
+                                coordinator: widget.coordinator,
+                                minimize: minimize)))),
+            if (!deck.visible)
+              for (final deck in [isolated, chat])
+                if (deck.tabs.isNotEmpty)
+                  PositionedDirectional(
+                      end: 12,
+                      top: MediaQuery.paddingOf(context).top +
+                          (deck.chatOnly ? 116 : 60),
+                      child: Material(
+                          elevation: 3,
+                          shape: const CircleBorder(),
+                          child: IconButton(
+                              tooltip: deck.chatOnly
+                                  ? 'استعادة متصفح الشات'
+                                  : 'استعادة المتصفح',
+                              onPressed: () => restore(deck),
+                              icon: Badge.count(
+                                  count: deck.tabs.length,
+                                  child: const Icon(Icons.web_asset))))),
           ])));
 }
 
 class BrowserTabs extends StatefulWidget {
   const BrowserTabs(this.profiles, this.initial, this.initialUrl,
-      {super.key, this.deck, this.minimize});
+      {super.key, this.deck, this.minimize, this.coordinator});
+  final WorkspaceCoordinator? coordinator;
   final List<BrowserSessionProfile> profiles;
   final BrowserSessionProfile initial;
   final String initialUrl;
@@ -215,6 +233,13 @@ class _BrowserTabsState extends State<BrowserTabs> {
                 style: Theme.of(context).textTheme.bodySmall)
           ]),
           actions: [
+            if (!tab.profile.isIsolated && widget.coordinator != null)
+              IconButton(
+                  tooltip: 'تصفح مع Super',
+                  icon: const Icon(Icons.auto_awesome_outlined),
+                  onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (_) => BrowserAgent(widget.coordinator!, tab))),
             PopupMenuButton<BrowserSessionProfile>(
                 tooltip: 'تبويب جديد',
                 icon: const Icon(Icons.add),

@@ -1,3 +1,5 @@
+import 'factory_panel.dart';
+import 'agent_tasks.dart';
 import 'package:flutter/material.dart';
 
 import 'project_review.dart';
@@ -41,95 +43,115 @@ class AgentControlPanel extends StatelessWidget {
         config.executionMode == AgentExecutionMode.executeWithApproval;
     final reasonsText = preflight.blockingReasonsAr.join('\n• ');
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        InfoBannerCard(
-          text:
-              'العقل المخطط: ${config.plannerNodeId} · عقدة التنفيذ: ${config.workerNodeId}\nالمشروع النشط: ${coordinator.activeProject.name} · أدوات الفيديو معزولة تماماً عن الوكيل.',
-          cardBg: cardBg,
-          border: border,
-          textColor: secondaryText,
-        ),
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: cardBg,
-            borderRadius: const BorderRadius.all(Radius.circular(18)),
-            border: Border.all(color: border),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'قالب مصنع التطبيقات (Template-First CI)',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: primaryText,
-                ),
+    return Material(
+        type: MaterialType.transparency,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InfoBannerCard(
+              text:
+                  'التخطيط محلي على السيرفر الموثوق أو يدوي\nالمشروع النشط: ${coordinator.activeProject.name} · أدوات الفيديو معزولة تماماً عن الوكيل.',
+              cardBg: cardBg,
+              border: border,
+              textColor: secondaryText,
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: cardBg,
+                borderRadius: const BorderRadius.all(Radius.circular(18)),
+                border: Border.all(color: border),
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final target in AppTemplateTarget.values)
-                    ChoiceChip(
-                      label: Text(
-                        _templateLabel(target),
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      selected: config.defaultTemplate == target,
-                      onSelected: (_) =>
-                          coordinator.selectAgentTemplate(target),
+                  Text(
+                    'قالب مصنع التطبيقات (Template-First CI)',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: primaryText,
                     ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final target in AppTemplateTarget.values)
+                        ChoiceChip(
+                          label: Text(
+                            _templateLabel(target),
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          selected: config.defaultTemplate == target,
+                          onSelected: (_) =>
+                              coordinator.selectAgentTemplate(target),
+                        ),
+                    ],
+                  ),
                 ],
               ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        Material(
-          color: cardBg,
-          shape: RoundedRectangleBorder(
-            borderRadius: const BorderRadius.all(Radius.circular(18)),
-            side: BorderSide(color: border),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: SwitchListTile(
-            value: isExecute,
-            onChanged: (_) => coordinator.toggleAgentExecutionMode(),
-            title: Text(
-              isExecute ? 'وضع التنفيذ والموافقة' : 'وضع المراجعة (عرض فقط)',
-              style: TextStyle(
-                color: primaryText,
-                fontWeight: FontWeight.w600,
-                fontSize: 15,
+            ),
+            const SizedBox(height: 12),
+            Material(
+              color: cardBg,
+              shape: RoundedRectangleBorder(
+                borderRadius: const BorderRadius.all(Radius.circular(18)),
+                side: BorderSide(color: border),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: SwitchListTile(
+                value: isExecute,
+                onChanged: (_) => coordinator.toggleAgentExecutionMode(),
+                title: Text(
+                  isExecute
+                      ? 'وضع التنفيذ والموافقة'
+                      : 'وضع المراجعة (عرض فقط)',
+                  style: TextStyle(
+                    color: primaryText,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 15,
+                  ),
+                ),
+                subtitle: Text(
+                  'يمنع أي تعديل عشوائي قبل فحص الجاهزية (Preflight)',
+                  style: TextStyle(color: secondaryText, fontSize: 12.5),
+                ),
               ),
             ),
-            subtitle: Text(
-              'يمنع أي تعديل عشوائي قبل فحص الجاهزية (Preflight)',
-              style: TextStyle(color: secondaryText, fontSize: 12.5),
+            const SizedBox(height: 12),
+            if (!isExecute) ...[
+              SelectableText('معرّف المشروع ${coordinator.activeProjectId}'),
+              ProjectReview(coordinator.sessions, coordinator.activeProjectId,
+                  key: ValueKey(coordinator.activeProjectId)),
+              const SizedBox(height: 12),
+            ] else
+              AgentTasksPanel(coordinator.sessions, coordinator.activeProjectId,
+                  note: coordinator.agentMessages
+                      .where((m) => m.isUser)
+                      .lastOrNull
+                      ?.text,
+                  key: ValueKey(coordinator.activeProjectId)),
+            if (isExecute)
+              FactoryPanel(coordinator,
+                  key: ValueKey(
+                      (coordinator.activeProjectId, config.defaultTemplate))),
+            if (coordinator.legacyAgentMessages.isNotEmpty)
+              ExpansionTile(
+                  title: const Text('أرشيف قديم غير منسوب لمشروع'),
+                  children: [
+                    for (final m in coordinator.legacyAgentMessages)
+                      SelectableText(m.text)
+                  ]),
+            InfoBannerCard(
+              text: 'متطلبات النشر الخارجي:\n• $reasonsText',
+              cardBg: cardBg,
+              border: border,
+              textColor: secondaryText,
             ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        if (!isExecute) ...[
-          SelectableText('معرّف المشروع ${coordinator.activeProjectId}'),
-          ProjectReview(coordinator.sessions, coordinator.activeProjectId,
-              key: ValueKey(coordinator.activeProjectId)),
-          const SizedBox(height: 12),
-        ] else
-          const Text('التنفيذ غير متاح في هذه النسخة. اختر المراجعة لفهرسة المشروع.'),
-        InfoBannerCard(
-          text: 'فحص جاهزية التنفيذ (Preflight):\n• $reasonsText',
-          cardBg: cardBg,
-          border: border,
-          textColor: secondaryText,
-        ),
-      ],
-    );
+          ],
+        ));
   }
 }

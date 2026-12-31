@@ -1,0 +1,211 @@
+"""Approved template creation in a private, separate folder. No CI mutations."""
+
+import asyncio
+import secrets
+import os
+from pathlib import Path
+import tempfile
+import time
+from aiohttp import web
+from .factory_templates import preflight
+from .repair_checks import fix_dart
+from .factory_ci import fetch, diagnoses, fix_python
+from .agent_tasks import digest
+
+
+class Factory:
+    def __init__(self, agent):
+        self.a = agent
+        self.pending = {}
+        self.root = os.getenv("COLAB_FACTORY_ROOT", "")
+        self.repo = os.getenv("COLAB_GITHUB_REPO", "")
+        self.token = os.getenv("COLAB_GITHUB_READ_TOKEN", "")
+        self.a.db.execute(
+            "CREATE TABLE IF NOT EXISTS repairs(scope TEXT,job TEXT,attempt TEXT,PRIMARY KEY(scope,job,attempt))"
+        )
+
+    async def handle(self, d, client):
+        a = self.a
+        op = d.get("op")
+        fields = {
+            "preview": {"kind", "name"},
+            "create": {"kind", "name", "approval"},
+            "auto": {"job", "repo"},
+            "inspect": {"job", "repo"},
+            "suggest": {"job", "repo", "path", "line"},
+            "repair": {"job", "repo", "path", "line"},
+        }
+        if not isinstance(op, str) or op not in fields or set(d) != fields[op] | {"epoch", "project", "op"}:
+            raise web.HTTPForbidden()
+        async with asyncio.timeout(30):
+            await a.pin(d)
+            if op in ("preview", "create"):
+                return self.template(d)
+            if d["repo"] != self.repo:
+                raise web.HTTPForbidden()
+            if op != "inspect" and a.mode != "write":
+                raise web.HTTPForbidden()
+            if op not in ("auto", "inspect"):
+                previous = self.previous(d)
+                if previous:
+                    return previous
+            log = await fetch(client, self.repo, d["job"], a.review.branch, a.review.commit, self.token)
+            issues = diagnoses(log)
+            if op == "inspect":
+                return dict(issues=issues, commit=a.review.commit, branch=a.review.branch, repo=self.repo)
+            if op != "auto":
+                if type(d["line"]) is not int or dict(path=d["path"], line=d["line"]) not in issues:
+                    raise web.HTTPForbidden()
+                return await self.prepare(d, client)
+            # Only deterministic, locally checkable corrections. Do not apply them.
+            results = []
+            considered = set()
+            for issue in issues:
+                path = issue["path"]
+                if not path.endswith((".dart", ".py")) or path in considered:
+                    continue
+                if len(considered) >= 2:
+                    break
+                considered.add(path)
+                try:
+                    plan = await self.prepare(dict(d, op="repair", **issue), client)
+                    results.append(dict(**issue, id=plan["id"], status=plan["status"]))
+                except (
+                    web.HTTPUnprocessableEntity,
+                    web.HTTPServiceUnavailable,
+                    web.HTTPTooManyRequests,
+                    web.HTTPConflict,
+                    web.HTTPForbidden,
+                ) as exc:
+                    results.append(dict(**issue, status="blocked", code=exc.status))
+            return dict(
+                repo=self.repo,
+                job=d["job"],
+                commit=a.review.commit,
+                branch=a.review.branch,
+                results=results,
+            )
+
+    def previous(self, d):
+        attempt = digest([self.a.scope, self.repo, d["job"], d["path"], d["line"], d["op"]])
+        prior = self.a.lookup(attempt[:32])
+        if prior:
+            if not self.a.db.execute(
+                "SELECT 1 FROM repairs WHERE scope=? AND job=? AND attempt=?",
+                (self.a.scope, d["job"], attempt),
+            ).fetchone():
+                raise web.HTTPConflict()
+            return self.a.result(prior)
+        return None
+
+    async def prepare(self, d, client):
+        a = self.a
+        async with a.lock:
+            await a.pin(d)
+            path = d["path"]
+            previous = self.previous(d)
+            if previous:
+                return previous
+            attempt = digest([a.scope, self.repo, d["job"], path, d["line"], d["op"]])
+            if (
+                a.db.execute(
+                    "SELECT count(*) FROM repairs WHERE scope=? AND job=?", (a.scope, d["job"])
+                ).fetchone()[0]
+                >= 2
+            ):
+                raise web.HTTPTooManyRequests()
+            read = await a.dispatch(
+                dict(project=d["project"], epoch=d["epoch"], op="read", path=path), client
+            )
+            if (
+                not read["source"]
+                or read["revision"]
+                or not 1 <= d["line"] <= len(read["source"].splitlines())
+            ):
+                raise web.HTTPConflict()
+            instruction = ""
+            replacement = ""
+            checks = []
+            if d["op"] == "suggest":
+                instruction = (
+                    f"Propose a minimal correction at line {d['line']} highlighted by CI. "
+                    "Preserve the public interface and tests. If unsure leave the file unchanged."
+                )
+            elif path.endswith(".py"):
+                replacement = fix_python(read["source"], d["line"])
+                checks = [dict(check="python-ast", ok=True)]
+            elif path.endswith(".dart"):
+                replacement = await fix_dart(read["source"], d["line"])
+                checks = [dict(check="dart-parse", ok=True)]
+            else:
+                raise web.HTTPForbidden()
+            await a.pin(d)
+            return await a.dispatch(
+                dict(
+                    project=d["project"],
+                    epoch=d["epoch"],
+                    op="plan",
+                    path=path,
+                    base=read["base"],
+                    content=replacement,
+                    instruction=instruction,
+                    id=attempt[:32],
+                ),
+                client,
+                repair=(d["job"], attempt, checks),
+            )
+
+    def template(self, d):
+        a = self.a
+        report = preflight(d["kind"], d["name"])
+        root = Path(self.root)
+        configured = (
+            root.is_absolute()
+            and root.resolve() == root
+            and root.is_dir()
+            and not root.is_relative_to(Path(a.review.root))
+            and a.mode == "write"
+        )
+        folder_id = digest([a.scope, self.root, d["kind"], d["name"], report["hash"]])
+        now = time.time()
+        self.pending = {key: value for key, value in self.pending.items() if value[2] > now}
+        if d["op"] == "preview":
+            if len(self.pending) >= 128:
+                raise web.HTTPTooManyRequests()
+            approval = secrets.token_hex(32)
+            self.pending[approval] = (folder_id, d["epoch"], now + 900)
+            return dict(
+                **report,
+                approval=approval,
+                folder=folder_id,
+                configured=configured,
+                commit=a.review.commit,
+                branch=a.review.branch,
+            )
+        approval = d["approval"]
+        if (
+            not configured
+            or not isinstance(approval, str)
+            or self.pending.get(approval, ())[:2] != (folder_id, d["epoch"])
+        ):
+            raise web.HTTPForbidden()
+        folder = root / folder_id
+        if not folder.exists():
+            with tempfile.TemporaryDirectory(dir=root) as tmp:
+                work = Path(tmp) / "app"
+                for name, content in report["files"].items():
+                    file = work / name
+                    file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    file.write_text(content, encoding="utf-8")
+                work.rename(folder)
+        if folder.is_symlink() or not folder.is_dir():
+            raise web.HTTPConflict()
+        if {
+            str(f.relative_to(folder)) for f in folder.rglob("*") if not f.is_dir() or f.is_symlink()
+        } != set(report["files"]):
+            raise web.HTTPConflict()
+        for name, content in report["files"].items():
+            f = folder / name
+            if f.resolve() != f or not f.is_file() or f.read_bytes() != content.encode():
+                raise web.HTTPConflict()
+        return dict(folder=folder_id, hash=report["hash"], created=True)

@@ -56,10 +56,36 @@ class BrowserTab extends ChangeNotifier {
     _request++;
     _pending = null;
     resident = false;
-    url = BrowserDeck.sites[site]!;
+    url = profile.isIsolated ? BrowserDeck.sites[site]! : profile.initialUrl;
     status = 'evicted';
   }
 
+  int get pageVersion => _event;
+  Future<String> agent(String action, String value, int version) async {
+    final channel = _channel;
+    if (closed ||
+        !resident ||
+        profile.id != 'browser-chat' ||
+        profile.isIsolated ||
+        channel == null ||
+        status != 'ready' ||
+        version != _event ||
+        !{'read', 'scroll', 'click', 'type', 'links', 'article', 'abort'}
+            .contains(action)) {
+      throw StateError('No active chat page');
+    }
+    final answer = await channel.invokeMethod<String>('chatStep', {
+      'action': action,
+      'value': value,
+      'host': host,
+      'document': _document
+    }).timeout(const Duration(seconds: 8));
+    if (closed || channel != _channel || version != _event || answer == null)
+      throw StateError('Changed page');
+    return answer;
+  }
+
+  String _document = '';
   void recover() {
     if (!closed &&
         status == 'terminated' &&
@@ -110,6 +136,7 @@ class BrowserTab extends ChangeNotifier {
         status = 'failed';
       } else {
         status = v['status'];
+        _document = v['document'] is String ? v['document'] : '';
         if (status == 'terminated') {
           // No command from a dead WebKit process can still own this tab.
           _request++;
@@ -164,7 +191,8 @@ class BrowserTab extends ChangeNotifier {
 // Keep platform views mounted until explicit close. Only safe site selectors,
 // not browsing history or credentials, belong in the workspace checkpoint.
 class BrowserDeck extends ChangeNotifier {
-  BrowserDeck(this.storage, this.profiles) {
+  BrowserDeck(this.storage, this.profiles, {this.chatOnly = false}) {
+    if (chatOnly) return;
     for (final row in storage.data.browserTabs) {
       final p = profiles
           .where((p) => p.id == row['profile'] && p.isIsolated)
@@ -179,6 +207,7 @@ class BrowserDeck extends ChangeNotifier {
     'colab': 'https://colab.research.google.com/',
     'kaggle': 'https://www.kaggle.com/code'
   };
+  final bool chatOnly;
   final WorkspaceStorage storage;
   final List<BrowserSessionProfile> profiles;
   final tabs = <BrowserTab>[];
@@ -187,6 +216,7 @@ class BrowserDeck extends ChangeNotifier {
   BrowserTab get current => tabs[index];
   bool has(String id) => tabs.any((t) => t.profile.id == id);
   void checkpoint() {
+    if (chatOnly) return;
     storage.data.browserTabs
       ..clear()
       ..addAll([
@@ -197,7 +227,9 @@ class BrowserDeck extends ChangeNotifier {
   }
 
   bool add(BrowserSessionProfile profile, String url) {
-    if (!profile.isIsolated || tabs.length >= 6) return false;
+    if (profile.isIsolated == chatOnly ||
+        (chatOnly && profile.id != 'browser-chat') ||
+        tabs.length >= 6) return false;
     tabs.add(BrowserTab(profile, url));
     select(tabs.length - 1);
     return true;
