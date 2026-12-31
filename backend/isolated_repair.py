@@ -69,6 +69,116 @@ def checked_text(text):
         raise Blocked("unsafe_content")
     return text
 
+def _normal_test_fingerprint(text):
+    """Cheap, conservative duplicate-module screen; not semantic equivalence.
+
+    Compare structure, keeping imported symbols, attributes, literals, operators,
+    assertion arguments and execution order. Ignore only presentation changes and
+    simple unreferenced declaration/local names. Never execute test source.
+    """
+    try:
+        tree = ast.parse(text)
+        # ast.parse alone accepts some structurally invalid Python (e.g. a
+        # module-level return). Validate before discarding cosmetic information.
+        compile(tree, "<test-selection>", "exec", dont_inherit=True)
+        referenced = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+        referenced.update(n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute))
+        referenced.update(n.value for n in ast.walk(tree)
+                          if isinstance(n, ast.Constant) and isinstance(n.value, str))
+
+        def strip_docstring(node):
+            if (node.body and isinstance(node.body[0], ast.Expr)
+                    and isinstance(node.body[0].value, ast.Constant)
+                    and isinstance(node.body[0].value.value, str)):
+                del node.body[0]
+
+        class LocalNames(ast.NodeTransformer):
+            def __init__(self, names):
+                self.names = names
+
+            def visit_Name(self, node):
+                node.id = self.names.get(node.id, node.id)
+                return node
+
+            def visit_arg(self, node):
+                node.arg = self.names.get(node.arg, node.arg)
+                return node
+
+        class Cosmetic(ast.NodeTransformer):
+            def __init__(self):
+                self.declarations = Counter()
+
+            def visit_Module(self, node):
+                strip_docstring(node)
+                return self.generic_visit(node)
+
+            def visit_ClassDef(self, node):
+                strip_docstring(node)
+                # Unittest case class names can be cosmetic when not otherwise
+                # referenced. Preserve names of classes used in actual logic.
+                if (node.name not in referenced and not node.decorator_list
+                        and not node.keywords
+                        and any((isinstance(b, ast.Name) and b.id == "TestCase") or
+                                (isinstance(b, ast.Attribute) and b.attr == "TestCase")
+                                for b in node.bases)):
+                    i = self.declarations["case"]
+                    self.declarations["case"] += 1
+                    node.name = f"<case-{i}>"
+                return self.generic_visit(node)
+
+            def visit_FunctionDef(self, node):
+                strip_docstring(node)
+                is_test = (node.name.startswith("test_") and node.name not in referenced
+                           and not node.decorator_list)
+                if is_test:
+                    i = self.declarations["test"]
+                    self.declarations["test"] += 1
+                    node.name = f"<test-{i}>"
+                    # Only simple, lexically local names are safe to abstract.
+                    # Leave nested scopes, import bindings, dynamic lookup and
+                    # keyword-sensitive named parameters untouched.
+                    body_nodes = [n for stmt in node.body for n in ast.walk(stmt)]
+                    complex_scope = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
+                                     ast.Lambda, ast.Global, ast.Nonlocal, ast.Import,
+                                     ast.ImportFrom, ast.comprehension, ast.ExceptHandler,
+                                     ast.Match, ast.NamedExpr)
+                    reflective = {"locals", "globals", "vars", "eval", "exec",
+                                  "getattr", "setattr", "delattr", "dir"}
+                    if not any(isinstance(n, complex_scope) or
+                               (isinstance(n, ast.Name) and n.id in reflective) or
+                               (isinstance(n, ast.Attribute) and n.attr.startswith("__"))
+                               for n in body_nodes):
+                        args = node.args
+                        params = [a.arg for a in args.posonlyargs + args.args + args.kwonlyargs]
+                        if args.vararg:
+                            params.append(args.vararg.arg)
+                        if args.kwarg:
+                            params.append(args.kwarg.arg)
+                        names = {}
+                        if (len(params) == 1 and len(args.posonlyargs + args.args) == 1
+                                and not args.defaults and not args.kw_defaults):
+                            names[params[0]] = "<receiver>"
+                        string_refs = {n.value for n in body_nodes
+                                       if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+                        for n in body_nodes:
+                            if (isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+                                    and n.id not in params and n.id not in string_refs
+                                    and n.id not in names):
+                                names[n.id] = f"<local-{len(names)}>"
+                        local = LocalNames(names)
+                        for arg in args.posonlyargs + args.args:
+                            local.visit(arg)
+                        node.body = [local.visit(stmt) for stmt in node.body]
+                return self.generic_visit(node)
+
+            visit_AsyncFunctionDef = visit_FunctionDef
+
+        normalized = Cosmetic().visit(tree)
+        return hashlib.sha256(ast.dump(normalized, include_attributes=False).encode()).digest()
+    except (SyntaxError, ValueError, RecursionError, UnicodeError):
+        raise Blocked("invalid_selection") from None
+
+
 def _imports(tree):
     return sorted(ast.dump(n, include_attributes=False) for n in ast.walk(tree)
                   if isinstance(n, (ast.Import, ast.ImportFrom)))
@@ -311,8 +421,11 @@ async def repair_snapshot(files, sources, tests, propose, *, runner=None, max_at
             raise Blocked("invalid_selection")
         if sum(len(checked_text(v).encode()) for v in files.values()) > MAX_TOTAL:
             raise Blocked("snapshot_limit")
-        if independent and set(files[p] for p in tests) & set(files[p] for p in independent):
-            raise Blocked("independent_duplicate_tests")
+        if independent:
+            selected_fingerprints = {_normal_test_fingerprint(files[p]) for p in tests}
+            hidden_fingerprints = {_normal_test_fingerprint(files[p]) for p in independent}
+            if selected_fingerprints & hidden_fingerprints:
+                raise Blocked("independent_duplicate_tests")
         runner = runner or SandboxRunner()
         with tempfile.TemporaryDirectory(prefix="super-isolated-repair-") as tmp:
             root = Path(tmp)
