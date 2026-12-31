@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../features/browser/presentation/browser_tabs.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
@@ -64,7 +65,9 @@ class _ColabSuperAppState extends State<ColabSuperApp>
           theme: AppTheme.light(),
           darkTheme: AppTheme.dark(),
           themeMode: _coordinator.themeMode,
-          home: WorkspaceShell(coordinator: _coordinator),
+          home: BrowserHost(
+              coordinator: _coordinator,
+              child: WorkspaceShell(coordinator: _coordinator)),
         );
       },
     );

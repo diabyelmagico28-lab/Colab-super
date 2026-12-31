@@ -11,7 +11,7 @@ from backend.server import create_app
 
 
 async def main():
-    token = secrets.token_urlsafe(32)
+    token = os.environ.get("BROWSER_TEST_SECRET") or secrets.token_urlsafe(32)
     runners = []
     urls = []
     for host in ("dual", "remote", "duplicate"):

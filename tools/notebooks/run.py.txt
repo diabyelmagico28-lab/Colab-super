@@ -29,7 +29,11 @@ async def check(base,token,expected=None):
         require(hmac.compare_digest(hello['proof'],sign('hello|'+nonce+'|'+scope)),'Host authentication failed')
         if expected is not None:require(hello['epoch']==expected,'Runtime changed')
         client.headers['Authorization']='Bearer '+sign('session|'+scope)
-        data=await get('sessions')
+        import json
+        challenge=hello['challenge']
+        data=await get('sessions',{'challenge':challenge})
+        ordered=json.dumps(sorted((e['state']['uuid'],e['state']['deviceIndex']) for k,e in data['channels'].items() if k.startswith('gpu-')),separators=(',',':'))
+        require(hmac.compare_digest(data['gpuProof'],sign(f'inventory|{nonce}|{challenge}|{scope}|{ordered}')),'GPU authentication failed')
         require(data['epoch']==hello['epoch'] and data['source']==source,'Server changed')
         epoch=data['epoch']
         require(data['hostGroupId']==S['host'] and epoch and (expected is None or expected==epoch),'Host or epoch mismatch')

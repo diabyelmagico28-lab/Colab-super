@@ -2,6 +2,8 @@
 import argparse
 import asyncio
 import contextlib
+import json
+import time
 import os
 import re
 import secrets
@@ -30,6 +32,24 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
     jobs = ChatJobs(pool, providers, locks, allow_generation, database)
     manager = Manager(engine, jobs)
     sockets = set()
+    # Expiring, bounded per-process challenges. Replays never renew a challenge.
+    challenges = {}
+    nonces = {}
+
+    def issue(nonce):
+        now = time.monotonic()
+        while nonces and next(iter(nonces.values()))[0] <= now:
+            old = next(iter(nonces))
+            _, expired = nonces.pop(old)
+            challenges.pop(expired, None)
+        if nonce in nonces:
+            raise web.HTTPConflict()
+        if len(nonces) >= 4096:
+            raise web.HTTPTooManyRequests()
+        challenge = secrets.token_hex(16)
+        nonces[nonce] = now + 30, challenge
+        challenges[challenge] = nonce
+        return challenge
     client = None
 
     @web.middleware
@@ -43,7 +63,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
             nonce = request.query.get("nonce","")
             if not re.fullmatch("[0-9a-f]{32}",nonce):
                 raise web.HTTPBadRequest()
-            return reply(**contract.hello(nonce))
+            return reply(**contract.hello(nonce), challenge=issue(nonce))
         if not secrets.compare_digest(supplied,contract.bearer):
             if not secrets.compare_digest(supplied, ("Bearer " + token).encode()):
                 raise web.HTTPUnauthorized()
@@ -93,9 +113,23 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
     def reply(**data):
         return web.json_response(data, headers={"Cache-Control": "no-store"})
 
-    async def inventory(_):
+    async def inventory(request):
+        channels = {k: v.events[-1] for k, v in pool.channels.items()}
+        proof = {}
+        challenge = request.query.get("challenge")
+        if challenge is not None:
+            if not re.fullmatch("[0-9a-f]{32}", challenge):
+                raise web.HTTPBadRequest()
+            # Consume before any possible await, even for concurrent GETs.
+            nonce = challenges.pop(challenge, None)
+            if nonce is None or nonces[nonce][0] <= time.monotonic():
+                raise web.HTTPConflict()
+            cards = sorted((e["state"]["uuid"], e["state"]["deviceIndex"])
+                           for k, e in channels.items() if k.startswith("gpu-"))
+            ordered = json.dumps(cards, separators=(",", ":"))
+            proof["gpuProof"] = contract.sign(f"inventory|{nonce}|{challenge}|{contract.scope}|{ordered}")
         return reply(**contract.info, probeOk=pool.probe_ok, capabilities=["snapshots","poll","ws","claims"],
-                     channels={k: v.events[-1] for k, v in pool.channels.items()})
+                     channels=channels, **proof)
 
     async def events(request):
         key = request.match_info["key"]

@@ -14,6 +14,8 @@ class WorkspaceData {
   final chats = [...DefaultWorkspaceSeeds.conversations];
   final threads = <String, List<PreviewMessage>>{};
   final agent = [...DefaultWorkspaceSeeds.initialAgentMessages];
+  final browserTabs = <Map<String, dynamic>>[];
+  final browserDevices = <String, Set<String>>{};
   final gpuRoles = <String, GpuNodeRole>{};
   final localModels = <String, String>{};
   final pending = <String, Map<String, dynamic>>{};

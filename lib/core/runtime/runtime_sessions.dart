@@ -410,7 +410,9 @@ class RuntimeSessions {
     final target = lookup(host);
     if (target == null || _offers[host]?[key] != uuid)
       throw StateError('stale');
-    final info = await target.api.request('sessions');
+    final info = await target.api
+        .verifiedInventory(host)
+        .timeout(config.heartbeatTimeout);
     final row = info['channels'][key] as Json;
     final state = row['state'] as Json;
     if (_disposed ||

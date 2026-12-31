@@ -11,6 +11,13 @@ class ServerControls extends StatelessWidget {
   const ServerControls(this.sessions, {super.key});
   final RuntimeSessions sessions;
 
+  static Future<void> connectDialog(
+          BuildContext context, RuntimeSessions sessions) =>
+      showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => _ConnectDialog(sessions));
+
   Future<void> _relink(BuildContext context, String host, bool edit) async {
     String? address;
     if (edit) {
@@ -104,10 +111,7 @@ class ServerControls extends StatelessWidget {
         OutlinedButton.icon(
           icon: const Icon(Icons.add_link_rounded),
           label: const Text('ربط سيرفر'),
-          onPressed: () => showDialog<void>(
-              context: context,
-              barrierDismissible: false,
-              builder: (_) => _ConnectDialog(sessions)),
+          onPressed: () => connectDialog(context, sessions),
         ),
         if (sessions.warning != null) Text(sessions.warning!),
         for (final host in sessions.saved) ...[

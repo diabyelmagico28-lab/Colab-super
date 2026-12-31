@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../models/agent_models.dart';
@@ -14,6 +15,7 @@ import 'multi_gpu_pool.dart';
 import 'live_pool.dart';
 import 'live_chat.dart';
 import '../runtime/runtime_sessions.dart';
+import '../runtime/browser_session.dart';
 
 /// Single source of truth connecting Chat, Multi-GPU Pool, Sharded LLMs, Video, and Agent.
 class WorkspaceCoordinator extends ChangeNotifier {
@@ -41,6 +43,12 @@ class WorkspaceCoordinator extends ChangeNotifier {
 
   late final sessions = RuntimeSessions(_syncDevices, transportConfig,
       onForget: (host) {
+        for (final links in _clearing.values) {
+          if (links.isNotEmpty && links.first.startsWith('$host:'))
+            links.clear();
+        }
+        _data.browserDevices
+            .removeWhere((_, keys) => keys.first.startsWith('$host:'));
         _data.gpuRoles.removeWhere((key, _) => key.startsWith('$host:'));
         _storage.save();
       },
@@ -68,6 +76,8 @@ class WorkspaceCoordinator extends ChangeNotifier {
 
   @override
   void dispose() {
+    _closed = true;
+    browserDeck.dispose();
     chat.dispose();
     sessions.dispose();
     super.dispose();
@@ -90,6 +100,65 @@ class WorkspaceCoordinator extends ChangeNotifier {
 
   List<BrowserSessionProfile> get browserProfiles =>
       DefaultWorkspaceSeeds.browserProfiles;
+  Set<String> browserDevices(String id) =>
+      Set.unmodifiable(_data.browserDevices[id] ?? <String>{});
+  late final browserDeck = BrowserDeck(_storage, browserProfiles);
+  bool _closed = false;
+  final _clearing = <String, Set<String>>{};
+  Future<void> clearProfile(String id, Future<void> Function() erase) async {
+    if (_closed || browserDeck.has(id) || _clearing.containsKey(id))
+      throw StateError('Busy');
+    final previous = _data.browserDevices.remove(id)?.toSet() ?? <String>{};
+    _clearing[id] = previous;
+    Future<void> persist() async {
+      if (!_closed) notifyListeners();
+      await _storage.save();
+      if (_storage.error.value != null) throw StateError('Link save failed');
+    }
+
+    try {
+      // A process death between deletion and saving must not pair a new
+      // browser login with the previous account's runtime.
+      if (previous.isNotEmpty) await persist();
+      await erase();
+    } on TimeoutException {
+      // The native operation may still succeed. Leave the profile detached.
+      rethrow;
+    } catch (_) {
+      if (previous.isNotEmpty) {
+        _data.browserDevices[id] = previous;
+        await persist();
+      }
+      rethrow;
+    } finally {
+      _clearing.remove(id);
+    }
+  }
+
+  bool setBrowserDevices(String id, Set<String> devices) {
+    if (_closed || _clearing.containsKey(id)) return false;
+    if (!browserProfiles.any((p) => p.id == id && p.isIsolated)) return false;
+    if (devices.isEmpty) {
+      _data.browserDevices.remove(id);
+    } else {
+      final host = devices.first.split(':').first;
+      final online = sessions.nodes
+          .where((n) =>
+              n.hostGroupId == host && n.isReachable && !n.isModelService)
+          .map(sessions.roleKey)
+          .toSet();
+      if (!online.containsAll(devices) ||
+          _clearing.values.any(
+              (keys) => keys.isNotEmpty && keys.first.startsWith('$host:')) ||
+          _data.browserDevices.entries
+              .any((e) => e.key != id && e.value.first.startsWith('$host:')))
+        return false;
+      _data.browserDevices[id] = Set.of(devices);
+    }
+    _changed();
+    return true;
+  }
+
   List<ShardedModelSpec> get shardedModelPresets =>
       DefaultWorkspaceSeeds.shardedModelPresets;
   List<ProjectSpace> get projects => List.unmodifiable(_data.projects);

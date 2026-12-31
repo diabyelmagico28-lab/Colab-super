@@ -58,6 +58,36 @@ class SessionApi {
 
   String gpuIdentity(String host, String uuid) => _sign('gpu|$host|$uuid');
 
+  // Digest equality scans every byte for fixed-size HMACs.
+  bool _validProof(Object? proof, String message) =>
+      proof is String &&
+      proof.length == 64 &&
+      Digest(proof.codeUnits) == Digest(_sign(message).codeUnits);
+
+  String _orderedCards(Json info, String host) {
+    final cards = <(String, int)>[];
+    final seen = <String>{};
+    for (final e in (info['channels'] as Json).entries) {
+      if (!e.key.startsWith('gpu-')) continue;
+      final state = e.value['state'];
+      final uuid = state['uuid'], index = state['deviceIndex'];
+      if (uuid is! String ||
+          !RegExp(r'^GPU-[A-Za-z0-9_-]{1,128}$').hasMatch(uuid) ||
+          index is! int ||
+          index < 0 ||
+          e.key != 'gpu-$index' ||
+          state['hostGroupId'] != host ||
+          !seen.add(uuid)) {
+        throw const FormatException('GPU identity');
+      }
+      cards.add((uuid, index));
+    }
+    cards.sort((a, b) => a.$1.compareTo(b.$1));
+    return jsonEncode([
+      for (final card in cards) [card.$1, card.$2]
+    ]);
+  }
+
   Future<Json> handshake(String? expected) async {
     _session = null;
     final random = Random.secure();
@@ -77,12 +107,18 @@ class SessionApi {
         hello['base'] != backendBase ||
         hello['source'] != backendSource) throw IncompatibleServer();
     final scope = '2|$host|$epoch|$backendSource';
-    if ((expected != null && host != expected) ||
-        hello['proof'] != _sign('hello|$nonce|$scope'))
+    final challenge = hello['challenge'];
+    if (host is! String ||
+        epoch is! String ||
+        !RegExp(r'^[a-f0-9]{32}$').hasMatch(epoch) ||
+        challenge is! String ||
+        !RegExp(r'^[a-f0-9]{32}$').hasMatch(challenge) ||
+        (expected != null && host != expected) ||
+        !_validProof(hello['proof'], 'hello|$nonce|$scope'))
       throw const FormatException('Host proof');
     _session = _sign('session|$scope');
     try {
-      final info = await request('sessions');
+      final info = await request('sessions', query: {'challenge': challenge});
       if (info['hostGroupId'] != host ||
           info['epoch'] != epoch ||
           info['api'] != 2 ||
@@ -91,10 +127,25 @@ class SessionApi {
               .toSet()
               .containsAll(['snapshots', 'poll', 'ws', 'claims']))
         throw IncompatibleServer();
+      final ordered = _orderedCards(info, host);
+      if (!_validProof(
+          info['gpuProof'], 'inventory|$nonce|$challenge|$scope|$ordered')) {
+        throw const FormatException('GPU proof');
+      }
       return info;
     } catch (_) {
       _session = null;
       rethrow;
+    }
+  }
+
+  // Re-probe without mutating credentials used by live sockets.
+  Future<Json> verifiedInventory(String host) async {
+    final probe = SessionApi(base.origin, _token);
+    try {
+      return await probe.handshake(host);
+    } finally {
+      probe.close();
     }
   }
 

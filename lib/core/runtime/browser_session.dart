@@ -1,0 +1,245 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import '../models/browser_profile.dart';
+import '../storage/workspace_storage.dart';
+
+class BrowserBridge {
+  static const control = MethodChannel('colab_super/browser');
+  static Future<void> call(String action, String value) async {
+    final ok = await control
+        .invokeMethod<bool>(action, value)
+        .timeout(const Duration(seconds: 15));
+    if (ok != true) throw StateError('Browser unavailable');
+  }
+
+  static bool valid(String input) {
+    final url = Uri.tryParse(input);
+    final domain = url?.host.toLowerCase().replaceFirst(RegExp(r'\.+$'), '');
+    return url != null &&
+        domain != 'accounts.google.com' &&
+        !domain!.endsWith('.accounts.google.com') &&
+        url.scheme == 'https' &&
+        url.host.isNotEmpty &&
+        url.userInfo.isEmpty &&
+        !url.authority.contains('@') &&
+        !input.contains(RegExp(r'[\s\\]')) &&
+        input.length <= 4096;
+  }
+}
+
+class BrowserTab extends ChangeNotifier {
+  BrowserTab(this.profile, this.url)
+      : site = url.contains('kaggle.com') ? 'kaggle' : 'colab';
+  String site;
+  bool resident = true;
+  int _generation = 0;
+  int get generation => _generation;
+  void Function(int) get attachCurrent {
+    final captured = _generation;
+    return (id) {
+      if (captured == _generation) attach(id);
+    };
+  }
+
+  void evict() {
+    _generation++;
+    _channel?.setMethodCallHandler(null);
+    _channel = null;
+    _request++;
+    _pending = null;
+    resident = false;
+    url = BrowserDeck.sites[site]!;
+    status = 'evicted';
+  }
+
+  void recover() {
+    if (!closed &&
+        status == 'terminated' &&
+        _channel != null &&
+        _pending == null) {
+      status = 'loading';
+      notifyListeners();
+      unawaited(command('recover'));
+    }
+  }
+
+  final BrowserSessionProfile profile;
+  String url;
+  String host = '', status = 'loading';
+  bool back = false, forward = false, closed = false;
+  MethodChannel? _channel;
+  int _request = 0, _event = 0;
+  (String, String?)? _pending;
+  static const labels = {
+    'loading': 'جارٍ التحميل',
+    'ready': 'تم فتح الصفحة',
+    'stopped': 'توقف التحميل',
+    'timeout': 'انتهت المهلة. أعد المحاولة.',
+    'failed': 'تعذر فتح الصفحة. تحقق من الاتصال.',
+    'http': 'رفض الخادم الطلب أو تعذر عرض الصفحة.',
+    'blocked': 'التنقل محظور. ارجع للقائمة لفتح Safari داخل التطبيق.',
+    'evicted': 'سيُعاد تحميل الموقع بعد ضغط الذاكرة.',
+    'terminated': 'توقفت عملية الصفحة. أعد التحميل لاستئنافها.'
+  };
+  void attach(int id) {
+    if (closed || !resident) return;
+    _channel?.setMethodCallHandler(null);
+    // A pending operation belongs only to its old platform view.
+    _pending = null;
+    status = 'loading';
+    host = '';
+    back = forward = false;
+    final channel = _channel = MethodChannel('colab_super/tab/$id');
+    channel.setMethodCallHandler((call) async {
+      if (closed || channel != _channel || call.method != 'state') return;
+      _event++;
+      final v = call.arguments;
+      if (v is! Map ||
+          !labels.containsKey(v['status']) ||
+          v['host'] is! String ||
+          v['back'] is! bool ||
+          v['forward'] is! bool) {
+        status = 'failed';
+      } else {
+        status = v['status'];
+        if (status == 'terminated') {
+          // No command from a dead WebKit process can still own this tab.
+          _request++;
+          _pending = null;
+        }
+        host = v['host'];
+        back = v['back'];
+        forward = v['forward'];
+      }
+      notifyListeners();
+    });
+    unawaited(command('load', url));
+  }
+
+  Future<void> command(String action, [String? address]) async {
+    if (closed) return;
+    if (_pending == (action, address)) return;
+    _pending = (action, address);
+    final event = _event;
+    final request = ++_request;
+    try {
+      if (action == 'load') {
+        if (address == null || !BrowserBridge.valid(address))
+          throw const FormatException();
+        url = address;
+        for (final entry in BrowserDeck.sites.entries) {
+          if (Uri.parse(address).host == Uri.parse(entry.value).host)
+            site = entry.key;
+        }
+      }
+      final channel = _channel;
+      if (channel == null) throw StateError('No page');
+      final ok = await channel
+          .invokeMethod<bool>(action, address)
+          .timeout(const Duration(seconds: 10));
+      if (ok != true) throw StateError('Rejected');
+    } catch (e) {
+      if (!closed && request == _request && event == _event) {
+        status = e is TimeoutException ? 'timeout' : 'failed';
+        notifyListeners();
+      }
+    } finally {
+      if (request == _request) _pending = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    closed = true;
+    _channel?.setMethodCallHandler(null);
+    super.dispose();
+  }
+}
+
+// Keep platform views mounted until explicit close. Only safe site selectors,
+// not browsing history or credentials, belong in the workspace checkpoint.
+class BrowserDeck extends ChangeNotifier {
+  BrowserDeck(this.storage, this.profiles) {
+    for (final row in storage.data.browserTabs) {
+      final p = profiles
+          .where((p) => p.id == row['profile'] && p.isIsolated)
+          .firstOrNull;
+      final site = sites[row['site']];
+      if (p == null || site == null || tabs.length >= 6) continue;
+      if (row['selected'] == true) index = tabs.length;
+      tabs.add(BrowserTab(p, site)..resident = false);
+    }
+  }
+  static const sites = {
+    'colab': 'https://colab.research.google.com/',
+    'kaggle': 'https://www.kaggle.com/code'
+  };
+  final WorkspaceStorage storage;
+  final List<BrowserSessionProfile> profiles;
+  final tabs = <BrowserTab>[];
+  int index = 0;
+  bool visible = false;
+  BrowserTab get current => tabs[index];
+  bool has(String id) => tabs.any((t) => t.profile.id == id);
+  void checkpoint() {
+    storage.data.browserTabs
+      ..clear()
+      ..addAll([
+        for (final t in tabs)
+          {'profile': t.profile.id, 'site': t.site, 'selected': t == current}
+      ]);
+    unawaited(storage.save());
+  }
+
+  bool add(BrowserSessionProfile profile, String url) {
+    if (!profile.isIsolated || tabs.length >= 6) return false;
+    tabs.add(BrowserTab(profile, url));
+    select(tabs.length - 1);
+    return true;
+  }
+
+  void select(int i) {
+    if (i < 0 || i >= tabs.length) return;
+    visible = true;
+    index = i;
+    current.resident = true;
+    current.recover();
+    checkpoint();
+    notifyListeners();
+  }
+
+  void minimize() {
+    if (!visible) return;
+    visible = false;
+    notifyListeners();
+  }
+
+  void close() {
+    tabs.removeAt(index).dispose();
+    if (tabs.isEmpty) {
+      visible = false;
+      index = 0;
+      checkpoint();
+      notifyListeners();
+    } else {
+      select(index.clamp(0, tabs.length - 1));
+    }
+  }
+
+  void pressure() {
+    // Keep the selected page even when minimized. Offload inactive views only.
+    for (final t in tabs) {
+      if (t != current && t.resident) t.evict();
+    }
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    for (final t in tabs) {
+      t.dispose();
+    }
+    super.dispose();
+  }
+}

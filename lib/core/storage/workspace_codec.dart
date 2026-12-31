@@ -39,6 +39,9 @@ List<PreviewMessage> _messages(dynamic rows) => [
 
 String encodeWorkspace(WorkspaceData data) => jsonEncode({
       'version': 1,
+      'browserTabs': data.browserTabs,
+      'browserDevices':
+          data.browserDevices.map((id, keys) => MapEntry(id, keys.toList())),
       'gpuRoles': data.gpuRoles.map((k, v) => MapEntry(k, v.name)),
       'pending': data.pending,
       'localModels': data.localModels,
@@ -116,6 +119,45 @@ WorkspaceData decodeWorkspace(String source) {
     throw const FormatException();
   }
   // A broken checkpoint must not discard a readable conversation or trigger a request.
+  final tabs = root['browserTabs'];
+  if (tabs is List && tabs.length <= 6) {
+    for (final row in tabs) {
+      if (row is! _Row ||
+          !const {'browser-isolated-1', 'browser-isolated-2'}
+              .contains(row['profile']) ||
+          !const {'colab', 'kaggle'}.contains(row['site'])) continue;
+      data.browserTabs.add({
+        'profile': row['profile'],
+        'site': row['site'],
+        'selected': row['selected'] == true
+      });
+    }
+  }
+  final links = root['browserDevices'];
+  if (links is _Row) {
+    final hosts = <String>{};
+    for (final entry in links.entries) {
+      final devices = entry.value;
+      if (!const {'browser-isolated-1', 'browser-isolated-2'}
+              .contains(entry.key) ||
+          devices is! List ||
+          devices.isEmpty ||
+          devices.length > 64 ||
+          devices.any((v) =>
+              v is! String ||
+              !RegExp(r'^[A-Za-z0-9_-]{1,64}:[a-f0-9]{64}$').hasMatch(v)))
+        continue;
+      final keys = devices.cast<String>().toSet();
+      final host = keys.first.split(':').first;
+      if (keys.length != devices.length ||
+          !keys.every((v) => v.startsWith('$host:'))) continue;
+      if (!hosts.add(host)) {
+        data.browserDevices.removeWhere((_, v) => v.first.startsWith('$host:'));
+        continue;
+      }
+      data.browserDevices[entry.key] = keys;
+    }
+  }
   final roles = root['gpuRoles'];
   if (roles is _Row) {
     for (final entry in roles.entries) {
