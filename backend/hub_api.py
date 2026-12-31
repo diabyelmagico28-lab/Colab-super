@@ -196,6 +196,8 @@ async def search_public(client, query):
                 f["rfilename"] for f in row.get("siblings", []) if f.get("rfilename", "").endswith(".gguf")
             ]
             if files:
+                if not isinstance(row.get("id"), str) or not row["id"].strip():
+                    raise web.HTTPBadGateway()
                 result.append(
                     dict(
                         id=row["id"],

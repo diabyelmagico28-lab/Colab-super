@@ -114,7 +114,10 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
         return web.json_response(data, headers={"Cache-Control": "no-store"})
 
     async def inventory(request):
-        channels = {k: v.events[-1] for k, v in pool.channels.items()}
+        # Keep offline channels for existing observers, not new inventory proofs.
+        live = {f"gpu-{i}" for i in pool.cards}
+        channels = {k: v.events[-1] for k, v in pool.channels.items()
+                    if not k.startswith("gpu-") or k in live}
         proof = {}
         challenge = request.query.get("challenge")
         if challenge is not None:
@@ -188,7 +191,9 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
             raise web.HTTPUnsupportedMediaType()
         try:
             data = await request.json()
-        except ValueError:
+            # JSON escapes may decode to unpaired surrogates, even in UTF-8 requests.
+            json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        except (LookupError, ValueError, RecursionError):
             raise web.HTTPBadRequest()
         if not isinstance(data, dict):
             raise web.HTTPBadRequest()

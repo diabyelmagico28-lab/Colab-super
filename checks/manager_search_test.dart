@@ -33,6 +33,29 @@ class _Sessions extends RuntimeSessions {
 }
 
 void main() {
+  testWidgets(
+      'malformed public model metadata displays an error without crashing',
+      (tester) async {
+    final s = _Sessions();
+    addTearDown(s.api.close);
+    await tester.pumpWidget(MaterialApp(home: ModelManager(s, 'lab')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'broken');
+    await tester.pump();
+    await tester.tap(find.text('إرسال البحث إلى Hugging Face فقط'));
+    await tester.pump();
+    s.api.searches['broken']!.complete({
+      'results': [
+        {
+          'id': null,
+          'files': ['a.gguf']
+        }
+      ]
+    });
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('تعذّر البحث'), findsOneWidget);
+  });
   testWidgets('typing during download keeps status and never starts search',
       (tester) async {
     final s = _Sessions()..downloading = true;

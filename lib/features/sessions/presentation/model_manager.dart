@@ -38,7 +38,17 @@ class _ModelManagerState extends State<ModelManager> {
       if (!mounted ||
           generation != request ||
           widget.sessions.lookup(widget.host)?.api != target.api) return;
-      public = (data['results'] as List).cast<Json>();
+      final rows = List<Json>.from(data['results'] as List);
+      for (final row in rows) {
+        final id = row['id'], files = row['files'];
+        if (id is! String ||
+            id.trim().isEmpty ||
+            files is! List ||
+            files.any((file) => file is! String)) {
+          throw const FormatException('Invalid model metadata');
+        }
+      }
+      public = rows;
     } catch (_) {
       if (mounted && generation == request)
         searchError = 'تعذّر البحث في Hugging Face';

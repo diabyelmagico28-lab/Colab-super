@@ -29,8 +29,15 @@ class BrowserBridge {
 }
 
 class BrowserTab extends ChangeNotifier {
-  BrowserTab(this.profile, this.url)
-      : site = url.contains('kaggle.com') ? 'kaggle' : 'colab';
+  BrowserTab(this.profile, this.url) : site = _siteFor(url) ?? 'colab';
+
+  static String? _siteFor(String url) {
+    final host = Uri.tryParse(url)?.host.toLowerCase();
+    if (host == 'www.kaggle.com' || host == 'kaggle.com') return 'kaggle';
+    if (host == 'colab.research.google.com') return 'colab';
+    return null;
+  }
+
   String site;
   bool resident = true;
   int _generation = 0;
@@ -128,10 +135,7 @@ class BrowserTab extends ChangeNotifier {
         if (address == null || !BrowserBridge.valid(address))
           throw const FormatException();
         url = address;
-        for (final entry in BrowserDeck.sites.entries) {
-          if (Uri.parse(address).host == Uri.parse(entry.value).host)
-            site = entry.key;
-        }
+        site = _siteFor(address) ?? site;
       }
       final channel = _channel;
       if (channel == null) throw StateError('No page');
@@ -216,6 +220,7 @@ class BrowserDeck extends ChangeNotifier {
   }
 
   void close() {
+    if (tabs.isEmpty) return;
     tabs.removeAt(index).dispose();
     if (tabs.isEmpty) {
       visible = false;

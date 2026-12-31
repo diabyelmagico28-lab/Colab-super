@@ -25,3 +25,13 @@ class Search(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("headers", client.get.call_args.kwargs)
         with self.assertRaises(web.HTTPBadRequest):
             await search_public(client, "")
+
+    async def test_invalid_metadata_cannot_reach_model_picker(self):
+        client = MagicMock()
+        response = client.get.return_value.__aenter__.return_value
+        response.status = 200
+        for model in (None, 42, "  "):
+            with self.subTest(model=model):
+                response.json.return_value = [dict(id=model, siblings=[dict(rfilename="a.gguf")])]
+                with self.assertRaises(web.HTTPBadGateway):
+                    await search_public(client, "example")
