@@ -1,3 +1,4 @@
+import 'github_panel.dart';
 import 'package:flutter/material.dart';
 import '../../../core/models/agent_models.dart';
 import '../../../core/runtime/session_transport.dart';
@@ -176,6 +177,13 @@ class _FactoryPanelState extends State<FactoryPanel> {
             onPressed: busy ? null : () => run('preview'),
             child: const Text('فحص القالب ومعاينة الملفات')),
         field(repo, 'المستودع owner/repo'),
+        if (widget.c.agentConfig.executionMode ==
+                AgentExecutionMode.executeWithApproval &&
+            target == widget.c.sessions.lookup(host!) &&
+            target != null)
+          GithubPanel(
+              widget.c, host!, project, widget.c.sessions.lookup(host!)!,
+              key: ObjectKey(target)),
         field(job, 'رقم Job فاشل في GitHub Actions'),
         OutlinedButton(
             onPressed: busy ? null : () => run('inspect'),

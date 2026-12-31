@@ -169,7 +169,7 @@ private final class ProfilePage: NSObject, FlutterPlatformView, WKNavigationDele
           !document.isEmpty, data["document"] == document, !web.isLoading,
           let url = web.url, pageURL == url, safePage(url),
           let host = url.host, host == data["host"],
-          let action = data["action"], ["read","click","type","scroll","links","article","abort"].contains(action),
+          let action = data["action"], ["read","click","type","scroll","links","article","sources","explore","abort"].contains(action),
           let value = data["value"], value.utf8.count <= 2048,
           web.window != nil, web.window?.windowScene?.activationState == .foregroundActive,
           !["kaggle.com","colab.research.google.com","accounts.google.com"].contains(where: {
@@ -177,7 +177,7 @@ private final class ProfilePage: NSObject, FlutterPlatformView, WKNavigationDele
           }) else { reply(browserError("scope")); return }
     let current = document
     let script = """
-    if(action==='abort') {globalThis.__superFetch?.abort();return 'ok';}
+    if(action==='abort') {delete globalThis.__superTrail;globalThis.__superFetch?.abort();return 'ok';}
     if (document.hidden || location.href !== expected || document.querySelector('input[type=password]')) return null;
     const hidden = e => e.matches('[hidden],[inert],[aria-hidden=true]') ||
       getComputedStyle(e).opacity === '0' || getComputedStyle(e).visibility !== 'visible';
@@ -186,17 +186,24 @@ private final class ProfilePage: NSObject, FlutterPlatformView, WKNavigationDele
       for (let node=e;node;node=node.parentElement) if (hidden(node)) return false;
       return true;
     };
-    const eligible = e => {
-      if (!shown(e) || e.hasAttribute('download') || e.closest('form,[contenteditable]')) return false;
-      const u=new URL(e.href);
-      return u.origin===location.origin && u.protocol==='https:' && !u.username && !u.password &&
-        !u.search && !u.hash && u.href!==expected && u.href.length<=480 &&
+    const multi=action==='sources'||action==='explore';
+    const safeURL = u => {
+      const host=u.hostname;
+      const external=multi && host.includes('.') && /^[a-z0-9.-]+[.][a-z]{2,}$/.test(host) &&
+        !/(^|[.])(local|internal|localhost|home|lan|kaggle[.]com|colab[.]research[.]google[.]com|accounts[.]google[.]com)$/.test(host);
+      return (u.origin===location.origin || external) && u.protocol==='https:' && !u.port &&
+        !u.username && !u.password && !u.search && !u.hash && u.href!==expected && u.href.length<=480 &&
         /^[/a-zA-Z0-9_.-]+$/.test(u.pathname) &&
         !/(logout|signout|delete|confirm|checkout|billing|login|account|auth|token|admin|session|unsubscribe|reset|payment)/i.test(u.pathname);
     };
-    if (action==='links' || action==='article') {
+    const eligible = e => {
+      if (!shown(e) || e.querySelector('input,select,textarea,[contenteditable]') || e.hasAttribute('download') || e.closest('form,[contenteditable]')) return false;
+      try {return safeURL(new URL(e.href));}catch{return false;}
+    };
+    if (action==='links' || action==='article' || multi) {
       const links=[...document.querySelectorAll('a[href]')].slice(0,300).filter(eligible);
-      if(action==='links') {
+      if(action==='links'||action==='sources') {
+        delete globalThis.__superTrail;
         const items=new Map();
         for(const e of links) {
           if(!items.has(e.href) && ![...e.querySelectorAll('*')].some(hidden))
@@ -205,12 +212,18 @@ private final class ProfilePage: NSObject, FlutterPlatformView, WKNavigationDele
         }
         return JSON.stringify([...items]);
       }
-      if(!links.some(e=>e.href===value) || globalThis.__superFetch) return null;
+      if(globalThis.__superFetch) return null;
+      if(action==='explore'){
+        const state=globalThis.__superTrail;
+        const u=new URL(value);
+        if(!safeURL(u) || !(links.some(e=>e.href===value) ||
+            (state?.document===expected && state.urls.has(value))))return null;
+      } else if(!links.some(e=>e.href===value)) return null;
       const controller=new AbortController();
       globalThis.__superFetch=controller;
       const timer=setTimeout(()=>controller.abort(),6000);
       try {
-        const res=await fetch(value,{method:'GET',mode:'same-origin',credentials:'omit',redirect:'error',
+        const res=await fetch(value,{method:'GET',mode:multi?'cors':'same-origin',credentials:'omit',redirect:'error',
           referrerPolicy:'no-referrer',cache:'no-store',signal:controller.signal});
         if(!res.ok || res.url!==value || res.headers.get('Content-Type')?.split(';')[0].trim()!=='text/html' ||
           Number(res.headers.get('Content-Length'))>262144) {await res.body?.cancel();return null;}
@@ -230,7 +243,21 @@ private final class ProfilePage: NSObject, FlutterPlatformView, WKNavigationDele
         if(tree.querySelector('input[type=password]'))return null;
         tree.querySelectorAll('script,style,link,iframe,noscript,form,nav,header,footer,template,svg,[style],[hidden],[inert],[aria-hidden=true],[contenteditable]').forEach(n=>n.remove());
         const region=tree.querySelector('article,main')||tree;
-        return [...region.querySelectorAll('h1,h2,h3,p')].slice(0,100).map(n=>n.textContent.trim()).filter(Boolean).join('\n').slice(0,4000);
+        const excerpt=[...region.querySelectorAll('h1,h2,h3,p')].slice(0,100).map(n=>n.textContent.trim()).filter(Boolean).join('\\n').slice(0,4000);
+        if(!multi)return excerpt;
+        const next=new Map();
+        for(const a of [...region.querySelectorAll('a[href]')].slice(0,150)){
+          let u;
+          try{u=new URL(a.getAttribute('href'),value);}catch{continue;}
+          if(!a.hasAttribute('download') && safeURL(u) && u.origin===new URL(value).origin &&
+              u.href!==value)next.set(u.href,a.textContent.trim().slice(0,100));
+          if(next.size===10)break;
+        }
+        const trail=globalThis.__superTrail;
+        if(!trail || trail.document!==expected || trail.urls.size>100)
+          globalThis.__superTrail={document:expected,urls:new Set()};
+        for(const url of next.keys())globalThis.__superTrail.urls.add(url);
+        return JSON.stringify({excerpt,links:[...next]});
       }finally{
         clearTimeout(timer);
         if(globalThis.__superFetch===controller)delete globalThis.__superFetch;
@@ -257,7 +284,7 @@ private final class ProfilePage: NSObject, FlutterPlatformView, WKNavigationDele
       return inputs[0].value===value ? 'ok':null;
     }
     if (action === 'click') {
-      const links=[...document.links].filter(e => shown(e) && e.href===value && e.origin===location.origin && !e.hasAttribute('download'));
+      const links=[...document.links].filter(e => eligible(e) && e.href===value && !e.hasAttribute('target'));
       if (links.length!==1) return null;
       links[0].click(); return 'ok';
     }

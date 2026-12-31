@@ -11,12 +11,22 @@ from .factory_templates import preflight
 from .repair_checks import fix_dart
 from .factory_ci import fetch, diagnoses, fix_python
 from .agent_tasks import digest
+from .github_installation import Installation
+from .github_delivery import Delivery
+from .github_account import Accounts
+from .logic_repair import repair
 
 
 class Factory:
     def __init__(self, agent):
         self.a = agent
         self.pending = {}
+        self.github = Installation()
+        self.delivery = Delivery(agent, self.github)
+        self.accounts = Accounts(agent)
+        self.a.db.execute(
+            "CREATE TABLE IF NOT EXISTS corrections(scope TEXT, fingerprint TEXT, PRIMARY KEY(scope,fingerprint))"
+        )
         self.root = os.getenv("COLAB_FACTORY_ROOT", "")
         self.repo = os.getenv("COLAB_GITHUB_REPO", "")
         self.token = os.getenv("COLAB_GITHUB_READ_TOKEN", "")
@@ -27,6 +37,24 @@ class Factory:
     async def handle(self, d, client):
         a = self.a
         op = d.get("op")
+        if isinstance(op, str) and op.startswith("github"):
+            async with asyncio.timeout(30), a.lock:
+                if op in ("githubDevice", "githubAccount", "githubLogic"):
+                    if (
+                        a.mode != "write"
+                        or d.get("project") != a.review.project
+                        or not a.review.project
+                        or d.get("epoch") != a.jobs.pool.epoch
+                    ):
+                        raise web.HTTPForbidden()
+                    if op == "githubLogic":
+                        result = await asyncio.to_thread(repair, d.get("source"), d.get("examples"))
+                        if d["epoch"] != a.jobs.pool.epoch or d["project"] != a.review.project or a.mode != "write":
+                            raise web.HTTPConflict()
+                        return result
+                    return await self.accounts.call(d, client)
+                await a.pin(d)
+                return await self.delivery.call(d, client)
         fields = {
             "preview": {"kind", "name"},
             "create": {"kind", "name", "approval"},
@@ -140,6 +168,14 @@ class Factory:
             else:
                 raise web.HTTPForbidden()
             await a.pin(d)
+            fingerprint = digest([self.repo, path, read["base"], replacement]) if replacement else None
+            if (
+                fingerprint
+                and a.db.execute(
+                    "SELECT 1 FROM corrections WHERE scope=? AND fingerprint=?", (a.scope, fingerprint)
+                ).fetchone()
+            ):
+                raise web.HTTPConflict()
             return await a.dispatch(
                 dict(
                     project=d["project"],
@@ -152,7 +188,7 @@ class Factory:
                     id=attempt[:32],
                 ),
                 client,
-                repair=(d["job"], attempt, checks),
+                repair=(d["job"], attempt, checks, fingerprint),
             )
 
     def template(self, d):
@@ -190,6 +226,8 @@ class Factory:
         ):
             raise web.HTTPForbidden()
         folder = root / folder_id
+        if folder.is_symlink():
+            raise web.HTTPConflict()
         if not folder.exists():
             with tempfile.TemporaryDirectory(dir=root) as tmp:
                 work = Path(tmp) / "app"
@@ -200,9 +238,9 @@ class Factory:
                 work.rename(folder)
         if folder.is_symlink() or not folder.is_dir():
             raise web.HTTPConflict()
-        if {
-            str(f.relative_to(folder)) for f in folder.rglob("*") if not f.is_dir() or f.is_symlink()
-        } != set(report["files"]):
+        if {str(f.relative_to(folder)) for f in folder.rglob("*") if not f.is_dir() or f.is_symlink()} != set(
+            report["files"]
+        ):
             raise web.HTTPConflict()
         for name, content in report["files"].items():
             f = folder / name

@@ -1,7 +1,6 @@
 """Pinned, non-executable private workspace. SQLite snapshots are authoritative."""
 
 import asyncio
-import ast
 import hashlib
 import difflib
 import json
@@ -90,6 +89,16 @@ class AgentTasks:
             dict(project=review.project, epoch=d.get("epoch"), action="index", mode="review", query=""),
             epoch,
         )
+        self._check_epoch(epoch)
+
+    def _check_epoch(self, epoch):
+        if epoch != self.jobs.pool.epoch:
+            raise web.HTTPConflict()
+
+    async def _scoped_source(self, path, epoch):
+        data = await self.source(path)
+        self._check_epoch(epoch)
+        return data
 
     async def source(self, path):
         row = self.db.execute(
@@ -149,17 +158,23 @@ class AgentTasks:
             seen = set()
             t["checks"] = []
             for attempt in range(2):
+                self._check_epoch(t["epoch"])
+                if self.mode != "write":
+                    raise web.HTTPForbidden()
                 text, model = await propose(self.jobs, client, t["path"], t["before"] or "", instruction)
                 # A provider may complete after task.cancel(). Never resurrect a closed task.
                 if self.lookup(t["id"])["status"] != "planning":
                     return
+                self._check_epoch(t["epoch"])
+                if self.mode != "write":
+                    raise web.HTTPForbidden()
                 fingerprint = digest(checked(text))
                 if fingerprint in seen:
                     raise web.HTTPUnprocessableEntity()
                 seen.add(fingerprint)
                 if t["path"].endswith(".py"):
                     try:
-                        ast.parse(text)
+                        compile(text, "<proposal>", "exec", dont_inherit=True)
                     except SyntaxError as exc:
                         t["checks"].append(dict(check="python-ast", ok=False, line=exc.lineno))
                         if attempt or len(instruction) > 1350:
@@ -167,8 +182,6 @@ class AgentTasks:
                         instruction += f"\nThe previous proposal failed Python syntax validation at line {exc.lineno}. Return a different, complete valid file."
                         continue
                     t["checks"].append(dict(check="python-ast", ok=True))
-                if self.jobs.pool.epoch != t["epoch"] or self.mode != "write":
-                    raise web.HTTPConflict()
                 with self.db:
                     self.preview(t, text, model)
                 return
@@ -216,7 +229,7 @@ class AgentTasks:
             path = d["path"]
             if not valid_path(path):
                 raise web.HTTPForbidden()
-            before, rev = await self.source(path)
+            before, rev = await self._scoped_source(path, d["epoch"])
             base = digest([self.scope, path, before, rev])
             if op == "read":
                 return dict(
@@ -254,7 +267,9 @@ class AgentTasks:
             )
             with self.db:
                 if repair:
-                    job, attempt, checks = repair
+                    job, attempt, checks, fingerprint = repair
+                    if fingerprint:
+                        self.db.execute("INSERT INTO corrections VALUES (?,?)", (self.scope, fingerprint))
                     t.update(job=job, checks=checks)
                     self.db.execute("INSERT INTO repairs VALUES (?,?,?)", (self.scope, job, attempt))
                 if instruction:
@@ -280,7 +295,7 @@ class AgentTasks:
         if op == "export":
             if t["status"] != "applied" or t["receipt"] != d["receipt"]:
                 raise web.HTTPForbidden()
-            if await self.source(t["path"]) != (t["after"], t["revision"] + 1):
+            if await self._scoped_source(t["path"], d["epoch"]) != (t["after"], t["revision"] + 1):
                 raise web.HTTPConflict()
             try:
                 output = export_file(self.review, t)
@@ -305,7 +320,7 @@ class AgentTasks:
         if not undo and (t["epoch"] != d["epoch"] or time.time() >= t["expires"]):
             raise web.HTTPConflict()
         path = t["path"]
-        current, rev = await self.source(path)
+        current, rev = await self._scoped_source(path, d["epoch"])
         if not undo and (time.time() >= t["expires"] or self.jobs.pool.epoch != t["epoch"]):
             raise web.HTTPConflict()
         if rev != t["revision"] + int(undo) or current != t["after" if undo else "before"]:

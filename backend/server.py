@@ -14,6 +14,7 @@ from .agent_review import ProjectReview
 from .agent_tasks import AgentTasks
 from .factory import Factory
 from .browser_agent import decide
+from .remote_reader import RemoteReader
 from .contract import Contract, API
 from .chat_jobs import ChatJobs
 from .hub_api import Manager, configured, search_public
@@ -27,6 +28,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token):
         raise ValueError("Set COLAB_TOKEN to a random URL-safe secret (32+ characters)")
     pool = Pool(host)
+    reader = RemoteReader(pool)
     contract = Contract(host,token,pool.epoch)
     providers = Provider.configured() if providers is None else providers
     engine = configured(pool)
@@ -88,6 +90,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
         while True:
             await asyncio.sleep(3)
             jobs.prune()
+            factory.accounts.prune()
             await measure()
             await manager.monitor()
 
@@ -106,6 +109,8 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
                     await task
 
     async def shutdown(_):
+        factory.accounts.prune(close=True)
+        await reader.close()
         await agent.close()
         await jobs.close()
         await manager.close()
@@ -309,7 +314,11 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
     async def browser_step(request):
         return reply(**decide(await body(request), pool.epoch))
 
+    async def remote_article(request):
+        return reply(**await reader.call(await body(request)))
+
     app.router.add_post("/v1/agent/browser", browser_step)
+    app.router.add_post("/v1/agent/browser-use", remote_article)
 
     async def review_project(request):
         return reply(**await review.inspect(await body(request), pool.epoch))

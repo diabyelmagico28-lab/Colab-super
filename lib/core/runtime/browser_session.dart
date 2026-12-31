@@ -70,8 +70,17 @@ class BrowserTab extends ChangeNotifier {
         channel == null ||
         status != 'ready' ||
         version != _event ||
-        !{'read', 'scroll', 'click', 'type', 'links', 'article', 'abort'}
-            .contains(action)) {
+        !{
+          'read',
+          'scroll',
+          'click',
+          'type',
+          'links',
+          'article',
+          'sources',
+          'explore',
+          'abort'
+        }.contains(action)) {
       throw StateError('No active chat page');
     }
     final answer = await channel.invokeMethod<String>('chatStep', {

@@ -14,7 +14,7 @@ void main() {
     addTearDown(() => root.delete(recursive: true));
     const branch = 'fixture';
     final copy = await Process.run(
-        'git', ['clone', '--no-checkout', '--local', '.', root.path]);
+        'git', ['clone', '--no-checkout', '--no-hardlinks', '.', root.path]);
     expect(copy.exitCode, 0);
     final pin = await Process.run('git', ['branch', branch, sha],
         workingDirectory: root.path);

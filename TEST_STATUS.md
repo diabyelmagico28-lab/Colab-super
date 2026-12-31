@@ -1,0 +1,443 @@
+# سجل الاختبارات الموجهة
+
+الأساس f89b897. السجل لم يكن موجودًا في النسخة المستعادة. لا توجد نتائج موروثة. التاريخ بتوقيت القاهرة.
+
+- 2026-12-31 | logic-red | FAIL | exit=1 | python -m unittest -v backend.tests.test_logic_ranges
+
+- 2026-12-31 | browser-red | FAIL | exit=1 | flutter test --no-pub checks/research_bounds_test.dart -r expanded
+
+- 2026-12-31 | logic-green | PASS | exit=0 | python -m unittest -v backend.tests.test_logic_ranges backend.tests.test_cycle.Logic backend.tests.test_cycle.ResponseGuards.test_logic_return_none_is_not_fallthrough
+
+- 2026-12-31 | format | PASS | exit=0 | dart format lib/core/runtime/browser_research.dart checks/research_bounds_test.dart
+
+- 2026-12-31 | browser-green | PASS | exit=0 | flutter test --no-pub checks/research_bounds_test.dart checks/browser_research_test.dart --exclude-tags e2e --name reject|stop|invalid public|scope changed|scope changes -r expanded
+
+- 2026-12-31 | pin | PASS | exit=0 | python -m tools.contract
+
+- 2026-12-31 | notebooks | PASS | exit=0 | python -m tools.notebooks
+
+- 2026-12-31 | sync | PASS | exit=0 | python -m tools.notebooks --check
+
+- 2026-12-31 | contract | PASS | exit=0 | python -m tools.contract --check
+
+- 2026-12-31 | syntax | PASS | exit=0 | python -m py_compile backend/logic_repair.py backend/tests/test_logic_ranges.py
+
+- 2026-12-31 | lint | PASS | exit=0 | flutter analyze --no-pub
+
+- 2026-12-31 | dart-range-red | FAIL | exit=1 | python -m unittest -v backend.tests.test_logic_ranges
+
+- 2026-12-31 | loop-red | FAIL | exit=1 | flutter test --no-pub checks/research_bounds_test.dart --name host case -r expanded
+
+- 2026-12-31 | logic-final | FAIL | exit=1 | python -m unittest -v backend.tests.test_logic_ranges backend.tests.test_cycle.Logic backend.tests.test_cycle.ResponseGuards.test_logic_return_none_is_not_fallthrough
+
+- 2026-12-31 | format-final | PASS | exit=0 | dart format lib/core/runtime/browser_research.dart checks/research_bounds_test.dart
+
+- 2026-12-31 | refresh-pin | PASS | exit=0 | python -m tools.contract
+
+- 2026-12-31 | refresh-notebooks | PASS | exit=0 | python -m tools.notebooks
+
+- 2026-12-31 | verify-pin | PASS | exit=0 | python -m tools.contract --check
+
+- 2026-12-31 | verify-notebooks | PASS | exit=0 | python -m tools.notebooks --check
+
+- 2026-12-31 | compile | PASS | exit=0 | python -m py_compile backend/logic_repair.py backend/tests/test_logic_ranges.py
+
+- 2026-12-31 | browser-final | PASS | exit=0 | flutter test --no-pub checks/research_bounds_test.dart checks/browser_research_test.dart --name host case|reject|stop|invalid public -r expanded
+
+- 2026-12-31 | lint-final | PASS | exit=0 | flutter analyze --no-pub
+
+- 2026-12-31 | diff | PASS | exit=0 | git diff --check
+
+- 2026-12-31 | logic-verified | PASS | exit=0 | python -m unittest -v backend.tests.test_logic_ranges backend.tests.test_cycle.Logic backend.tests.test_cycle.ResponseGuards.test_logic_return_none_is_not_fallthrough
+
+- 2026-12-31 | scope-red | FAIL | exit=1 | python -m unittest -v backend.tests.test_task_scope
+
+- 2026-12-31 | scope-red-fixed | FAIL | exit=1 | python -m unittest -v backend.tests.test_task_scope
+
+- 2026-12-31 | scope-green | PASS | exit=0 | python -m unittest -v backend.tests.test_task_scope backend.tests.test_agent_tasks.Tasks.test_retry_and_restore backend.tests.test_agent_tasks.Tasks.test_permissions backend.tests.test_agent_tasks.Tasks.test_cancel_and_scope backend.tests.test_agent_tasks.Tasks.test_concurrent_create backend.tests.test_agent_tasks.Tasks.test_stop_planner backend.tests.test_agent_tasks.Tasks.test_export_requires_approved_revision backend.tests.test_agent_tasks.Tasks.test_old_epoch_cannot_be_approved backend.tests.test_stage7_edges.Edge.test_cancel_wins_over_late_provider backend.tests.test_stage7_edges.Edge.test_list_reconciles_expiration_after_restart backend.tests.test_stage7_edges.Edge.test_stale_approval_expires_during_source_read backend.tests.test_stage7_edges.Edge.test_nontext_never_starts_model backend.tests.test_stage7_edges.Edge.test_file_cannot_be_parent backend.tests.test_stage7_edges.Edge.test_virtual_file_cannot_be_parent backend.tests.test_stage7_edges.Edge.test_invalid_python_from_model_not_approvable backend.tests.test_stage7_edges.Edge.test_model_can_repair_invalid_draft_without_auto_apply backend.tests.test_stage7_edges.Edge.test_repair_replay_after_apply
+
+- 2026-12-31 | scope-pin | PASS | exit=0 | python -m tools.contract
+
+- 2026-12-31 | scope-notebooks | PASS | exit=0 | python -m tools.notebooks
+
+- 2026-12-31 | scope-sync | PASS | exit=0 | python -m tools.notebooks --check
+
+- 2026-12-31 | scope-contract | PASS | exit=0 | python -m tools.contract --check
+
+- 2026-12-31 | scope-syntax | PASS | exit=0 | python -m py_compile backend/agent_tasks.py backend/tests/test_task_scope.py backend/tests/test_logic_ranges.py
+
+- 2026-12-31 | scope-lint | PASS | exit=0 | flutter analyze --no-pub
+
+- 2026-12-31 | scope-diff | PASS | exit=0 | git diff --check
+
+- 2026-12-31 | logic-callers | PASS | exit=0 | python -m unittest -v backend.tests.test_account74.Account.test_dart_boundary_repair backend.tests.test_account74.Account.test_reject_inconsistent_examples backend.tests.test_workspace74.Workspace.test_unique_logic_repair
+
+- 2026-12-31 | task-callers | PASS | exit=0 | python -m unittest -v backend.tests.test_stage7_edges.Edge.test_auto_retries_only_distinct_syntax_faults backend.tests.test_stage7_edges.Edge.test_ci_receipt_and_limit_reservation_are_atomic backend.tests.test_stage7_edges.Edge.test_ci_read_only_never_fetches_to_repair backend.tests.test_agent_tasks.Tasks.test_ci_retry_cap_and_duplicate_receipt backend.tests.test_agent_tasks.Tasks.test_ci_planner_uses_only_location_and_deduplicates
+
+- 2026-12-31 | secrets | PASS | exit=0 | python -m tools.check_secrets
+
+- 2026-12-31 | ci-local | PASS | exit=0 | python -m tools.check_ci
+
+## النتيجة الحالية 2026-12-31
+
+| المجموعة | الحالة | العدد الفريد | دليل آخر نجاح |
+|---|---|---:|---|
+| التصفح المحلي | PASS | 20 | browser-final |
+| منطق الإصلاح | PASS | 11 | logic-verified |
+| استدعاءات الإصلاح المحلية | PASS | 3 | logic-callers |
+| نطاق المهام | PASS | 19 | scope-green |
+| استدعاءات المهام المحلية | PASS | 5 | task-callers |
+
+58 اختبار موجه ناجح، صفر فشل قائم ضمن الاختبارات المنفذة. السجلات ذات اللاحقة red فشل متوقع قبل الإصلاح. في logic-final التوقع غيّر سهم Dart بالغلط وتم تصحيحه في logic-verified. في scope-red بعض الحالات بعتت حقول زيادة، وتم إثبات الفشل الصحيح في scope-red-fixed ثم النجاح في scope-green. لا تجمع نتائج الإعادات.
+الاختبارات الشاملة وE2E والخدمات وموارد الأجهزة والبناء لم تُشغّل. اختبارات الاتصال هنا بدائل محلية فقط. لا توجد نتيجة معتمدة للوحدات الأخرى في هذا السجل.
+
+## جولة a926f7d — 2026-12-31
+
+- 2026-12-31 | next-logic-red | FAIL | exit=1 | python -m unittest -v backend.tests.test_logic_ranges.Ranges.test_dart_multiple_inputs backend.tests.test_logic_ranges.Ranges.test_python_unknown_name_in_unobserved_arm
+
+- 2026-12-31 | next-browser-red | FAIL | exit=1 | flutter test --no-pub checks/research_bounds_test.dart --name summary integrity|empty page -r expanded
+
+- 2026-12-31 | next-path-red | FAIL | exit=1 | python -m unittest -v backend.tests.test_logic_ranges.Ranges.test_partial_assignment_on_unobserved_path
+
+- 2026-12-31 | next-format | PASS | exit=0 | dart format lib/core/runtime/browser_research.dart checks/research_bounds_test.dart
+
+- 2026-12-31 | next-browser-green | PASS | exit=0 | flutter test --no-pub checks/research_bounds_test.dart checks/browser_research_test.dart --name summary integrity|empty page|host case|reject|stop|invalid public -r expanded
+
+- 2026-12-31 | next-logic-green | PASS | exit=0 | python -m unittest -v backend.tests.test_logic_ranges backend.tests.test_cycle.Logic backend.tests.test_cycle.ResponseGuards.test_logic_return_none_is_not_fallthrough backend.tests.test_account74.Account.test_dart_boundary_repair backend.tests.test_account74.Account.test_reject_inconsistent_examples backend.tests.test_workspace74.Workspace.test_unique_logic_repair
+
+- 2026-12-31 | next-short-red | FAIL | exit=1 | flutter test --no-pub checks/research_bounds_test.dart --name skips short -r expanded
+
+- 2026-12-31 | next-contract-gen | PASS | exit=0 | python -m tools.contract
+
+- 2026-12-31 | next-nb-gen | PASS | exit=0 | python -m tools.notebooks
+
+- 2026-12-31 | next-compile | PASS | exit=0 | python -m py_compile backend/logic_repair.py backend/tests/test_logic_ranges.py
+
+- 2026-12-31 | next-format-final | PASS | exit=0 | dart format lib/core/runtime/browser_research.dart checks/research_bounds_test.dart
+
+- 2026-12-31 | next-browser-final | PASS | exit=0 | flutter test --no-pub checks/research_bounds_test.dart checks/browser_research_test.dart --name summary integrity|empty page|host case|reject|stop|invalid public -r expanded
+
+- 2026-12-31 | next-contract | PASS | exit=0 | python -m tools.contract --check
+
+- 2026-12-31 | next-notebooks | PASS | exit=0 | python -m tools.notebooks --check
+
+- 2026-12-31 | next-lint | PASS | exit=0 | flutter analyze --no-pub
+
+- 2026-12-31 | next-diff | PASS | exit=0 | git diff --check
+
+### النتيجة الموجهة 2026-12-31 من a926f7d
+
+| النطاق | الحالة | العدد | الأدلة |
+|---|---|---:|---|
+| التصفح ببديل محلي | PASS | 31 | next-browser-final |
+| إصلاح المنطق والاستدعاءات المباشرة بمحاكاة محلية | PASS | 19 | next-logic-green |
+
+50 اختبارًا مختلفًا في الجولة الحالية، منها 16 جديدة. صفر فشل قائم داخل النطاق المختبر. حالات next-browser-red وnext-short-red وnext-logic-red وnext-path-red أثبتت العيوب والقدرات الناقصة قبل التعديل. الفحوص السريعة وتطابق الدفترين والبصمة PASS. لم يُنفذ اختبار شامل أو ثقيل أو API حقيقي أو بناء أو رفع. بقية الوحدات تحتفظ بتاريخ آخر تحقق مسجل لها.
+
+## متابعة 98fce20 — 2026-12-31
+
+- 2026-12-31 | follow-logic-red | FAIL | exit=1 | python -m unittest -v backend.tests.test_logic_ranges
+
+- 2026-12-31 | follow-browser-red | FAIL | exit=1 | flutter test --no-pub checks/research_bounds_test.dart --name ranked fallback|invalid ranking -r expanded
+
+- 2026-12-31 | follow-format | PASS | exit=0 | dart format lib/core/runtime/browser_research.dart checks/research_bounds_test.dart
+
+- 2026-12-31 | follow-browser-green | PASS | exit=0 | flutter test --no-pub checks/research_bounds_test.dart checks/browser_research_test.dart --name ranked fallback|invalid ranking|summary integrity|empty page|host case|reject|stop|invalid public -r expanded
+
+- 2026-12-31 | follow-logic-green | PASS | exit=0 | python -m unittest -v backend.tests.test_logic_ranges backend.tests.test_cycle.Logic backend.tests.test_cycle.ResponseGuards.test_logic_return_none_is_not_fallthrough backend.tests.test_account74.Account.test_dart_boundary_repair backend.tests.test_account74.Account.test_reject_inconsistent_examples backend.tests.test_workspace74.Workspace.test_unique_logic_repair
+
+- 2026-12-31 | follow-envelope-red | FAIL | exit=1 | flutter test --no-pub checks/research_bounds_test.dart --name invalid article envelope -r expanded
+
+- 2026-12-31 | follow-pin | PASS | exit=0 | python -m tools.contract
+
+- 2026-12-31 | follow-payload | PASS | exit=0 | python -m tools.notebooks
+
+- 2026-12-31 | follow-syntax | PASS | exit=0 | python -m py_compile backend/logic_repair.py backend/tests/test_logic_ranges.py
+
+- 2026-12-31 | follow-format-final | PASS | exit=0 | dart format lib/core/runtime/browser_research.dart checks/research_bounds_test.dart
+
+- 2026-12-31 | follow-browser-final | PASS | exit=0 | flutter test --no-pub checks/research_bounds_test.dart checks/browser_research_test.dart --name invalid article envelope|ranked fallback|invalid ranking|summary integrity|empty page|host case|reject|stop|invalid public -r expanded
+
+- 2026-12-31 | follow-contract | PASS | exit=0 | python -m tools.contract --check
+
+- 2026-12-31 | follow-sync | PASS | exit=0 | python -m tools.notebooks --check
+
+- 2026-12-31 | follow-lint | PASS | exit=0 | flutter analyze --no-pub
+
+- 2026-12-31 | follow-diff | PASS | exit=0 | git diff --check
+
+### نتيجة متابعة 98fce20 يوم 2026-12-31
+
+| النطاق | الحالة | العدد | السجل |
+|---|---|---:|---|
+| التصفح المحلي | PASS | 46 | follow-browser-final |
+| الإصلاح المنطقي ومحاكاة المستدعين | PASS | 23 | follow-logic-green |
+
+69 حالة موجهة مختلفة، منها 19 جديدة، صفر فشل قائم في النطاق المنفذ. follow-logic-red وfollow-browser-red وfollow-envelope-red أدلة قبل التعديل. لم تُعد اختبارات الوحدات غير المتأثرة أو الاختبارات الشاملة أو الثقيلة أو الخدمات الخارجية. لا بناء ولا رفع.
+
+## متابعة 55a7278 — 2026-12-31
+
+- 2026-12-31 | guard-red | FAIL | exit=1 | python -m unittest -v backend.tests.test_recovery_scope
+
+- 2026-12-31 | guard-browser-red | FAIL | exit=1 | flutter test --no-pub checks/research_bounds_test.dart --name mirror pages|directional overrides -r expanded
+
+- 2026-12-31 | guard-correct-red | FAIL | exit=1 | python -m unittest -v backend.tests.test_recovery_scope.RecoveryScope.test_job_replaced_during_correction
+
+- 2026-12-31 | guard-cache-red | FAIL | exit=1 | flutter test --no-pub checks/research_bounds_test.dart --name mirror pages -r expanded
+
+- 2026-12-31 | guard-correct-red-fixed | FAIL | exit=1 | python -m unittest -v backend.tests.test_recovery_scope.RecoveryScope.test_job_replaced_during_correction
+
+- 2026-12-31 | guard-green | PASS | exit=0 | python -m unittest -v backend.tests.test_recovery_scope backend.tests.test_release.Delivery.test_foreign_artifact_metadata backend.tests.test_release.Delivery.test_no_untrusted_ipa backend.tests.test_cycle.Cycle.test_failed_push_repair_preview_and_retest
+
+- 2026-12-31 | guard-title-red | FAIL | exit=1 | flutter test --no-pub checks/research_bounds_test.dart --name in titles before ranking -r expanded
+
+- 2026-12-31 | guard-format | PASS | exit=0 | dart format lib/core/runtime/browser_research.dart checks/research_bounds_test.dart
+
+- 2026-12-31 | guard-browser-green | FAIL | exit=1 | flutter test --no-pub checks/research_bounds_test.dart checks/browser_research_test.dart --name mirror pages|directional overrides|invalid article envelope|ranked fallback|invalid ranking|summary integrity|empty page|host case|reject|stop|invalid public -r expanded
+
+- 2026-12-31 | guard-pin | PASS | exit=0 | python -m tools.contract
+
+- 2026-12-31 | guard-notebooks | PASS | exit=0 | python -m tools.notebooks
+
+- 2026-12-31 | guard-contract | PASS | exit=0 | python -m tools.contract --check
+
+- 2026-12-31 | guard-sync | PASS | exit=0 | python -m tools.notebooks --check
+
+- 2026-12-31 | guard-syntax | PASS | exit=0 | python -m py_compile backend/github_recovery.py backend/github_result.py backend/tests/test_recovery_scope.py
+
+- 2026-12-31 | guard-lint | PASS | exit=0 | flutter analyze --no-pub
+
+- 2026-12-31 | guard-diff | PASS | exit=0 | git diff --check
+
+- 2026-12-31 | guard-format-final | PASS | exit=0 | dart format checks/research_bounds_test.dart
+
+- 2026-12-31 | guard-browser-final | PASS | exit=0 | flutter test --no-pub checks/research_bounds_test.dart checks/browser_research_test.dart --name different texts|mirror pages|directional overrides|invalid article envelope|ranked fallback|invalid ranking|summary integrity|empty page|host case|reject|stop|invalid public -r expanded
+
+- 2026-12-31 | guard-lint-final | PASS | exit=0 | flutter analyze --no-pub
+
+- 2026-12-31 | guard-diff-final | PASS | exit=0 | git diff --check
+
+### نتيجة 2026-12-31 من 55a7278
+
+- PASS عدد 52 للتصفح المحلي في guard-browser-final. حالة الست صفحات ذات النص المتطابق بقت 6 طلبات ترتيب وطلب تلخيص واحد، مع 6 نتائج وروابطها. ده سبب فشل التوقع القديم في guard-browser-green. عدّلنا اختبار المرايا للحفاظ على كل الروابط، وأثبتنا تكرار التلخيص قبل الإصلاح في guard-cache-red. اختبرنا النصوص المختلفة واستقلال المهام.
+- PASS عدد 9 لمحاكاة GitHub والتشخيص والإصلاح والتنزيل في guard-green. إثبات الفشل في guard-red وguard-correct-red-fixed بعد استكمال قاعدة الاختبار الناقصة في guard-correct-red.
+- 61 اختبارًا مختلفًا، 12 جديدة، لا فشل قائم ضمن النطاق المنفذ. لم يتم تشغيل الشامل أو اختبارات الخدمات أو البناء أو الرفع.
+
+## متابعة 91fa65e — 2026-12-31
+
+- 2026-12-31 | PASS | قراءة main من موصل GitHub رجعت a4ec6d29baedbdf431ba0186fefdf418728cd756، وهو سلف محلي. تسجيل الدخول من التطبيق غير مختبر.
+
+- 2026-12-31 | epoch-red | FAIL | exit=1 | python -m unittest -v backend.tests.test_session_edges
+
+- 2026-12-31 | epoch-browser-red | FAIL | exit=1 | flutter test --no-pub checks/research_bounds_test.dart --name approved domains|unsafe goal -r expanded
+
+- 2026-12-31 | epoch-more-red | FAIL | exit=1 | python -m unittest -v backend.tests.test_session_edges.SessionEdges.test_epoch_rotates_during_identity backend.tests.test_session_edges.SessionEdges.test_bad_device_timing
+
+- 2026-12-31 | epoch-green | PASS | exit=0 | python -m unittest -v backend.tests.test_session_edges backend.tests.test_account74.Account backend.tests.test_workspace74.Workspace.test_unique_logic_repair backend.tests.test_workspace74.Workspace.test_device_not_configured
+
+- 2026-12-31 | epoch-format | PASS | exit=0 | dart format lib/core/runtime/browser_research.dart checks/research_bounds_test.dart
+
+- 2026-12-31 | epoch-browser-green | PASS | exit=0 | flutter test --no-pub checks/research_bounds_test.dart checks/browser_research_test.dart --name approved domains|unsafe goal|different texts|mirror pages|directional overrides|invalid article envelope|ranked fallback|invalid ranking|summary integrity|empty page|host case|reject|stop|invalid public -r expanded
+
+- 2026-12-31 | epoch-pin | PASS | exit=0 | python -m tools.contract
+
+- 2026-12-31 | epoch-payload | PASS | exit=0 | python -m tools.notebooks
+
+- 2026-12-31 | epoch-sync | PASS | exit=0 | python -m tools.notebooks --check
+
+- 2026-12-31 | epoch-contract | PASS | exit=0 | python -m tools.contract --check
+
+- 2026-12-31 | epoch-syntax | PASS | exit=0 | python -m py_compile backend/github_account.py backend/factory.py backend/tests/test_session_edges.py
+
+- 2026-12-31 | epoch-lint | PASS | exit=0 | flutter analyze --no-pub
+
+- 2026-12-31 | epoch-diff | PASS | exit=0 | git diff --check
+
+- 2026-12-31 | epoch-workspace-red | FAIL | exit=1 | python -m unittest -v backend.tests.test_session_edges.SessionEdges.test_rotation_after_approval_blocks_write backend.tests.test_session_edges.SessionEdges.test_rotation_during_workspace_read
+
+- 2026-12-31 | epoch-final | PASS | exit=0 | python -m unittest -v backend.tests.test_session_edges backend.tests.test_account74.Account backend.tests.test_workspace74.Workspace backend.tests.test_cycle.Cycle
+
+- 2026-12-31 | epoch-final-pin | PASS | exit=0 | python -m tools.contract
+
+- 2026-12-31 | epoch-final-payload | PASS | exit=0 | python -m tools.notebooks
+
+- 2026-12-31 | epoch-final-contract | PASS | exit=0 | python -m tools.contract --check
+
+- 2026-12-31 | epoch-final-sync | PASS | exit=0 | python -m tools.notebooks --check
+
+- 2026-12-31 | epoch-final-syntax | PASS | exit=0 | python -m py_compile backend/github_workspace.py backend/github_account.py backend/tests/test_session_edges.py backend/factory.py
+
+- 2026-12-31 | epoch-final-lint | PASS | exit=0 | flutter analyze --no-pub
+
+- 2026-12-31 | epoch-final-diff | PASS | exit=0 | git diff --check
+
+### نتيجة 2026-12-31 من 91fa65e
+
+- PASS عدد 55 للتصفح الموجّه في epoch-browser-green. الأولوية عند الترتيب للمواقع المعتمدة التي لم تتم زيارتها بعد ضمن حد الست صفحات.
+- PASS عدد 37 للحساب والموافقات والإصلاح بمحاكاة محلية في epoch-final. حالات الفشل قبل التعديل في epoch-red وepoch-more-red وepoch-workspace-red وepoch-browser-red.
+- 92 اختبارًا مختلفًا منها 11 جديدة، بدون فشل قائم في النطاق المختبر. تحليل Flutter وفحص Python وتطابق الدفترين والبصمة PASS. قراءة main عبر الموصل منفصلة عن الاختبارات. لم تُشغّل اختبارات شاملة أو ثقيلة أو خدمات فعلية داخل التطبيق. لا رفع أو بناء.
+
+## متابعة d1bdfd0 — 2026-12-31
+
+- 2026-12-31 | PASS | قراءة هوية GitHub وصلاحية إدارة المستودع عبر الموصل فقط. إعدادات التطبيق الأربعة غير موجودة في البيئة المحلية.
+
+- 2026-12-31 | setup-red | FAIL | exit=1 | python -m unittest -v backend.tests.test_session_edges.SessionEdges.test_provider_slow_down_interval_is_respected backend.tests.test_logic_ranges.Ranges.test_single_join_in_chain backend.tests.test_logic_ranges.Ranges.test_two_joins_count_separately backend.tests.test_logic_ranges.Ranges.test_three_joins_exceed_budget
+
+- 2026-12-31 | setup-browser-red | FAIL | exit=1 | flutter test --no-pub checks/research_bounds_test.dart --name Unicode separator|empty article rejects -r expanded
+
+- 2026-12-31 | setup-envelope-red | FAIL | exit=1 | flutter test --no-pub checks/research_bounds_test.dart --name empty article rejects -r expanded
+
+- 2026-12-31 | setup-logic | FAIL | exit=1 | python -m unittest -v backend.tests.test_logic_ranges backend.tests.test_cycle.Logic backend.tests.test_cycle.ResponseGuards.test_logic_return_none_is_not_fallthrough backend.tests.test_account74.Account.test_dart_boundary_repair backend.tests.test_account74.Account.test_logic_reject_already_good_ambiguous_or_unsafe backend.tests.test_account74.Account.test_reject_inconsistent_examples backend.tests.test_workspace74.Workspace.test_unique_logic_repair
+
+- 2026-12-31 | setup-logic-final | PASS | exit=0 | python -m unittest -v backend.tests.test_logic_ranges backend.tests.test_cycle.Logic backend.tests.test_cycle.ResponseGuards.test_logic_return_none_is_not_fallthrough backend.tests.test_account74.Account.test_dart_boundary_repair backend.tests.test_account74.Account.test_logic_reject_already_good_ambiguous_or_unsafe backend.tests.test_account74.Account.test_reject_inconsistent_examples backend.tests.test_workspace74.Workspace.test_unique_logic_repair
+
+- 2026-12-31 | setup-poll | PASS | exit=0 | python -m unittest -v backend.tests.test_session_edges backend.tests.test_account74.Account.test_poll_throttle_and_denial backend.tests.test_account74.Account.test_disconnect_before_poll
+
+- 2026-12-31 | setup-format | PASS | exit=0 | dart format lib/core/runtime/browser_research.dart checks/research_bounds_test.dart
+
+- 2026-12-31 | setup-browser-green | PASS | exit=0 | flutter test --no-pub checks/research_bounds_test.dart checks/browser_research_test.dart --name Unicode separator|empty article rejects|approved domains|unsafe goal|different texts|mirror pages|directional overrides|invalid article envelope|ranked fallback|invalid ranking|summary integrity|empty page|host case|reject|stop|invalid public -r expanded
+
+- 2026-12-31 | setup-pin | PASS | exit=0 | python -m tools.contract
+
+- 2026-12-31 | setup-payload | PASS | exit=0 | python -m tools.notebooks
+
+- 2026-12-31 | setup-sync | PASS | exit=0 | python -m tools.notebooks --check
+
+- 2026-12-31 | setup-contract | PASS | exit=0 | python -m tools.contract --check
+
+- 2026-12-31 | setup-lint | PASS | exit=0 | flutter analyze --no-pub
+
+- 2026-12-31 | setup-config | PASS | exit=0 | python -m unittest -v backend.tests.test_app_config
+
+- 2026-12-31 | setup-local | FAIL | exit=2 | python -m tools.github_app_check
+
+- 2026-12-31 | setup-syntax | PASS | exit=0 | python -m py_compile backend/github_account.py backend/logic_repair.py tools/github_app_check.py backend/tests/test_app_config.py backend/tests/test_logic_ranges.py backend/tests/test_session_edges.py
+
+- 2026-12-31 | setup-diff | PASS | exit=0 | git diff --check
+
+### نتيجة متابعة d1bdfd0 يوم 2026-12-31
+
+- PASS عدد 57 للتصفح و27 للإصلاح و11 لمحاكاة جلسات GitHub و3 لأداة الفحص. المجموع 98 اختبارًا موجهًا، منها 9 جديدة. في setup-logic عدّلنا التوقع لأقواس Python الصحيحة. في setup-envelope-red عزلنا الرد التالف للصفحة الأولى. الأدلة النهائية setup-browser-green وsetup-logic-final وsetup-poll وsetup-config.
+- FAIL فحص البيئة setup-local خرج بكود 2. بيانات GitHub App ومعرّف المشروع ووضع الوكيل غير مضبوطة. راجع docs/github-app-setup.md. لم يتم إنشاء أو تثبيت تطبيق أو تفويض جهاز. لم يتم تشغيل اختبارات شاملة أو ثقيلة أو رفع أو بناء.
+
+## Browser Use من 24f768a يوم 2026-12-31
+
+- 2026-12-31 | bu-import | PASS | exit=0 | python -c import backend.server, backend.browser_use_worker
+
+- 2026-12-31 | bu-format | PASS | exit=0 | dart format checks/remote_article_test.dart lib/core/runtime/remote_article.dart lib/features/browser/presentation/browser_agent.dart
+
+- 2026-12-31 | bu-flutter | PASS | exit=0 | flutter test --no-pub checks/remote_article_test.dart checks/browser_agent_test.dart -r expanded
+
+- 2026-12-31 | bu-lint | PASS | exit=0 | flutter analyze --no-pub
+
+- 2026-12-31 | bu-units | PASS | exit=0 | python -m unittest -v backend.tests.test_remote_reader backend.tests.test_browser_agent
+
+- 2026-12-31 | bu-pin | PASS | exit=0 | python -m tools.contract
+
+- 2026-12-31 | bu-payload | PASS | exit=0 | python -m tools.notebooks
+
+- 2026-12-31 | bu-sync | PASS | exit=0 | python -m tools.notebooks --check
+
+- 2026-12-31 | bu-contract | PASS | exit=0 | python -m tools.contract --check
+
+- 2026-12-31 | bu-ci | PASS | exit=0 | python -m tools.check_ci
+
+- 2026-12-31 | bu-syntax | PASS | exit=0 | python -m py_compile backend/browser_use_worker.py backend/remote_reader.py backend/server.py backend/tests/test_remote_reader.py
+
+- 2026-12-31 | bu-js | PASS | exit=0 | python -c from backend.browser_use_worker import EXTRACT; import subprocess; subprocess.run(['node','--check'],input=EXTRACT.encode(),check=True)
+
+- 2026-12-31 | bu-session | FAIL | exit=1 | ../reader-env/bin/python -I -c from browser_use import BrowserSession; import os,tempfile; d=tempfile.TemporaryDirectory(); b=BrowserSession(headless=True, executable_path=os.environ["CHROMIUM_BINARY"], chromium_sandbox=True, enable_default_extensions=False,user_data_dir=d.name,args=["--disable-background-networking"]); assert b.is_local and b.browser_profile.chromium_sandbox and not b.browser_profile.enable_default_extensions; print("BrowserSession local profile configured")
+
+- 2026-12-31 | bu-session-isolated | PASS | exit=0 | env -i HOME=/workspace/scratch/1c3858749f5b/clean/../check-home PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 ANONYMIZED_TELEMETRY=false BROWSER_USE_LOGGING_LEVEL=error CHROMIUM_BINARY=/workspace/scratch/1c3858749f5b/chrome-headless-shell-linux64/chrome-headless-shell ../reader-env/bin/python -I -c from browser_use import BrowserSession; import os,tempfile; d=tempfile.TemporaryDirectory(); b=BrowserSession(headless=True, executable_path=os.environ["CHROMIUM_BINARY"], chromium_sandbox=True, enable_default_extensions=False,user_data_dir=d.name,args=["--disable-background-networking"]); assert b.is_local and b.browser_profile.chromium_sandbox and not b.browser_profile.enable_default_extensions; print("BrowserSession local profile configured")
+
+- 2026-12-31 | bu-temp-red | FAIL | exit=1 | python -m unittest -v backend.tests.test_remote_reader.Reader.test_worker_has_private_temporary_directory_and_no_parent_secrets
+
+- 2026-12-31 | bu-final-units | FAIL | exit=1 | python -m unittest -v backend.tests.test_remote_reader backend.tests.test_browser_agent
+
+- 2026-12-31 | bu-final-pin | PASS | exit=0 | python -m tools.contract
+
+- 2026-12-31 | bu-final-payload | PASS | exit=0 | python -m tools.notebooks
+
+- 2026-12-31 | bu-final-sync | PASS | exit=0 | python -m tools.notebooks --check
+
+- 2026-12-31 | bu-final-contract | PASS | exit=0 | python -m tools.contract --check
+
+- 2026-12-31 | bu-final-syntax | PASS | exit=0 | python -m py_compile backend/browser_use_worker.py backend/remote_reader.py backend/server.py backend/tests/test_remote_reader.py
+
+- 2026-12-31 | bu-final-lint | FAIL | exit=127 | flutter analyze --no-pub
+
+- 2026-12-31 | bu-deps | PASS | exit=0 | uv pip check --python ../reader-env/bin/python
+
+- 2026-12-31 | bu-temp-red-verified | FAIL | exit=1 | python -m unittest -v backend.tests.test_remote_reader.Reader.test_worker_has_private_temporary_directory_and_no_parent_secrets
+
+- 2026-12-31 | bu-verified | PASS | exit=0 | python -m unittest -v backend.tests.test_remote_reader backend.tests.test_browser_agent
+
+- 2026-12-31 | bu-lint-verified | PASS | exit=0 | flutter analyze --no-pub
+
+- 2026-12-31 | bu-contract-verified | PASS | exit=0 | python -m tools.contract --check
+
+- 2026-12-31 | bu-sync-verified | PASS | exit=0 | python -m tools.notebooks --check
+
+- 2026-12-31 | bu-diff | PASS | exit=0 | git diff --check
+
+- 2026-12-31 | bu-secrets | PASS | exit=0 | python -m tools.check_secrets
+
+### نتيجة Browser Use يوم 2026-12-31
+
+- PASS عدد 13 Python في bu-verified و10 Flutter في bu-flutter. 23 حالة موجهة مختلفة. اتصالات الخادم وبدء المتصفح في الاختبارات بدائل محلية. تحليل Flutter وفحص JavaScript والعقد وتطابق الدفترين نجحوا.
+- PASS bu-session-isolated لإنشاء إعدادات جلسة حقيقية بالمكتبة 0.13.14 دون إطلاق Chromium. فحص bu-session الأول تأثر ببروكسي البيئة. bu-deps يؤكد توافق التبعيات المثبتة في بيئة منفصلة.
+- سجل bu-temp-red-verified يثبت عدم ضبط TMPDIR قبل الإصلاح. الاختبار الأول كان بيستدعي بديل العامل وتم تصحيحه. bu-verified يؤكد نجاح العزل بعد التعديل. bu-final-lint افتقد مسار SDK وتم تصحيح البيئة وإعادة الفحص في bu-lint-verified.
+- لم يُنفذ اختبار شامل أو ثقيل أو خدمة حقيقية أو بناء أو رفع. التفعيل على الخادم يتطلب إعداد docs/browser-use.md. المرحلة غير جاهزة للاعتماد النهائي.
+
+## الوضع التفاعلي من 1dbef7f — 2026-12-31
+
+- 2026-12-31 | dyn-red | FAIL | exit=1 | python -m unittest -v backend.tests.test_remote_reader.Reader.test_interactive_requires_separate_host_consent backend.tests.test_remote_reader.Reader.test_interactive_bound_flags backend.tests.test_remote_reader.Reader.test_reject_duplicate_stop_before_start
+
+- 2026-12-31 | dyn-syntax | PASS | exit=0 | python -m py_compile backend/browser_use_worker.py backend/remote_reader.py
+
+- 2026-12-31 | dyn-js | PASS | exit=0 | python -c from backend.browser_use_worker import INSPECT; import subprocess; subprocess.run(['node','--check'],input=INSPECT.encode(),check=True)
+
+- 2026-12-31 | dyn-reader | PASS | exit=0 | python -m unittest -v backend.tests.test_remote_reader
+
+- 2026-12-31 | dyn-format | PASS | exit=0 | dart format checks/remote_article_test.dart lib/core/runtime/remote_article.dart lib/features/browser/presentation/browser_agent.dart
+
+- 2026-12-31 | dyn-flutter | PASS | exit=0 | flutter test --no-pub checks/remote_article_test.dart checks/browser_agent_test.dart -r expanded
+
+- 2026-12-31 | dyn-lint | PASS | exit=0 | flutter analyze --no-pub
+
+- 2026-12-31 | dyn-interactive | FAIL | exit=1 | python -m unittest -v backend.tests.test_interactive_reader
+
+- 2026-12-31 | dyn-interactive-fixed | PASS | exit=0 | python -m unittest -v backend.tests.test_interactive_reader
+
+- 2026-12-31 | dyn-final-reader | PASS | exit=0 | python -m unittest -v backend.tests.test_interactive_reader backend.tests.test_remote_reader
+
+- 2026-12-31 | dyn-final-js | PASS | exit=0 | python -c from backend.browser_use_worker import INSPECT; import subprocess; subprocess.run(['node','--check'],input=INSPECT.encode(),check=True)
+
+- 2026-12-31 | dyn-final-format | PASS | exit=0 | dart format lib/features/browser/presentation/browser_agent.dart
+
+- 2026-12-31 | dyn-final-lint | PASS | exit=0 | flutter analyze --no-pub
+
+- 2026-12-31 | dyn-worker-env | PASS | exit=0 | ../reader-env/bin/python -m unittest -v backend.tests.test_interactive_reader
+
+- 2026-12-31 | dyn-pin | PASS | exit=0 | python -m tools.contract
+
+- 2026-12-31 | dyn-notebooks | PASS | exit=0 | python -m tools.notebooks
+
+- 2026-12-31 | dyn-sync | PASS | exit=0 | python -m tools.notebooks --check
+
+- 2026-12-31 | dyn-contract | PASS | exit=0 | python -m tools.contract --check
+
+- 2026-12-31 | dyn-compile | PASS | exit=0 | python -m py_compile backend/browser_use_worker.py backend/remote_reader.py backend/tests/test_remote_reader.py backend/tests/test_interactive_reader.py
+
+- 2026-12-31 | dyn-secrets | PASS | exit=0 | python -m tools.check_secrets
+
+- 2026-12-31 | dyn-ci | PASS | exit=0 | python -m tools.check_ci
+
+- 2026-12-31 | dyn-diff | PASS | exit=0 | git diff --check
+
+### نتيجة 2026-12-31 من 1dbef7f
+
+- PASS عدد 13 لقارئ السيرفر و8 للتفاعل والصور و13 Flutter. المجموع 34 حالة مختلفة بدون تخطٍ في البيئة الحالية. لا تُجمع إعادة اختبارات العامل مع المجموع. الأدلة dyn-final-reader وdyn-worker-env وdyn-flutter.
+- dyn-red أثبت أن الإيقاف السابق لوصول القراءة لم يكن يمنعها، وأن وضع التفاعل غير مدعوم. سجّلنا الإلغاء 75 ثانية ضمن حد 256 معرّفًا. dyn-interactive تعطل بسبب تجهيز حلقة asyncio داخل setUp وتم إصلاح تجهيز الاختبار في asyncSetUp. الاختبارات اللاحقة نجحت.
+- PASS تحليل Flutter وفحص Python وJavaScript وتطابق العقد والدفترين وفحوص الأسرار وإعدادات CI محليًا.
+- المحاكاة تغطي النقر على DOM بديل وCDP والاتصال بين الأجهزة. OCR إنجليزي حقيقي وقياسات محلية. لم تُختبر بيانات العربية والألمانية أو متصفح فعلي أو API أو E2E أو موارد حية. لا بناء أو رفع.

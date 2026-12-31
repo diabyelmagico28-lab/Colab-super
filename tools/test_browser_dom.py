@@ -37,10 +37,85 @@ class DOM(unittest.TestCase):
     def step(self, action, value=""):
         return self.page.evaluate("async ([action,value,expected])=>{" + SCRIPT + "}", [action, value, URL])
 
-    def test_private_editable_descendant_not_read(self):
-        self.page.set_content(
-            '<p>normal</p><p>hidden <span contenteditable="true">private draft</span></p>'
+    def test_cross_site_approved_hops(self):
+        import json
+
+        self.page.set_content('<a href="https://news.example/start">News</a>')
+
+        def route(r):
+            self.assertNotIn("cookie", r.request.headers)
+            self.assertNotIn("authorization", r.request.headers)
+            self.assertNotIn("referer", r.request.headers)
+            r.fulfill(
+                status=200,
+                headers={"Access-Control-Allow-Origin": "*", "Content-Type": "text/html"},
+                body='<article><p>verified paragraph</p><a href="/next">next</a><a href="/logout">out</a><a href="https://third.example/report">escape</a></article>',
+            )
+
+        self.page.route("https://news.example/**", route)
+        try:
+            self.assertIsNone(self.step("explore", "https://third.example/report"))
+            data = json.loads(self.step("explore", "https://news.example/start"))
+            self.assertEqual(data["links"], [["https://news.example/next", "next"]])
+            self.assertEqual(
+                json.loads(self.step("explore", "https://news.example/next"))["excerpt"], "verified paragraph"
+            )
+            self.assertIsNone(self.step("explore", "https://third.example/report"))
+        finally:
+            self.page.unroute("https://news.example/**")
+
+    def test_abort_invalidates_discovered_links(self):
+        import json
+
+        self.page.set_content('<a href="/trail-root">root</a>')
+        self.page.route(
+            "**/trail-*",
+            lambda r: r.fulfill(
+                status=200, content_type="text/html", body='<p>test</p><a href="/trail-next">next</a>'
+            ),
         )
+        try:
+            self.step("sources")
+            self.assertTrue(json.loads(self.step("explore", "https://reader.invalid/trail-root"))["links"])
+            self.step("abort")
+            self.assertIsNone(self.step("explore", "https://reader.invalid/trail-next"))
+        finally:
+            self.page.unroute("**/trail-*")
+
+    def test_private_link_title_is_not_shared(self):
+        import json
+
+        self.page.set_content('<a href="/public">public<span contenteditable="true">private draft</span></a>')
+        self.assertEqual(json.loads(self.step("sources")), [])
+
+    def test_swift_decoded_javascript_parses(self):
+        # Swift expands escaped newlines before WebKit parses the string.
+        import codecs
+
+        raw = Path("native/AppDelegate.swift").read_text().split('let script = """')[1].split('"""')[0]
+        decoded = codecs.decode(raw.encode("ascii"), "unicode_escape")
+        self.page.set_content("<p>article text</p>")
+        self.assertEqual(
+            self.page.evaluate("async ([action,value,expected])=>{" + decoded + "}", ["read", "", URL]),
+            "article text",
+        )
+
+    def test_click_rejects_sensitive_link(self):
+        self.page.set_content('<a href="/logout" onclick="this.textContent=1;return false">out</a>')
+        self.assertIsNone(self.step("click", "https://reader.invalid/logout"))
+        self.assertEqual(self.page.locator("a").inner_text(), "out")
+
+    def test_external_sources_are_opt_in(self):
+        import json
+
+        self.page.set_content(
+            '<a href="https://news.example/report">News</a><a href="https://localhost/topic">local</a><a href="https://127.0.0.1/x">ip</a><a href="https://accounts.google.com/home">private</a>'
+        )
+        self.assertEqual(json.loads(self.step("links")), [])
+        self.assertEqual(json.loads(self.step("sources")), [["https://news.example/report", "News"]])
+
+    def test_private_editable_descendant_not_read(self):
+        self.page.set_content('<p>normal</p><p>hidden <span contenteditable="true">private draft</span></p>')
         self.assertEqual(self.step("read"), "normal")
 
     def test_hidden_and_aria_hidden_not_read(self):

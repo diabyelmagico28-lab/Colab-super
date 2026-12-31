@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/runtime/browser_session.dart';
+import '../../../core/runtime/remote_article.dart';
 import '../../../core/state/workspace_coordinator.dart';
 import 'dart:async';
 import '../../../core/runtime/browser_research.dart';
@@ -21,6 +22,9 @@ class _BrowserAgentState extends State<BrowserAgent>
   String? server;
   bool waiting = false;
   static const actions = {
+    'interactive': 'Browser Use · تفاعل وتحليل صور',
+    'remote': 'Browser Use · بحث على السيرفر',
+    'explore': 'بحث ذاتي عبر مواقع مختارة',
     'research': 'بحث تلقائي في روابط الصفحة',
     'read': 'قراءة نص الصفحة هنا',
     'summary': 'إرسال النص المعروض للسيرفر لتلخيصه',
@@ -45,6 +49,12 @@ class _BrowserAgentState extends State<BrowserAgent>
         t.status == 'ready';
   }
 
+  RemoteArticle? reader;
+  bool ocr = false;
+  bool get interactive => action == 'interactive';
+  bool get remote => interactive || action == 'remote';
+  bool get multi => remote || action == 'explore';
+  bool get browsing => multi || action == 'research';
   List<Article> candidates = [];
   final allowed = <String>{};
   final results = <Excerpt>[];
@@ -52,7 +62,11 @@ class _BrowserAgentState extends State<BrowserAgent>
   bool reading = false;
   void stop() {
     research?.stopped = true;
-    if (reading)
+    if (remote) {
+      unawaited(reader?.stop());
+      return;
+    }
+    if (reading || multi && research != null)
       unawaited(widget.tab.agent('abort', '', version).then<void>((_) {},
           onError: (Object e) {
         if (mounted)
@@ -77,33 +91,51 @@ class _BrowserAgentState extends State<BrowserAgent>
     });
     try {
       if (candidates.isEmpty) {
-        final raw = await tab.agent('links', '', version);
+        final raw = await tab.agent(multi ? 'sources' : 'links', '', version);
         if (!current) return;
-        candidates = publicArticles(raw, tab.host);
+        candidates = publicArticles(raw, tab.host, multiple: multi);
         if (candidates.isEmpty) notice = 'لا توجد روابط عامة مؤهلة في الصفحة.';
         return;
       }
+      if (remote)
+        reader = RemoteArticle(target.api, target.epoch,
+            interactive: interactive, ocr: ocr);
       final mission = BrowserResearch(target.api, target.epoch,
           () => current && widget.c.sessions.lookup(h) == target && server == h,
           (url) async {
+        if (remote) return reader!.read(url);
         reading = true;
         try {
-          return await tab.agent('article', url, version);
+          return await tab.agent(multi ? 'explore' : 'article', url, version);
         } finally {
           reading = false;
         }
       });
       research = mission;
-      await mission.run(
+      await (multi ? mission.explore : mission.run)(
           input.text.trim(),
           candidates.where((c) => allowed.contains(c.url)).toList(),
           (result) => setState(() => results.add(result)));
       if (mounted && current && !mission.stopped)
         notice = 'اكتملت قراءة ${results.length} مصادر.';
     } catch (_) {
-      notice =
-          'توقفت المهمة. راجع الاتصال والصفحة والمصادر المقروءة قبل محاولة جديدة.';
+      notice = remote
+          ? 'توقفت القراءة البعيدة. راجع تفعيل Browser Use والمواقع المسموحة على السيرفر.'
+          : 'توقفت المهمة. راجع الاتصال والصفحة والمصادر المقروءة قبل محاولة جديدة.';
     } finally {
+      await reader?.stop();
+      reader = null;
+      if (!remote &&
+          multi &&
+          research != null &&
+          !research!.stopped &&
+          current) {
+        try {
+          await tab.agent('abort', '', version);
+        } catch (_) {
+          notice = 'تعذر تأكيد مسح نطاق المهمة. أعد فتح التبويب.';
+        }
+      }
       research = null;
       if (mounted) setState(() => waiting = false);
     }
@@ -131,7 +163,7 @@ class _BrowserAgentState extends State<BrowserAgent>
   }
 
   Future<void> run() async {
-    if (action == 'research') {
+    if (browsing) {
       await explore();
       return;
     }
@@ -222,6 +254,7 @@ class _BrowserAgentState extends State<BrowserAgent>
                     ? null
                     : (v) => setState(() {
                           action = v!;
+                          ocr = false;
                           input.clear();
                           candidates = [];
                           allowed.clear();
@@ -230,7 +263,20 @@ class _BrowserAgentState extends State<BrowserAgent>
                         })),
             if (['open', 'search', 'type', 'click'].contains(action))
               TextField(controller: input, enabled: !waiting, maxLength: 500),
-            if (action == 'research') ...[
+            if (browsing) ...[
+              if (interactive) ...[
+                const Text(
+                    'نسخة مؤقتة بلا اتصال مباشر بالموقع. تسمح بتشغيل السكربتات المضمّنة ونقرتين لإظهار المزيد لكل صفحة. لا تسجيل دخول أو إرسال نماذج.'),
+                CheckboxListTile(
+                    value: ocr,
+                    title: const Text(
+                        'تحليل اللون والسطوع واستخراج النص (OCR) من صورتين ظاهرتين على السيرفر'),
+                    onChanged: waiting
+                        ? null
+                        : (v) => setState(() => ocr = v == true)),
+              ] else if (remote)
+                const Text(
+                    'قراءة عامة على سيرفر خاص مُجهّز بـ Browser Use. تُرسل الروابط والهدف للسيرفر، بدون كوكيز الهاتف أو تشغيل سكربتات الموقع.'),
               if (candidates.isEmpty)
                 const Text(
                     'اعرض روابط الموقع الحالي محليًا لتحديد نطاق القراءة.'),
@@ -241,8 +287,15 @@ class _BrowserAgentState extends State<BrowserAgent>
                     maxLength: 200,
                     onChanged: (_) => setState(() {}),
                     decoration: const InputDecoration(labelText: 'هدف البحث')),
-                const Text(
-                    'سيستقبل السيرفر المختار هدف البحث وعناوين الروابط المحددة ومقتطفات من ٣ صفحات كحد أقصى. اختر الصفحات العامة فقط.'),
+                if (remote)
+                  const Text(
+                      'تسمح بقراءة حتى ٦ صفحات من المواقع المحددة بما فيها روابط داخلية. لا تسجيل دخول أو إرسال نماذج.')
+                else if (multi)
+                  const Text(
+                      'تسمح بقراءة حتى ٦ صفحات عامة من المواقع المحددة، بما فيها روابط داخلها يختارها الوكيل. تُرسل العناوين والهدف والمقتطفات للسيرفر. القراءة بدون كوكيز وتتطلب سماح الموقع. لا تسجيل دخول أو إرسال نماذج.')
+                else
+                  const Text(
+                      'سيستقبل السيرفر المختار هدف البحث وعناوين الروابط المحددة ومقتطفات من ٣ صفحات كحد أقصى. اختر الصفحات العامة فقط.'),
                 for (final item in candidates)
                   CheckboxListTile(
                       value: allowed.contains(item.url),
@@ -265,7 +318,7 @@ class _BrowserAgentState extends State<BrowserAgent>
               Text(actions[action]!),
             if (waiting) const LinearProgressIndicator(),
             SelectableText(notice),
-            if (page.isNotEmpty && action != "research") SelectableText(page)
+            if (page.isNotEmpty && !browsing) SelectableText(page)
           ])),
           actions: [
             TextButton(
@@ -277,12 +330,12 @@ class _BrowserAgentState extends State<BrowserAgent>
             FilledButton(
                 onPressed: waiting ||
                         server == null ||
-                        (action == 'research' &&
+                        (browsing &&
                             candidates.isNotEmpty &&
                             (allowed.isEmpty || input.text.trim().isEmpty))
                     ? null
                     : run,
-                child: Text(action == 'research'
+                child: Text(browsing
                     ? (candidates.isEmpty
                         ? 'عرض الروابط'
                         : 'أوافق على البحث المحدد')
