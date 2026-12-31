@@ -20,14 +20,19 @@ class _FactoryPanelState extends State<FactoryPanel> {
   }[widget.c.agentConfig.defaultTemplate]!;
   final name = TextEditingController(),
       repo = TextEditingController(),
-      job = TextEditingController();
+      job = TextEditingController(),
+      sources = TextEditingController(),
+      tests = TextEditingController(),
+      repairReport = TextEditingController();
   String? host, notice;
   Object? target;
   bool busy = false;
   Json? preview;
+  Map<String, String> repairDiff = {};
   List<Json> issues = [];
   void reset() {
     preview = null;
+    repairDiff = {};
     issues = [];
     notice = null;
   }
@@ -44,7 +49,7 @@ class _FactoryPanelState extends State<FactoryPanel> {
 
   @override
   void dispose() {
-    for (final c in [name, repo, job]) {
+    for (final c in [name, repo, job, sources, tests, repairReport]) {
       c.dispose();
     }
     super.dispose();
@@ -67,7 +72,7 @@ class _FactoryPanelState extends State<FactoryPanel> {
         if (op == 'create' || op == 'preview') ...{
           'kind': kind,
           'name': name.text.trim()
-        } else ...{
+        } else if (op != 'complex' && op != 'complexReport') ...{
           'repo': repo.text.trim(),
           'job': job.text.trim()
         },
@@ -94,6 +99,50 @@ class _FactoryPanelState extends State<FactoryPanel> {
             r['hash'] != previous['hash']) throw const FormatException();
         notice =
             'تم التحقق من ملفات القالب داخل مجلد السيرفر\n${r["folder"]}\nلم يُشغّل بناء.';
+      } else if (op == 'complex' || op == 'complexReport') {
+        if (r['project'] != project || r['epoch'] != t.epoch ||
+            !['review', 'blocked'].contains(r['status']) ||
+            r['attempts'] is! List || (r['attempts'] as List).length > 3) {
+          throw const FormatException();
+        }
+        String reason(Object? value) => const {
+          'sandbox_unavailable', 'runner_unavailable', 'test_timeout',
+          'test_output_limit', 'invalid_test_result', 'baseline_not_reproduced',
+          'test_set_changed', 'invalid_selection', 'snapshot_limit',
+          'invalid_patch', 'empty_or_deleted_file', 'invalid_syntax', 'unsafe_patch',
+          'assertion_changes', 'test_specific_patch', 'patch_limit', 'unsafe_content',
+          'repeated_patch', 'attempt_limit', 'proposal_timeout', 'proposal_unavailable',
+          'invalid_model_response', 'deadline', 'tests_failed'
+        }.contains(value) ? value.toString() : 'blocked';
+        final baseline = r['baseline'];
+        final rows = List<Json>.from(r['attempts'] as List);
+        final summary = [
+          if (baseline is Map && baseline['tests'] is int &&
+              baseline['failures'] is int && baseline['errors'] is int)
+            'قبل الإصلاح: اختبارات ${baseline["tests"]}، إخفاق ${baseline["failures"]}، أخطاء ${baseline["errors"]}',
+          for (final row in rows)
+            'محاولة ${row["attempt"] is int ? row["attempt"] : "؟"}: ${row["reason"] == null ? "تم التحقق" : reason(row["reason"])}',
+        ];
+        if (r['status'] == 'review') {
+          repairDiff = Map<String, String>.from(r['diff'] as Map);
+          if (repairDiff.isEmpty || repairDiff.length > 5 ||
+              repairDiff.keys.any((p) => !(fields['sources'] as List).contains(p)) ||
+              repairDiff.values.fold<int>(0, (sum, p) => sum + p.length) > 150000) {
+            throw const FormatException();
+          }
+          summary.add('اقتراح اجتاز الاختبارات المحددة في العزل. راجع الفرق يدويًا؛ لم يُطبَّق أو يُرفع.');
+        } else {
+          if ((r['diff'] as Map).isNotEmpty) throw const FormatException();
+          final reportId = r['reportId'];
+          if (reportId is! String || !RegExp(r'^[0-9a-f]{32}$').hasMatch(reportId)) {
+            throw const FormatException();
+          }
+          if (op == 'complexReport' && reportId != fields['id']) throw const FormatException();
+          repairReport.text = reportId;
+          summary.add('تعذّر الإصلاح المعزول: ${reason(r["reason"])}. لم تُحفظ تغييرات.');
+          summary.add('تقرير التشخيص محفوظ حتى 24 ساعة: $reportId');
+        }
+        notice = summary.join('\n');
       } else if (op == 'auto') {
         if (r['repo'] != repo.text.trim() || r['job'] != job.text.trim())
           throw const FormatException();
@@ -191,8 +240,27 @@ class _FactoryPanelState extends State<FactoryPanel> {
         OutlinedButton(
             onPressed: busy ? null : () => run('auto'),
             child: const Text('تشخيص وإصلاح تلقائي • معاينة فقط')),
+        if (widget.c.agentConfig.executionMode ==
+            AgentExecutionMode.executeWithApproval) ...[
+          field(sources, 'ملفات Python المحددة (افصل بفاصلة؛ الحد 5)'),
+          field(tests, 'اختبارات unittest المحددة (افصل بفاصلة؛ الحد 12)'),
+          OutlinedButton(
+              onPressed: busy ? null : () => run('complex', {
+                'sources': sources.text.split(',').map((p) => p.trim()).where((p) => p.isNotEmpty).toList(),
+                'tests': tests.text.split(',').map((p) => p.trim()).where((p) => p.isNotEmpty).toList(),
+              }),
+              child: const Text('إصلاح متعدد الملفات في عزل نظامي • معاينة فقط')),
+          field(repairReport, 'معرّف تقرير التشخيص السابق'),
+          OutlinedButton(
+              onPressed: busy ? null : () => run('complexReport', {'id': repairReport.text.trim()}),
+              child: const Text('قراءة تقرير التشخيص المحفوظ')),
+        ],
         if (busy) const LinearProgressIndicator(),
         if (notice != null) SelectableText(notice!),
+        for (final entry in repairDiff.entries)
+          ExpansionTile(title: Text(entry.key), children: [
+            SelectableText(entry.value, textDirection: TextDirection.ltr)
+          ]),
         if (p != null) ...[
           for (final e in (p['files'] as Map).entries)
             ExpansionTile(title: Text(e.key), children: [

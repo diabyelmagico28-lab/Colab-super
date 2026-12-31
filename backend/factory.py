@@ -2,6 +2,8 @@
 
 import asyncio
 import secrets
+import json
+import re
 import os
 from pathlib import Path
 import tempfile
@@ -15,6 +17,8 @@ from .github_installation import Installation
 from .github_delivery import Delivery
 from .github_account import Accounts
 from .logic_repair import repair
+from .isolated_repair import Blocked, repair_snapshot, validate_selection
+from .agent_planner import propose_bundle
 
 
 class Factory:
@@ -24,6 +28,9 @@ class Factory:
         self.github = Installation()
         self.delivery = Delivery(agent, self.github)
         self.accounts = Accounts(agent)
+        self.a.db.execute(
+            "CREATE TABLE IF NOT EXISTS complex_reports(scope TEXT,id TEXT,created INTEGER,data TEXT,PRIMARY KEY(scope,id))"
+        )
         self.a.db.execute(
             "CREATE TABLE IF NOT EXISTS corrections(scope TEXT, fingerprint TEXT, PRIMARY KEY(scope,fingerprint))"
         )
@@ -37,6 +44,10 @@ class Factory:
     async def handle(self, d, client):
         a = self.a
         op = d.get("op")
+        if op == "complex":
+            return await self.complex(d, client)
+        if op == "complexReport":
+            return await self.complex_report(d)
         if isinstance(op, str) and op.startswith("github"):
             async with asyncio.timeout(30), a.lock:
                 if op in ("githubDevice", "githubAccount", "githubLogic"):
@@ -113,6 +124,96 @@ class Factory:
                 branch=a.review.branch,
                 results=results,
             )
+
+    async def complex(self, d, client):
+        """Explicit local multi-file test-driven proposal, never applied."""
+        if set(d) != {"op", "project", "epoch", "sources", "tests"}:
+            raise web.HTTPForbidden()
+        a = self.a
+        if os.getenv("COLAB_AGENT_COMPLEX_REPAIR") != "1" or a.mode != "write":
+            raise web.HTTPForbidden()
+        try:
+            attempts = int(os.getenv("COLAB_AGENT_REPAIR_ATTEMPTS", "3"))
+            if not 1 <= attempts <= 3:
+                raise ValueError()
+            validate_selection(d["sources"], d["tests"])
+        except (Blocked, ValueError):
+            raise web.HTTPBadRequest() from None
+        meta = dict(project=d["project"], epoch=d["epoch"], commit=a.review.commit, branch=a.review.branch)
+        if a.lock.locked():
+            raise web.HTTPTooManyRequests()
+        async with a.lock:
+            try:
+                async with asyncio.timeout(29):
+                    await a.pin(d)
+                    snapshot = {}
+                    for path in d["sources"] + d["tests"]:
+                        text, revision = await a._scoped_source(path, d["epoch"])
+                        if text is None or revision:
+                            raise web.HTTPConflict()
+                        snapshot[path] = text
+
+                    async def proposal(files, tests, diagnosis):
+                        await a.pin(d)
+                        if a.mode != "write":
+                            raise web.HTTPForbidden()
+                        try:
+                            async with asyncio.timeout(12):
+                                return await propose_bundle(a.jobs, client, files, tests, diagnosis)
+                        except TimeoutError:
+                            raise Blocked("proposal_timeout") from None
+                        except web.HTTPException:
+                            raise Blocked("proposal_unavailable") from None
+
+                    report = await repair_snapshot(snapshot, d["sources"], d["tests"],
+                                                   proposal, max_attempts=attempts)
+                    await a.pin(d)
+                    if a.mode != "write":
+                        raise web.HTTPForbidden()
+                    # Not an apply receipt or GitHub approval.
+                    return self._complex_result(meta, report)
+            except TimeoutError:
+                if a.mode != "write" or a.jobs.pool.epoch != d["epoch"]:
+                    raise web.HTTPConflict() from None
+                return self._complex_result(meta, dict(status="blocked", reason="deadline",
+                                                       baseline=None, attempts=[], diff={}))
+
+    def _complex_result(self, meta, report):
+        if report["status"] != "blocked":
+            return dict(**meta, **report)
+        # The engine returns only typed counts, bounded pinned locations and
+        # enumerated reason codes on failure; never persist a diff or source.
+        data = {k: report[k] for k in ("status", "reason", "baseline", "attempts")}
+        encoded = json.dumps(data, ensure_ascii=True)
+        if len(encoded.encode()) > 16000:
+            raise web.HTTPRequestEntityTooLarge(max_size=16000, actual_size=len(encoded.encode()))
+        key = secrets.token_hex(16)
+        cutoff = int(time.time()) - 86400
+        with self.a.db:
+            self.a.db.execute("DELETE FROM complex_reports WHERE created<?", (cutoff,))
+            self.a.db.execute("INSERT INTO complex_reports VALUES (?,?,?,?)",
+                              (self.a.scope, key, int(time.time()), encoded))
+            self.a.db.execute(
+                "DELETE FROM complex_reports WHERE scope=? AND rowid NOT IN "
+                "(SELECT rowid FROM complex_reports WHERE scope=? ORDER BY rowid DESC LIMIT 20)",
+                (self.a.scope, self.a.scope))
+            self.a.db.execute("DELETE FROM complex_reports WHERE rowid NOT IN (SELECT rowid FROM complex_reports ORDER BY rowid DESC LIMIT 200)")
+        return dict(**meta, **report, reportId=key)
+
+    async def complex_report(self, d):
+        if set(d) != {"op", "project", "epoch", "id"} or not isinstance(d["id"], str) or not re.fullmatch(r"[0-9a-f]{32}", d["id"]):
+            raise web.HTTPBadRequest()
+        if os.getenv("COLAB_AGENT_COMPLEX_REPAIR") != "1":
+            raise web.HTTPForbidden()
+        a = self.a
+        async with asyncio.timeout(12), a.lock:
+            await a.pin(d)
+            row = a.db.execute("SELECT data FROM complex_reports WHERE scope=? AND id=? AND created>=?",
+                               (a.scope, d["id"], int(time.time()) - 86400)).fetchone()
+            if not row:
+                raise web.HTTPNotFound()
+            return dict(project=d["project"], epoch=d["epoch"], commit=a.review.commit,
+                        branch=a.review.branch, reportId=d["id"], diff={}, **json.loads(row[0]))
 
     def previous(self, d):
         attempt = digest([self.a.scope, self.repo, d["job"], d["path"], d["line"], d["op"]])
