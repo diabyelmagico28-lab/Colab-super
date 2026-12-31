@@ -29,6 +29,8 @@ assert "GITLEAKS_ENABLE_COMMENTS: 'false'" in security
 assert "python -m tools.security_scan" in security
 assert "test/voice_capture_regression_test.dart" in android
 assert "test/stage8_layout_regression_test.dart" in android
+assert "test/voice_native_timeout_regression_test.dart" in android
+assert "test/remote_notice_status_test.dart" in android
 from tools.security_scan import sdk_policy
 assert sdk_policy(Path("android/app/build.gradle.kts")) == (29, 36)
 assert "languages: python" in security

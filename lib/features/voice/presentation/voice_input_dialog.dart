@@ -36,8 +36,10 @@ class SystemVoiceCapture implements VoiceCapture {
   static final instance = SystemVoiceCapture._();
   final stt.SpeechToText _speech;
   _CaptureRun? _run;
-  Future<void>? _cancelPending;
-  bool _starting = false;
+  Future<void>? _cancelPending, _nativePending;
+  bool _starting = false, _cancelUnconfirmed = false;
+  bool get awaitingNativeCleanup =>
+      _nativePending != null || _cancelPending != null || _cancelUnconfirmed;
   static const _finalWait = Duration(seconds: 3);
   static const _startWait = Duration(seconds: 3);
 
@@ -54,17 +56,34 @@ class SystemVoiceCapture implements VoiceCapture {
     }
   }
 
-  // Serialize cancellation with new attempts. In particular, a late cancel
-  // from a closed dialog must not stop a newly opened recognizer.
+  // Keep a reference to the ORIGINAL native future. Future.timeout limits UI
+  // waiting, but does not cancel the native call. No new microphone attempt
+  // may begin until all old native commands and their cleanup have settled.
+  Future<T> _trackNative<T>(Future<T> operation,
+      {Future<void> Function()? after}) {
+    final result = after == null ? operation : operation.whenComplete(after);
+    late final Future<void> barrier;
+    barrier = result
+        .then<void>((_) {}, onError: (Object _, StackTrace __) {})
+        .whenComplete(() {
+      if (identical(_nativePending, barrier)) _nativePending = null;
+    });
+    _nativePending = barrier;
+    return result;
+  }
+
+  // Serialize cancellation; unlike the UI deadline, this barrier cannot be
+  // released on timeout. A late start requires a NEW cancel after the first.
   Future<void> _cancelNative() {
     final previous = _cancelPending;
     late final Future<void> pending;
     pending = (() async {
       if (previous != null) await previous;
       try {
-        await _speech.cancel().timeout(const Duration(seconds: 3));
+        await _speech.cancel();
+        _cancelUnconfirmed = false;
       } catch (_) {
-        // A missing native channel must not crash the dialog.
+        _cancelUnconfirmed = true;
       }
     })()
         .whenComplete(() {
@@ -74,14 +93,35 @@ class SystemVoiceCapture implements VoiceCapture {
     return pending;
   }
 
+  void _abort(_CaptureRun run, {bool failed = true}) {
+    if (!_active(run)) return;
+    // Detach and establish the cancellation barrier before informing UI;
+    // synchronous native status callbacks and immediate retries are safe.
+    _run = null;
+    run.release();
+    _cancelUnconfirmed = true;
+    final pending = _cancelNative();
+    if (failed) {
+      run.failed();
+    } else {
+      run.finished();
+    }
+    // Even a usable final draft must not hide unconfirmed cancellation.
+    // Only UI waiting is bounded; the native cleanup barrier stays active.
+    unawaited(pending.timeout(_finalWait, onTimeout: () {}).then((_) {
+      if (!failed && (_cancelPending != null || _cancelUnconfirmed)) {
+        run.failed();
+      }
+    }));
+  }
+
   void _finalizing(_CaptureRun run) {
     if (!_active(run)) return;
     run.finalTimer ??= Timer(_finalWait, () {
       if (!_active(run)) return;
       // The OS omitted its final callback. Preserve the last partial draft,
       // make the failure visible, and release the microphone.
-      unawaited(_cancelNative());
-      _settle(run, failed: !run.hasFinalResult);
+      _abort(run, failed: !run.hasFinalResult);
     });
   }
 
@@ -101,35 +141,37 @@ class SystemVoiceCapture implements VoiceCapture {
   @override
   Future<bool> start(String locale, ValueChanged<String> text,
       VoidCallback finished, VoidCallback failed) async {
-    if (_run != null || _starting) return false;
+    if (_run != null ||
+        _starting ||
+        _nativePending != null ||
+        _cancelPending != null) return false;
     final run = _run = _CaptureRun(text, finished, failed);
     _starting = true;
     try {
-      final cancelling = _cancelPending;
-      if (cancelling != null) await cancelling;
+      if (_cancelUnconfirmed) {
+        await _cancelNative().timeout(_finalWait);
+        if (_cancelUnconfirmed || _cancelPending != null) return false;
+      }
       if (!_active(run)) return false;
-      final available = await _speech
-          .initialize(
-            onStatus: _status,
-            onError: (_) {
-              final active = _run;
-              if (active != null && active.acceptsEvents) {
-                unawaited(_cancelNative());
-                _settle(active, failed: true);
-              }
-            },
-          )
-          .timeout(const Duration(seconds: 15));
+      final available = await _trackNative(_speech.initialize(
+        onStatus: _status,
+        onError: (_) {
+          final active = _run;
+          if (active != null && active.acceptsEvents) {
+            _abort(active);
+          }
+        },
+      )).timeout(const Duration(seconds: 15));
       if (!available || !_active(run)) return false;
-      final locales =
-          await _speech.locales().timeout(const Duration(seconds: 5));
+      final locales = await _trackNative(_speech.locales())
+          .timeout(const Duration(seconds: 5));
       final normalized = locale.replaceAll('_', '-').toLowerCase();
       final matches = locales.where(
           (l) => l.localeId.replaceAll('_', '-').toLowerCase() == normalized);
       if (matches.isEmpty || !_active(run)) return false;
       run.acceptsEvents = true;
-      await _speech
-          .listen(
+      await _trackNative(
+          _speech.listen(
             onResult: (result) {
               if (_active(run)) {
                 if (!run.started.isCompleted) run.started.complete(true);
@@ -145,34 +187,29 @@ class SystemVoiceCapture implements VoiceCapture {
               cancelOnError: false, // the adapter owns cancellation
               listenMode: stt.ListenMode.dictation,
             ),
-          )
-          .timeout(const Duration(seconds: 5));
-      // An OS listen call may finish after its dialog was dismissed.
-      // No new attempt can start while _starting is true.
-      if (!_active(run)) {
-        await _cancelNative();
-        return run.started.future;
-      }
+          ), after: () async {
+        // This also runs when the *original* listen future resolves long
+        // after the UI timeout. The barrier remains held until re-cancel.
+        if (!_active(run)) await _cancelNative();
+      }).timeout(const Duration(seconds: 5));
+      if (!_active(run)) return run.started.future;
       // The library's listen() returns void even if the native method
       // returned false. Wait for actual listening or recognition evidence.
       final started =
           await run.started.future.timeout(_startWait, onTimeout: () => false);
       if (!started && _active(run)) {
-        unawaited(_cancelNative());
-        _settle(run, failed: true);
+        _abort(run);
       }
       if (started && _active(run)) {
         run.safetyTimer = Timer(const Duration(seconds: 30), () {
           if (!_active(run)) return;
-          unawaited(_cancelNative());
-          _settle(run, failed: true);
+          _abort(run);
         });
       }
       return started;
     } catch (_) {
       if (_active(run)) {
-        unawaited(_cancelNative());
-        _settle(run, failed: true);
+        _abort(run);
       }
       return false;
     } finally {
@@ -190,11 +227,10 @@ class SystemVoiceCapture implements VoiceCapture {
     if (run == null) return;
     _finalizing(run);
     try {
-      await _speech.stop().timeout(_finalWait);
+      await _trackNative(_speech.stop()).timeout(_finalWait);
     } catch (_) {
       if (_active(run)) {
-        unawaited(_cancelNative());
-        _settle(run, failed: true);
+        _abort(run);
       }
     }
     // Native stop only finishes listening, not result delivery.
@@ -206,7 +242,7 @@ class SystemVoiceCapture implements VoiceCapture {
     final run = _run;
     _run = null;
     run?.release();
-    await _cancelNative();
+    await _cancelNative().timeout(_finalWait, onTimeout: () {});
   }
 }
 
@@ -250,13 +286,19 @@ class _VoiceInputDialogState extends State<VoiceInputDialog>
     if (mounted) setState(() {});
   }
 
+  bool get _cleanupPending =>
+      widget.capture is SystemVoiceCapture &&
+      (widget.capture as SystemVoiceCapture).awaitingNativeCleanup;
+
   void _end(int generation, {bool failed = false}) {
     if (!mounted || generation != _generation) return;
     setState(() {
       _listening = false;
       _ended = true;
       if (failed)
-        _notice = 'تعذّر التعرف على الكلام. راجع الإذن واللغة والاتصال.';
+        _notice = _cleanupPending
+            ? 'تعذّر التعرف على الكلام. المحرك لم يؤكد الإيقاف بعد؛ أوقف إذن الميكروفون إذا استمر مؤشر التسجيل.'
+            : 'تعذّر التعرف على الكلام. راجع الإذن واللغة والاتصال.';
     });
   }
 
@@ -281,7 +323,9 @@ class _VoiceInputDialogState extends State<VoiceInputDialog>
         setState(() {
           _listening = ok && !_ended;
           if (!ok && _notice == null)
-            _notice = 'الميكروفون أو اللغة غير متاحين. راجع إعدادات الجهاز.';
+            _notice = _cleanupPending
+                ? 'المحرك لم يؤكد الإيقاف بعد. انتظر أو أوقف إذن الميكروفون إذا استمر مؤشر التسجيل.'
+                : 'الميكروفون أو اللغة غير متاحين. راجع إعدادات الجهاز.';
         });
       }
     } catch (_) {

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'session_vault.dart';
 import 'diagnostics.dart';
+import 'remote_notice_status.dart';
 
 import '../models/runtime_connection.dart';
 import '../models/transport_contract.dart';
@@ -82,6 +83,41 @@ class RuntimeSessions {
   final void Function() changed;
   final ResilientTransportConfig config;
   final _servers = <String, SessionApi>{};
+  final _noticeStatuses = <String, RemoteNoticeStatus>{};
+  final _noticeEpochs = <String, String>{};
+  final _noticeRevisions = <String, int>{};
+
+  Map<String, RemoteNoticeStatus?> get remoteNotices => Map.unmodifiable({
+        for (final host in _servers.keys)
+          host: _endpoints.values.any(
+                  (e) => e.snapshot.hostGroupId == host && !e.lost && !e.paused)
+              ? _noticeStatuses[host]
+              : null,
+      });
+
+  void _observeNotices(String host, SessionApi api, Object? raw, String epoch,
+      {bool notify = true}) {
+    if (_disposed || _servers[host] != api) return;
+    final next =
+        _noticeEpochs[host] == epoch ? parseRemoteNoticeStatus(raw) : null;
+    final previous = _noticeStatuses[host];
+    if (next == null) {
+      if (_noticeStatuses.remove(host) != null && notify) changed();
+      return;
+    }
+    final revision = _noticeRevisions[host] ?? -1;
+    if (next.revision < revision ||
+        (next.revision == revision && previous != null)) return;
+    _noticeRevisions[host] = next.revision;
+    _noticeStatuses[host] = next;
+    if ((next.lastError != null && previous?.lastError != next.lastError) ||
+        next.failed > (previous?.failed ?? 0) ||
+        next.dropped > (previous?.dropped ?? 0)) {
+      onDiagnostic?.call(DiagnosticCode.noticeUnavailable);
+    }
+    if (notify) changed();
+  }
+
   final _endpoints = <String, _Endpoint>{};
   final _pending = <SessionApi>{};
   final _uuids = <String, String>{};
@@ -370,6 +406,8 @@ class RuntimeSessions {
       _manual.remove(host);
       warning = null;
       _servers[host] = api;
+      _noticeEpochs[host] = epoch;
+      _observeNotices(host, api, info['notices'], epoch, notify: false);
       for (final e in staged) {
         _endpoints[e.node.id] = e;
         unawaited(e.stream.run());
@@ -461,24 +499,36 @@ class RuntimeSessions {
   }
 
   void _bind(_Endpoint e, String epoch, int cursor) {
-    e.stream = DeviceStream(e.api, e.key, epoch, cursor, (state, mode) {
-      if (_disposed ||
-          e.paused ||
-          _offers[e.snapshot.hostGroupId]?.containsKey(e.key) == true) return;
-      final dirty = e.lost || state != null || mode != e.mode;
-      if (state != null)
-        e.snapshot = _decode(e.snapshot.hostGroupId, e.key, state, e.api);
-      e.lost = false;
-      e.mode = mode;
-      if (dirty) changed();
-    }, () {
-      if (_disposed || e.lost || e.paused) return;
-      e.lost = true;
-      e.mode = null;
-      changed();
-    },
+    e.stream = DeviceStream(
+        e.api,
+        e.key,
+        epoch,
+        cursor,
+        (state, mode) {
+          if (_disposed ||
+              e.paused ||
+              _offers[e.snapshot.hostGroupId]?.containsKey(e.key) == true)
+            return;
+          final dirty = e.lost || state != null || mode != e.mode;
+          if (state != null)
+            e.snapshot = _decode(e.snapshot.hostGroupId, e.key, state, e.api);
+          e.lost = false;
+          e.mode = mode;
+          if (dirty) changed();
+        },
+        () {
+          if (_disposed || e.lost || e.paused) return;
+          e.lost = true;
+          e.mode = null;
+          changed();
+        },
         config: config,
-        onInventory: (cards, revision) => _inventory(e, cards, revision));
+        onInventory: (cards, revision) => _inventory(e, cards, revision),
+        onNotices: (value, epoch) {
+          if (_endpoints[e.node.id] == e && !e.paused) {
+            _observeNotices(e.snapshot.hostGroupId, e.api, value, epoch);
+          }
+        });
   }
 
   void toggle(String id) {
@@ -515,6 +565,9 @@ class RuntimeSessions {
 
     _revision.remove(host);
     _offers.remove(host);
+    _noticeStatuses.remove(host);
+    _noticeEpochs.remove(host);
+    _noticeRevisions.remove(host);
     final api = _servers.remove(host);
     _endpoints.removeWhere((id, e) {
       if (e.api != api) return false;

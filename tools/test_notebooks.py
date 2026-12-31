@@ -65,8 +65,23 @@ async def test(path, n):
                     raise AssertionError()
             assert s["public"] == None
             await cell(9)
+            # Explicit invalid optional configuration must not kill the
+            # notebook server, and must be visible in authenticated inventory.
+            os.environ.update(COLAB_NTFY_ENABLED="1", COLAB_NTFY_URL="https://notice.fixture.invalid/short",
+                              COLAB_NTFY_TOKEN="fixture-only-placeholder-token")
             await cell(3)
             assert s["epoch"] != epoch
+            import aiohttp, hashlib, hmac
+            scope=f"2|{s['host']}|{s['epoch']}|{g['source']}"
+            auth="Bearer "+hmac.new(s["token"].encode(),("session|"+scope).encode(),hashlib.sha256).hexdigest()
+            async with aiohttp.ClientSession(headers={"Authorization":auth}) as client:
+                async with client.get(g["local"]+"/v1/sessions") as response:
+                    assert response.status==200
+                    info=await response.json()
+                    assert info["notices"]["state"]=="invalid_config"
+                    assert info["notices"]["lastError"]=="invalid_config"
+                    assert "fixture-only-placeholder-token" not in str(info)
+            print("Invalid ntfy configuration visible; notebook server still available")
             k = g["root"] / "backend/server.py"
             k.write_bytes(b"")
             try:

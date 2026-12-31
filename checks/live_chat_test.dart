@@ -14,11 +14,16 @@ Future<void> waitFor(bool Function() ok, String message) async {
 }
 
 Future<WorkspaceCoordinator> connect(
-    {String? offlineMarker, List<String>? credentials}) async {
+    {String? offlineMarker,
+    List<String>? credentials,
+    String fixture = "backend.tests.chat_fixture",
+    Map<String, String> extraEnvironment = const {}}) async {
   final p = await Process.start('python3', [
     '-m',
-    'backend.tests.chat_fixture'
+    fixture
   ], environment: {
+    "COLAB_NTFY_ENABLED": "0",
+    ...extraEnvironment,
     if (offlineMarker != null) 'CHAT_TEST_OFFLINE': offlineMarker
   });
   final errors = p.stderr.transform(utf8.decoder).join();

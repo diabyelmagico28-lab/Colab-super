@@ -485,3 +485,19 @@
 - PASS تحقق إعداد SDK وسياسة scanner: 3 اختبارات جديدة؛ رفض حد قديم أو غامض أو Manifest متعارض. MobSFScan 1.2.0 على نسخة مصدر مؤقتة مشتقة من Gradle: exit=0، صفر ERROR/WARNING و9 INFO، لا إخفاء ولا تعطيل قواعد. ليس فحص Manifest المدمج أو APK.
 - PASS check_secrets / check_ci / contract --check / notebooks --check / test_notebooks (loopback ومحاكاة GPU).
 - لا يُعتبر هذا إعادة الحزمة الشاملة السابقة على الإصدار الجديد. لم يُنفذ بناء أو رفع أو نشر أو اختبار جهاز حقيقي، ولا CodeQL/Secret Scanning فعليان أو ntfy على خدمة خارجية. بقية الفجوات المؤجلة كما هي.
+
+
+## التحقق الشامل على 0d05f5e — 31 ديسمبر 2026
+- Flutter 205/205 وPython 214/214 (419 حالة من الحزمة الحالية) نجحت؛ 6 اختبارات مستقلة إضافية: 3 نجاح، 3 فشل. لا تخطٍ في الحزمة الأصلية.
+- FAIL: late native microphone start after timeout (OS mock، مكتبة Dart حقيقية)، وFAIL: ntfy explicitly invalid config silent، وFAIL: ntfy failed delivery 401 unavailable in authenticated diagnostics (HTTP/TLS loopback فعلي ومزود/مستقبل محاكاة).
+- PASS: flutter analyze، lockfile، check-secrets، check-ci، contract والدفتران وتكامل loopback، Gitleaks التاريخ والشجرة، MobSF source فقط (9 INFO)، pip-audit 9 deps. Bandit exit 1: أربع مؤشرات راجعها الفحص، لم يُثبت استغلال. DOM: exit 5، 0 اختبار بسبب Chromium غير المتاح.
+- git before/after 0d05f5e246c9b87a93d248958022b22404e73e4f، working tree clean، لا تغييرات في المصدر. تقرير بالأوامر والمخرجات والاختبارات المستقلة، رقعة كاملة وGit bundle موثق.
+- **المرحلة غير جاهزة**. لا بناء/رفع؛ الأجهزة الفعلية وCodeQL/Secret Scanning وntfy real وColab/Kaggle/GPU الحقيقي غير مختبرة.
+
+## إصلاح نتائج التحقق الشامل — 31 ديسمبر 2026
+- RED في 0d05f5e: فشل timeout/late native start، وفشل ntfy الصامت عند الإعداد غير الصالح وعند 401 (السجلات الأصلية محفوظة). الاختبارات الثلاثة نُقلت كاختبارات رجوع دائمة.
+- الآلية: Future الأصلي يظل محجوزًا بعد timeout، وإلغاء جديد عند اكتمال بدء قديم؛ يمنع تداخل بداية جديدة مع عمليات بدء/إيقاف/إلغاء معلقة. مهلة الواجهة لا تُسقط حارس العملية. خطأ إعداد ntfy لا يوقف السيرفر؛ الحالة الآمنة والعدادات والمراجعة تظهر في API المصدق ونفس تدفق WebSocket/HTTP المستعمل حاليًا دون polling إضافي. تنبيه غير إجباري في الواجهة عند مشكلة حالية، وسجل الأخطاء السابقة في التشخيص.
+- PASS 17 اختبار صوت/جلسة مرحلة 8 في الجولة الأولى؛ 13 Python لخدمة الإشعارات/دفتر التشغيل. 28 حالة Flutter في دمج الصوت والواجهات والتكامل الجديد؛ ثم 56 Flutter و105 Python في النطاق المتأثر قبل حفظ الكوميت. لا تجمع الإعادات.
+- PASS اختبار TLS loopback حقيقي بجهاز استقبال محلي بديل، رفض 401 يظهر على Flutter عبر تدفق الأجهزة والشات يكتمل مرة واحدة. اختبار invalid_config وصل إلى التطبيق ونجح الشات. الاختبارات تتأكد من عدم كشف URL/topic/token في حالة الناشر، ورفض redirect، وأخطاء 403/429/503/timeout/network، والعدد المسقط عند امتلاء الطابور.
+- PASS check_secrets / check_ci / contract --check / notebooks --check / test_notebooks؛ الدفتران ينطلقان حتى مع ضبط ntfy غير صالح ويظهر التحذير وحالة API. GPU وOS والمزود وخدمة ntfy محاكاة؛ HTTP/TLS محلي فعلي.
+- لا فحص شامل جديد دون أمر مستقل، لا رفع أو بناء. اختبارات الأجهزة الحقيقية وntfy الحقيقي وCodeQL وغيرها من شروط الإطلاق لا تزال غير منفذة. أدلة التنفيذ النهائي على نفس الكوميت في Stage8-fix-evidence.txt.

@@ -38,6 +38,11 @@ async def check(base,token,expected=None):
         epoch=data['epoch']
         require(data['hostGroupId']==S['host'] and epoch and (expected is None or expected==epoch),'Host or epoch mismatch')
         live=detect()
+        notice=data.get('notices',{})
+        if notice.get('state')=='invalid_config':
+            print('إعداد ntfy غير صالح؛ الإشعارات الخارجية متوقفة. يمكن استخدام الشات دونها.')
+        elif notice.get('state') in ('delivery_failed','queue_full','unavailable'):
+            print('تعذّر إرسال إشعار ntfy؛ راجع تشخيص الإشعارات.')
         require(data['probeOk'] and {k for k in data['channels'] if k.startswith('gpu-')}=={'gpu-'+str(i) for i in live},'GPU set changed')
         for i,(uuid,name,total,free) in live.items():
             key=f'gpu-{i}'
@@ -82,8 +87,13 @@ def provider_env():
     return settings
 
 def notice_env():
-    if os.getenv('COLAB_NTFY_ENABLED')!='1':
+    flag=os.getenv('COLAB_NTFY_ENABLED','0')
+    if flag in ('0',''):
         return {}
+    if flag!='1':
+        # Preserve an explicit invalid setting as a safe typed status; do not
+        # turn on delivery or fail the unrelated chat server.
+        return {'COLAB_NTFY_ENABLED':'invalid'}
     key='COLAB_NTFY_TOKEN'
     value=os.getenv(key,'').strip()
     if not value:
@@ -95,10 +105,12 @@ def notice_env():
                 from kaggle_secrets import UserSecretsClient
                 value=UserSecretsClient().get_secret(key)
         except Exception:
-            raise RuntimeError('Missing platform secret COLAB_NTFY_TOKEN') from None
+            value=''
     url=os.getenv('COLAB_NTFY_URL','').strip()
-    require(isinstance(value,str) and value.strip() and url,'Missing notification configuration')
-    return dict(COLAB_NTFY_ENABLED='1',COLAB_NTFY_URL=url,COLAB_NTFY_TOKEN=value.strip())
+    # The publisher reports invalid_config without exposing any credentials.
+    # A missing/invalid optional sink must never prevent starting chat.
+    return dict(COLAB_NTFY_ENABLED='1',COLAB_NTFY_URL=url,
+                COLAB_NTFY_TOKEN=value.strip() if isinstance(value,str) else '')
 
 async def launch():
     source_check()

@@ -196,10 +196,12 @@ class DeviceStream {
       this.onExpired,
       this.onUnauthorized,
       this.onInventory,
+      this.onNotices,
       this.fingerprint})
       : cursor = StreamCursor(jobId: key, lastEventId: lastId);
 
   final void Function(Json, int)? onInventory;
+  final void Function(Object?, String)? onNotices;
   final String? fingerprint;
   final void Function()? onExpired, onUnauthorized;
   final SessionApi api;
@@ -263,6 +265,9 @@ class DeviceStream {
     publish(state, mode);
     epoch = nextEpoch;
     cursor = next.advance(next.lastEventId, mode: mode);
+    // Only after a valid core packet; the optional diagnostic payload is
+    // independent of cursor progression and hardware inventory revision.
+    onNotices?.call(data['notices'], nextEpoch);
   }
 
   Future<void> run() async {

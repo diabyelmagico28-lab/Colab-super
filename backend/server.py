@@ -146,7 +146,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
             ordered = json.dumps(cards, separators=(",", ":"))
             proof["gpuProof"] = contract.sign(f"inventory|{nonce}|{challenge}|{contract.scope}|{ordered}")
         return reply(**contract.info, probeOk=pool.probe_ok, capabilities=["snapshots","poll","ws","claims"],
-                     channels=channels, **proof)
+                     channels=channels, notices=notices.snapshot(), **proof)
 
     async def events(request):
         key = request.match_info["key"]
@@ -163,6 +163,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
         def snapshot(reset=False):
             packet = dict(epoch=pool.epoch, **channel.read(cursor, reset))
             if key in pool.channels:
+                packet["notices"] = notices.snapshot()
                 packet["revision"] = pool.inventory_revision
                 packet["inventory"] = {f"gpu-{i}": card["uuid"] for i, card in pool.cards.items()}
             return packet

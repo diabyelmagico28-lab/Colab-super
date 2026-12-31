@@ -81,7 +81,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
               activeGpuCount: _c.gpuPool.onlineGpuNodes.length,
               onToggleTheme: _c.toggleTheme,
               onOpenModule: _openModuleById,
-              onOpenNotices: () => showTaskNotices(context, _c.taskNotices),
+              onOpenNotices: () =>
+                  showTaskNotices(context, _c.taskNotices, coordinator: _c),
               onOpenDiagnostics: () => showDiagnostics(context, _c),
             );
           },
@@ -125,6 +126,10 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                               child: const Text('حفظ الآن')),
                         ]),
                 ),
+                RemoteNoticeWarning(
+                    statuses: _c.sessions.remoteNotices,
+                    open: () => showTaskNotices(context, _c.taskNotices,
+                        coordinator: _c)),
                 Expanded(
                   child: IndexedStack(
                     index: _c.currentTab,

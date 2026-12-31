@@ -28,3 +28,18 @@ class NotebookProviders(unittest.TestCase):
             os.environ["COLAB_PROVIDERS"] = "unsupported"
             with self.assertRaises(RuntimeError):
                 ns["provider_env"]()
+
+    def test_invalid_optional_notices_do_not_block_launcher(self):
+        src=Path("tools/notebooks/run.py.txt").read_text()
+        ns={"os":os,"PLATFORM":"Colab"}
+        exec(compile(src.split("async def launch()")[0],"<launcher>","exec"),ns)
+        with patch.dict(os.environ,{},clear=True):
+            self.assertEqual(ns["notice_env"](),{})
+            os.environ["COLAB_NTFY_ENABLED"]="typo"
+            self.assertEqual(ns["notice_env"](),{"COLAB_NTFY_ENABLED":"invalid"})
+            os.environ["COLAB_NTFY_ENABLED"]="1"
+            os.environ["COLAB_NTFY_URL"]="https://notice.fixture.invalid/short"
+            with patch.dict("sys.modules",{"google.colab":None}):
+                config=ns["notice_env"]()
+            self.assertEqual(config["COLAB_NTFY_TOKEN"],"")
+            self.assertEqual(config["COLAB_NTFY_ENABLED"],"1")
