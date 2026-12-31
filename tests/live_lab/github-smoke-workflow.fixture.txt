@@ -1,0 +1,11 @@
+name: Isolated live lab smoke
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo isolated-live-lab-ok

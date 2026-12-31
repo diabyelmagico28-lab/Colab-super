@@ -1,0 +1,106 @@
+"""Opt-in synthetic repair lab. No user project or untrusted test code is executed."""
+import asyncio
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+# Run as python tests/live_lab/self_healing_lab.py from repository root.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from backend.isolated_repair import (HARNESS, SandboxRunner, _process, _module,
+                                     repair_snapshot)
+
+INITIAL = {
+    "rates.py": "def charge(units):\n    return units * 2\n",
+    "invoice.py": "from rates import charge\n\ndef invoice(units):\n    return charge(units) - 3\n",
+    "tests/test_invoice.py": "import unittest\nfrom invoice import invoice\nclass Bills(unittest.TestCase):\n"
+        "    def test_small(self):\n        self.assertEqual(invoice(2), 9)\n"
+        "    def test_large(self):\n        self.assertEqual(invoice(5), 18)\n",
+}
+FIRST = {"rates.py": "def charge(units):\n    return units * 3\n"}
+SECOND = {**FIRST, "invoice.py": "from rates import charge\n\ndef invoice(units):\n    return charge(units) + 3\n"}
+BAD = {"rates.py": "def charge(units):\n    return units * 5\n"}
+SOURCES = ["rates.py", "invoice.py"]
+TESTS = ["tests/test_invoice.py"]
+
+class AuthoredFixtureRunner:
+    """Only exact, locally-authored fixture variants may execute without bwrap.
+
+    This alternative lives exclusively in live_lab, not production. No model or
+    input can supply executable content. The production sandbox gate is tested
+    separately and must fail closed on unavailable isolation.
+    """
+    def __init__(self):
+        self.roots = []
+        self.allowed = [INITIAL, {**INITIAL, **FIRST}, {**INITIAL, **SECOND}, {**INITIAL, **BAD}]
+    async def run(self, root, tests):
+        files = {str(p.relative_to(root)): p.read_text() for p in root.rglob("*.py")}
+        if files not in self.allowed or tests != TESTS:
+            raise AssertionError("fixture not authorized")
+        self.roots.append(root.parent)
+        harness = root.parent / "runner.py"
+        harness.write_text(HARNESS)
+        return await _process([sys.executable, "-I", "-S", "-B", str(harness), str(root),
+                               *map(_module, tests)], root, 8)
+
+async def run():
+    with tempfile.TemporaryDirectory(prefix="super-heal-lab-") as tmp:
+        lab = Path(tmp)
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(lab), *args],
+                env={"PATH": os.defpath, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull},
+                stderr=subprocess.DEVNULL)
+        git("init", "-q")
+        for name, text in INITIAL.items():
+            p = lab / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+        git("add", *INITIAL)
+        before = git("write-tree")
+        status = git("status", "--porcelain")
+        runner = AuthoredFixtureRunner()
+        values = iter([FIRST, SECOND])
+        async def propose(*_):
+            return next(values)
+        answer = await repair_snapshot(INITIAL, SOURCES, TESTS, propose, runner=runner)
+        assert answer["status"] == "review" and len(answer["diff"]) == 2
+        assert answer["baseline"]["failures"] == 2
+        assert answer["attempts"][-1]["result"]["failures"] == 0
+        assert all(not p.exists() for p in runner.roots)
+        print("PASSED authored fixture: 2 failing tests -> 2 passing; 2 files / 2 attempts; temp copies removed")
+
+        failing = AuthoredFixtureRunner()
+        async def bad(*_):
+            return BAD
+        rollback = await repair_snapshot(INITIAL, SOURCES, TESTS, bad, runner=failing)
+        assert rollback["reason"] == "repeated_patch" and rollback["diff"] == {}
+        assert all(not p.exists() for p in failing.roots)
+        print("PASSED repeated bad patch: no diff returned; temporary copies removed")
+
+        async def huge(*_):
+            return {"rates.py": "def charge(units):\n    return units\n" + "# filler\n"*151}
+        oversized = await repair_snapshot(INITIAL, SOURCES, TESTS, huge, runner=runner)
+        assert oversized["reason"] == "patch_limit" and not oversized["diff"]
+        assert all(not p.exists() for p in runner.roots)
+        assert git("write-tree") == before and git("status", "--porcelain") == status
+        assert all((lab/p).read_text() == text for p, text in INITIAL.items())
+        print("PASSED oversized patch rejected; synthetic Git tree/status/files unchanged")
+
+        values = iter([FIRST, SECOND])
+        sandbox = await repair_snapshot(INITIAL, SOURCES, TESTS, propose, runner=SandboxRunner())
+        if sandbox["status"] == "review":
+            print("PASSED actual Linux system sandbox: synthetic repair verified")
+        elif sandbox["reason"] in ("sandbox_unavailable", "runner_unavailable"):
+            print(f"SKIPPED actual Linux system sandbox: {sandbox['reason']}; production execution remains unavailable")
+        else:
+            raise AssertionError(f"sandbox fixture failed: {sandbox['reason']}")
+        print("SKIPPED local-model proposal: no configured/verified local provider in this lab")
+    assert not lab.exists()
+    print("PASSED independent synthetic repository removed")
+
+if __name__ == "__main__":
+    if os.getenv("RUN_LIVE_TESTS") != "1":
+        print("SKIPPED self-healing live lab: RUN_LIVE_TESTS is not 1")
+    else:
+        asyncio.run(run())
