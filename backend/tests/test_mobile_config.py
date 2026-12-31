@@ -19,7 +19,7 @@ class MobileConfig(unittest.TestCase):
             self.assertEqual(permissions.count('android.permission.INTERNET'),1)
             self.assertEqual(node.find('application').get('{'+ANDROID+'}allowBackup'),'false')
             self.assertEqual(node.find('application').get('{'+ANDROID+'}usesCleartextTraffic'),'false')
-            self.assertIn('minSdk = maxOf(flutter.minSdkVersion, 24)',(root/'android/app/build.gradle.kts').read_text())
+            self.assertIn('minSdk = 29',(root/'android/app/build.gradle.kts').read_text())
     def test_clean_generated_ios_has_permissions_and_bridge(self):
         with TemporaryDirectory() as tmp:
             root=Path(tmp); runner=root/'ios/Runner'; runner.mkdir(parents=True)

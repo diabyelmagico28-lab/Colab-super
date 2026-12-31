@@ -9,62 +9,204 @@ abstract interface class VoiceCapture {
   Future<void> cancel();
 }
 
+/// A single recognition attempt. Keep accepting words until the recognizer
+/// reports done, not merely that the microphone stopped.
+class _CaptureRun {
+  _CaptureRun(this.text, this.finished, this.failed);
+  final ValueChanged<String> text;
+  final VoidCallback finished, failed;
+  final started = Completer<bool>();
+  final settled = Completer<void>();
+  bool acceptsEvents = false, hasFinalResult = false;
+  Timer? finalTimer, safetyTimer;
+
+  void release() {
+    finalTimer?.cancel();
+    safetyTimer?.cancel();
+    if (!started.isCompleted) started.complete(false);
+    if (!settled.isCompleted) settled.complete();
+  }
+}
+
 /// One OS recognizer, activated only from an explicit user action.
 class SystemVoiceCapture implements VoiceCapture {
-  SystemVoiceCapture._();
+  SystemVoiceCapture._() : _speech = stt.SpeechToText();
+  @visibleForTesting
+  SystemVoiceCapture.testing(this._speech);
   static final instance = SystemVoiceCapture._();
-  final _speech = stt.SpeechToText();
-  VoidCallback? _finished, _failed;
-  int _generation = 0;
-  bool _acceptStatus = false;
+  final stt.SpeechToText _speech;
+  _CaptureRun? _run;
+  Future<void>? _cancelPending;
+  bool _starting = false;
+  static const _finalWait = Duration(seconds: 3);
+  static const _startWait = Duration(seconds: 3);
+
+  bool _active(_CaptureRun run) => identical(_run, run);
+
+  void _settle(_CaptureRun run, {bool failed = false}) {
+    if (!_active(run)) return;
+    _run = null;
+    run.release();
+    if (failed) {
+      run.failed();
+    } else {
+      run.finished();
+    }
+  }
+
+  // Serialize cancellation with new attempts. In particular, a late cancel
+  // from a closed dialog must not stop a newly opened recognizer.
+  Future<void> _cancelNative() {
+    final previous = _cancelPending;
+    late final Future<void> pending;
+    pending = (() async {
+      if (previous != null) await previous;
+      try {
+        await _speech.cancel().timeout(const Duration(seconds: 3));
+      } catch (_) {
+        // A missing native channel must not crash the dialog.
+      }
+    })()
+        .whenComplete(() {
+      if (identical(_cancelPending, pending)) _cancelPending = null;
+    });
+    _cancelPending = pending;
+    return pending;
+  }
+
+  void _finalizing(_CaptureRun run) {
+    if (!_active(run)) return;
+    run.finalTimer ??= Timer(_finalWait, () {
+      if (!_active(run)) return;
+      // The OS omitted its final callback. Preserve the last partial draft,
+      // make the failure visible, and release the microphone.
+      unawaited(_cancelNative());
+      _settle(run, failed: !run.hasFinalResult);
+    });
+  }
+
+  void _status(String status) {
+    final run = _run;
+    if (run == null || !run.acceptsEvents) return;
+    if (status == stt.SpeechToText.listeningStatus) {
+      if (!run.started.isCompleted) run.started.complete(true);
+    } else if (status == stt.SpeechToText.notListeningStatus) {
+      // A final recognition result may still arrive after this event.
+      _finalizing(run);
+    } else if (status == stt.SpeechToText.doneStatus) {
+      _settle(run);
+    }
+  }
 
   @override
   Future<bool> start(String locale, ValueChanged<String> text,
       VoidCallback finished, VoidCallback failed) async {
-    final generation = ++_generation;
-    _acceptStatus = false;
-    _finished = finished;
-    _failed = failed;
-    final available = await _speech.initialize(
-      onStatus: (status) {
-        if (_acceptStatus && (status == 'done' || status == 'notListening'))
-          _finished?.call();
-      },
-      onError: (_) {
-        if (_acceptStatus) _failed?.call();
-      },
-    );
-    if (!available || generation != _generation) return false;
-    final locales = await _speech.locales();
-    final normalized = locale.replaceAll('_', '-').toLowerCase();
-    final matches = locales.where(
-        (l) => l.localeId.replaceAll('_', '-').toLowerCase() == normalized);
-    if (matches.isEmpty || generation != _generation) return false;
-    _acceptStatus = true;
-    await _speech.listen(
-      onResult: (result) {
-        if (generation == _generation) text(result.recognizedWords);
-      },
-      listenOptions: stt.SpeechListenOptions(
-        localeId: matches.first.localeId,
-        listenFor: const Duration(seconds: 25),
-        pauseFor: const Duration(seconds: 4),
-        partialResults: true,
-        cancelOnError: true,
-        listenMode: stt.ListenMode.dictation,
-      ),
-    );
-    return generation == _generation;
+    if (_run != null || _starting) return false;
+    final run = _run = _CaptureRun(text, finished, failed);
+    _starting = true;
+    try {
+      final cancelling = _cancelPending;
+      if (cancelling != null) await cancelling;
+      if (!_active(run)) return false;
+      final available = await _speech
+          .initialize(
+            onStatus: _status,
+            onError: (_) {
+              final active = _run;
+              if (active != null && active.acceptsEvents) {
+                unawaited(_cancelNative());
+                _settle(active, failed: true);
+              }
+            },
+          )
+          .timeout(const Duration(seconds: 15));
+      if (!available || !_active(run)) return false;
+      final locales =
+          await _speech.locales().timeout(const Duration(seconds: 5));
+      final normalized = locale.replaceAll('_', '-').toLowerCase();
+      final matches = locales.where(
+          (l) => l.localeId.replaceAll('_', '-').toLowerCase() == normalized);
+      if (matches.isEmpty || !_active(run)) return false;
+      run.acceptsEvents = true;
+      await _speech
+          .listen(
+            onResult: (result) {
+              if (_active(run)) {
+                if (!run.started.isCompleted) run.started.complete(true);
+                run.hasFinalResult = run.hasFinalResult || result.finalResult;
+                run.text(result.recognizedWords);
+              }
+            },
+            listenOptions: stt.SpeechListenOptions(
+              localeId: matches.first.localeId,
+              listenFor: const Duration(seconds: 25),
+              pauseFor: const Duration(seconds: 4),
+              partialResults: true,
+              cancelOnError: false, // the adapter owns cancellation
+              listenMode: stt.ListenMode.dictation,
+            ),
+          )
+          .timeout(const Duration(seconds: 5));
+      // An OS listen call may finish after its dialog was dismissed.
+      // No new attempt can start while _starting is true.
+      if (!_active(run)) {
+        await _cancelNative();
+        return run.started.future;
+      }
+      // The library's listen() returns void even if the native method
+      // returned false. Wait for actual listening or recognition evidence.
+      final started =
+          await run.started.future.timeout(_startWait, onTimeout: () => false);
+      if (!started && _active(run)) {
+        unawaited(_cancelNative());
+        _settle(run, failed: true);
+      }
+      if (started && _active(run)) {
+        run.safetyTimer = Timer(const Duration(seconds: 30), () {
+          if (!_active(run)) return;
+          unawaited(_cancelNative());
+          _settle(run, failed: true);
+        });
+      }
+      return started;
+    } catch (_) {
+      if (_active(run)) {
+        unawaited(_cancelNative());
+        _settle(run, failed: true);
+      }
+      return false;
+    } finally {
+      _starting = false;
+      if (_active(run) && !run.acceptsEvents) {
+        _run = null;
+        run.release();
+      }
+    }
   }
 
   @override
-  Future<void> stop() => _speech.stop();
+  Future<void> stop() async {
+    final run = _run;
+    if (run == null) return;
+    _finalizing(run);
+    try {
+      await _speech.stop().timeout(_finalWait);
+    } catch (_) {
+      if (_active(run)) {
+        unawaited(_cancelNative());
+        _settle(run, failed: true);
+      }
+    }
+    // Native stop only finishes listening, not result delivery.
+    await run.settled.future;
+  }
+
   @override
   Future<void> cancel() async {
-    _generation++;
-    _acceptStatus = false;
-    _finished = _failed = null;
-    await _speech.cancel();
+    final run = _run;
+    _run = null;
+    run?.release();
+    await _cancelNative();
   }
 }
 
@@ -128,7 +270,10 @@ class _VoiceInputDialogState extends State<VoiceInputDialog>
     });
     try {
       final ok = await widget.capture.start(_locale, (value) {
-        if (mounted && generation == _generation && (_busy || _listening)) {
+        if (mounted &&
+            generation == _generation &&
+            !_ended &&
+            (_busy || _listening)) {
           _text.text = value;
         }
       }, () => _end(generation), () => _end(generation, failed: true));
@@ -199,10 +344,13 @@ class _VoiceInputDialogState extends State<VoiceInputDialog>
           const Text(
               'يستخدم محرك الجهاز، وقد يحتاج الإنترنت. راجع النص قبل إرساله. لا يبدأ تسجيل تلقائي.'),
           DropdownButton<String>(
+            isExpanded: true,
             value: _locale,
             items: [
               for (final e in speechLocales.entries)
-                DropdownMenuItem(value: e.key, child: Text(e.value))
+                DropdownMenuItem(
+                    value: e.key,
+                    child: Text(e.value, overflow: TextOverflow.ellipsis))
             ],
             onChanged: _busy || _listening
                 ? null

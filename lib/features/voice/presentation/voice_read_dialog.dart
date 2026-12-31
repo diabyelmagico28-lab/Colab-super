@@ -114,12 +114,16 @@ class _VoiceReadDialogState extends State<VoiceReadDialog>
   @override
   Widget build(BuildContext context) => AlertDialog(
         title: const Text('سماع الرد'),
+        scrollable: true,
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           DropdownButton<String>(
+              isExpanded: true,
               value: _locale,
               items: [
                 for (final e in speechLocales.entries)
-                  DropdownMenuItem(value: e.key, child: Text(e.value))
+                  DropdownMenuItem(
+                      value: e.key,
+                      child: Text(e.value, overflow: TextOverflow.ellipsis))
               ],
               onChanged: _playing ? null : (v) => setState(() => _locale = v!)),
           if (_notice != null) Text(_notice!),

@@ -26,5 +26,9 @@ assert "flutter build apk --release" in android and "sha256sum -c" in android
 security = Path(".github/workflows/security-review.yml").read_text()
 assert "on: workflow_dispatch" in security and "push:" not in security
 assert "GITLEAKS_ENABLE_COMMENTS: 'false'" in security
-assert "mobsfscan native android/app/src/main" in security
+assert "python -m tools.security_scan" in security
+assert "test/voice_capture_regression_test.dart" in android
+assert "test/stage8_layout_regression_test.dart" in android
+from tools.security_scan import sdk_policy
+assert sdk_policy(Path("android/app/build.gradle.kts")) == (29, 36)
 assert "languages: python" in security

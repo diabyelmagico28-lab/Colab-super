@@ -21,8 +21,8 @@ from .github_result import track, download, WORKFLOW
 TRUSTED = "4a1c13b7965424c2aa2c1ac60e84bc680e71251ae3d4e1f9b7e717225f5f1e5f"
 TRUSTED_WORKFLOWS = {
     WORKFLOW: {TRUSTED, "1b36a72cebc57cffd0c208e6960a2753cedc90d8e566ab185e468b918e5870a8"},
-    ".github/workflows/build-apk.yml": {"292dba55a8fe8b2734a6dfc8dd0ea65d243d5aa512f813be30eff8e527e1537c"},
-    ".github/workflows/security-review.yml": {"513cdab8ef16e69a149449d7de454762f8da79baa5a6077b08d342b7e36f6fcc"},
+    ".github/workflows/build-apk.yml": {"170a6f0a7a8ba7fc253920efc3c86d96671229cc4004694eb4d0eb75938d7a9f"},
+    ".github/workflows/security-review.yml": {"66a863c7b8dfe9cc0069be948859e3c41807e7d3da6dc8400798666384f0fe3c"},
 }
 
 

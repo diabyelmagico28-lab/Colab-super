@@ -5,6 +5,7 @@ import re
 import shutil
 from pathlib import Path
 from xml.etree import ElementTree as ET
+from tools.security_scan import sdk_policy
 
 ANDROID = "http://schemas.android.com/apk/res/android"
 ET.register_namespace("android", ANDROID)
@@ -12,6 +13,8 @@ ET.register_namespace("android", ANDROID)
 
 def android(root: Path):
     project = root / "android/app"
+    gradle = project / "build.gradle.kts"
+    sdk_policy(gradle)
     manifest = project / "src/main/AndroidManifest.xml"
     tree = ET.parse(manifest)
     node = tree.getroot()
@@ -34,15 +37,11 @@ def android(root: Path):
             ET.SubElement(ET.SubElement(queries, "intent"), "action", {key: action})
     ET.indent(tree)
     tree.write(manifest, encoding="utf-8", xml_declaration=True)
-    gradle = project / "build.gradle.kts"
     source = gradle.read_text()
     match = re.search(r'namespace\s*=\s*"(com\.colabsuper\.[\w.]+)"', source)
     if not match:
         raise ValueError("unexpected Android namespace")
     namespace = match.group(1)
-    # The encrypted store and audio plugins require a modern Android API.
-    source = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = maxOf(flutter.minSdkVersion, 24)", source)
-    gradle.write_text(source)
     path = project / "src/main/kotlin" / Path(*namespace.split(".")) / "MainActivity.kt"
     if not path.is_file():
         raise ValueError("missing generated Kotlin activity")

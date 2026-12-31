@@ -8,6 +8,7 @@ Future<void> showTaskNotices(BuildContext context, TaskNotices notices) =>
         context: context,
         builder: (context) => AlertDialog(
               title: const Text('إشعارات المهام'),
+              scrollable: true,
               content: ListenableBuilder(
                   listenable:
                       Listenable.merge([notices.enabled, notices.error]),

@@ -20,6 +20,7 @@ dependencies:
 
 dev_dependencies:
   leak_tracker_flutter_testing: 3.0.10
+  speech_to_text_platform_interface: 2.5.0
   flutter_test:
     sdk: flutter
 

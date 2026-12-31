@@ -33,7 +33,7 @@ jobs:
           python3 -m tools.configure_mobile android
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze --no-pub
-      - run: flutter test --no-pub test/stage8_test.dart
+      - run: flutter test --no-pub test/stage8_test.dart test/voice_capture_regression_test.dart test/stage8_layout_regression_test.dart
       - name: Build installable test APK (debug signing, not distribution)
         run: flutter build apk --release
       - name: Record artifact source and digest
