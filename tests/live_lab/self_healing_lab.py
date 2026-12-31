@@ -18,6 +18,11 @@ INITIAL = {
         "    def test_small(self):\n        self.assertEqual(invoice(2), 9)\n"
         "    def test_large(self):\n        self.assertEqual(invoice(5), 18)\n",
 }
+HOLDOUT = {"tests/test_independent_invoice.py": "import unittest\nfrom invoice import invoice\nclass IndependentBills(unittest.TestCase):\n"
+        "    def test_unseen(self):\n        self.assertEqual(invoice(3), 12)\n"
+        "    def test_zero(self):\n        self.assertEqual(invoice(0), 3)\n"}
+VERIFICATION = list(HOLDOUT)
+ALL_FILES = {**INITIAL, **HOLDOUT}
 FIRST = {"rates.py": "def charge(units):\n    return units * 3\n"}
 SECOND = {**FIRST, "invoice.py": "from rates import charge\n\ndef invoice(units):\n    return charge(units) + 3\n"}
 BAD = {"rates.py": "def charge(units):\n    return units * 5\n"}
@@ -33,10 +38,13 @@ class AuthoredFixtureRunner:
     """
     def __init__(self):
         self.roots = []
-        self.allowed = [INITIAL, {**INITIAL, **FIRST}, {**INITIAL, **SECOND}, {**INITIAL, **BAD}]
+        self.selected = [INITIAL, {**INITIAL, **FIRST}, {**INITIAL, **SECOND}, {**INITIAL, **BAD}]
+        hidden = {p: INITIAL[p] for p in SOURCES} | HOLDOUT
+        self.independent = [hidden, {**hidden, **SECOND}]
     async def run(self, root, tests):
         files = {str(p.relative_to(root)): p.read_text() for p in root.rglob("*.py")}
-        if files not in self.allowed or tests != TESTS:
+        if not ((tests == TESTS and files in self.selected) or
+                (tests == VERIFICATION and files in self.independent)):
             raise AssertionError("fixture not authorized")
         self.roots.append(root.parent)
         harness = root.parent / "runner.py"
@@ -52,43 +60,48 @@ async def run():
                 env={"PATH": os.defpath, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull},
                 stderr=subprocess.DEVNULL)
         git("init", "-q")
-        for name, text in INITIAL.items():
+        for name, text in ALL_FILES.items():
             p = lab / name
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text)
-        git("add", *INITIAL)
+        git("add", *ALL_FILES)
         before = git("write-tree")
         status = git("status", "--porcelain")
         runner = AuthoredFixtureRunner()
         values = iter([FIRST, SECOND])
-        async def propose(*_):
+        async def propose(sources, tests, diagnosis):
+            assert tests == {p: INITIAL[p] for p in TESTS}
+            assert all(p not in str(diagnosis) for p in VERIFICATION)
             return next(values)
-        answer = await repair_snapshot(INITIAL, SOURCES, TESTS, propose, runner=runner)
+        answer = await repair_snapshot(ALL_FILES, SOURCES, TESTS, propose, runner=runner, verification_tests=VERIFICATION)
         assert answer["status"] == "review" and len(answer["diff"]) == 2
         assert answer["baseline"]["failures"] == 2
         assert answer["attempts"][-1]["result"]["failures"] == 0
+        assert answer["independentlyVerified"] is True
+        assert answer["verificationBaseline"]["failures"] == 2
+        assert answer["attempts"][-1]["verification"]["failures"] == 0
         assert all(not p.exists() for p in runner.roots)
-        print("PASSED authored fixture: 2 failing tests -> 2 passing; 2 files / 2 attempts; temp copies removed")
+        print("PASSED authored fixture: 2 targeted + 2 independent failing tests -> 4 passing; 2 files / 2 attempts; temp copies removed")
 
         failing = AuthoredFixtureRunner()
         async def bad(*_):
             return BAD
-        rollback = await repair_snapshot(INITIAL, SOURCES, TESTS, bad, runner=failing)
+        rollback = await repair_snapshot(ALL_FILES, SOURCES, TESTS, bad, runner=failing, verification_tests=VERIFICATION)
         assert rollback["reason"] == "repeated_patch" and rollback["diff"] == {}
         assert all(not p.exists() for p in failing.roots)
         print("PASSED repeated bad patch: no diff returned; temporary copies removed")
 
         async def huge(*_):
             return {"rates.py": "def charge(units):\n    return units\n" + "# filler\n"*151}
-        oversized = await repair_snapshot(INITIAL, SOURCES, TESTS, huge, runner=runner)
+        oversized = await repair_snapshot(ALL_FILES, SOURCES, TESTS, huge, runner=runner, verification_tests=VERIFICATION)
         assert oversized["reason"] == "patch_limit" and not oversized["diff"]
         assert all(not p.exists() for p in runner.roots)
         assert git("write-tree") == before and git("status", "--porcelain") == status
-        assert all((lab/p).read_text() == text for p, text in INITIAL.items())
+        assert all((lab/p).read_text() == text for p, text in ALL_FILES.items())
         print("PASSED oversized patch rejected; synthetic Git tree/status/files unchanged")
 
         values = iter([FIRST, SECOND])
-        sandbox = await repair_snapshot(INITIAL, SOURCES, TESTS, propose, runner=SandboxRunner())
+        sandbox = await repair_snapshot(ALL_FILES, SOURCES, TESTS, propose, runner=SandboxRunner(), verification_tests=VERIFICATION)
         if sandbox["status"] == "review":
             print("PASSED actual Linux system sandbox: synthetic repair verified")
         elif sandbox["reason"] in ("sandbox_unavailable", "runner_unavailable"):

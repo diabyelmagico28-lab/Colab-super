@@ -23,6 +23,7 @@ class _FactoryPanelState extends State<FactoryPanel> {
       job = TextEditingController(),
       sources = TextEditingController(),
       tests = TextEditingController(),
+      verificationTests = TextEditingController(),
       repairReport = TextEditingController();
   String? host, notice;
   Object? target;
@@ -49,7 +50,7 @@ class _FactoryPanelState extends State<FactoryPanel> {
 
   @override
   void dispose() {
-    for (final c in [name, repo, job, sources, tests, repairReport]) {
+    for (final c in [name, repo, job, sources, tests, verificationTests, repairReport]) {
       c.dispose();
     }
     super.dispose();
@@ -112,7 +113,10 @@ class _FactoryPanelState extends State<FactoryPanel> {
           'invalid_patch', 'empty_or_deleted_file', 'invalid_syntax', 'unsafe_patch',
           'assertion_changes', 'test_specific_patch', 'patch_limit', 'unsafe_content',
           'repeated_patch', 'attempt_limit', 'proposal_timeout', 'proposal_unavailable',
-          'invalid_model_response', 'deadline', 'tests_failed'
+          'invalid_model_response', 'deadline', 'tests_failed',
+          'independent_verification_required', 'independent_baseline_invalid',
+          'independent_test_set_changed', 'independent_verification_failed',
+          'independent_duplicate_tests'
         }.contains(value) ? value.toString() : 'blocked';
         final baseline = r['baseline'];
         final rows = List<Json>.from(r['attempts'] as List);
@@ -124,13 +128,14 @@ class _FactoryPanelState extends State<FactoryPanel> {
             'محاولة ${row["attempt"] is int ? row["attempt"] : "؟"}: ${row["reason"] == null ? "تم التحقق" : reason(row["reason"])}',
         ];
         if (r['status'] == 'review') {
+          if (r['independentlyVerified'] != true) throw const FormatException();
           repairDiff = Map<String, String>.from(r['diff'] as Map);
           if (repairDiff.isEmpty || repairDiff.length > 5 ||
               repairDiff.keys.any((p) => !(fields['sources'] as List).contains(p)) ||
               repairDiff.values.fold<int>(0, (sum, p) => sum + p.length) > 150000) {
             throw const FormatException();
           }
-          summary.add('اقتراح اجتاز الاختبارات المحددة في العزل. راجع الفرق يدويًا؛ لم يُطبَّق أو يُرفع.');
+          summary.add('اقتراح اجتاز الاختبارات المحددة والتحقق المستقل في العزل. راجع الفرق يدويًا؛ لم يُطبَّق أو يُرفع.');
         } else {
           if ((r['diff'] as Map).isNotEmpty) throw const FormatException();
           final reportId = r['reportId'];
@@ -243,11 +248,13 @@ class _FactoryPanelState extends State<FactoryPanel> {
         if (widget.c.agentConfig.executionMode ==
             AgentExecutionMode.executeWithApproval) ...[
           field(sources, 'ملفات Python المحددة (افصل بفاصلة؛ الحد 5)'),
-          field(tests, 'اختبارات unittest المحددة (افصل بفاصلة؛ الحد 12)'),
+          field(tests, 'اختبارات unittest الموجهة (افصل بفاصلة)'),
+          field(verificationTests, 'اختبارات مستقلة مخفية عن مولّد الإصلاح (الحد الإجمالي 12)'),
           OutlinedButton(
               onPressed: busy ? null : () => run('complex', {
                 'sources': sources.text.split(',').map((p) => p.trim()).where((p) => p.isNotEmpty).toList(),
                 'tests': tests.text.split(',').map((p) => p.trim()).where((p) => p.isNotEmpty).toList(),
+                'verificationTests': verificationTests.text.split(',').map((p) => p.trim()).where((p) => p.isNotEmpty).toList(),
               }),
               child: const Text('إصلاح متعدد الملفات في عزل نظامي • معاينة فقط')),
           field(repairReport, 'معرّف تقرير التشخيص السابق'),

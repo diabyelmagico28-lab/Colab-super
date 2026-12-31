@@ -6,6 +6,7 @@ a candidate to AgentTasks/SQLite/Git. Arbitrary Python is not a security boundar
 production execution is allowed only inside a fail-closed Linux bubblewrap runner.
 """
 import ast
+from collections import Counter
 import asyncio
 import difflib
 import hashlib
@@ -44,13 +45,17 @@ def safe_path(path):
         return False
     return not re.search(r"(?i)(^|/)(secrets?|credentials?|tokens?|private_key)([./_]|$)", path)
 
-def validate_selection(sources, tests):
+def validate_selection(sources, tests, verification_tests=None):
+    independent = [] if verification_tests is None else verification_tests
+    if not isinstance(independent, list):
+        raise Blocked("invalid_selection")
     if (not isinstance(sources, list) or not isinstance(tests, list)
             or not 1 <= len(sources) <= MAX_FILES or not 1 <= len(tests) <= MAX_TESTS
-            or not all(safe_path(p) for p in sources + tests)
-            or len(set(sources + tests)) != len(sources + tests)
+            or len(tests) + len(independent) > MAX_TESTS
+            or not all(safe_path(p) for p in sources + tests + independent)
+            or len(set(sources + tests + independent)) != len(sources + tests + independent)
             or any(_test(p) for p in sources) or any(not _test(p) or
-                not Path(p).name.startswith("test_") for p in tests)):
+                not Path(p).name.startswith("test_") for p in tests + independent)):
         raise Blocked("invalid_selection")
 
 def checked_text(text):
@@ -76,6 +81,45 @@ def _risky(tree):
                   if (isinstance(n, ast.Name) and (n.id in names or n.id.startswith("__"))) or
                   (isinstance(n, ast.Attribute) and n.attr.startswith("__")))
 
+def _fixed_shapes(tree):
+    """Conservative syntax guard for newly introduced test-shaped data/branches.
+
+    Scope + multiplicity prevent moving old constants into newly edited functions.
+    Reject literal containers whose values can encode known outputs, or exact-input
+    branches (even with indirect returns). Arithmetic coefficients remain allowed.
+    Holdout verification is still essential; this cannot prove general correctness.
+    """
+    counts = Counter()
+    def fixed(node):
+        return isinstance(node, ast.Constant) or (
+            isinstance(node, (ast.Tuple, ast.List, ast.Set, ast.Dict, ast.UnaryOp)) and
+            all(isinstance(n, (ast.Constant, ast.Tuple, ast.List, ast.Set, ast.Dict,
+                               ast.UnaryOp, ast.Load, ast.USub, ast.UAdd))
+                for n in ast.walk(node)))
+    def visit(node, scope=()):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            scope += (node.name,)
+        shape = None
+        if isinstance(node, (ast.Dict, ast.List, ast.Tuple, ast.Set)) and fixed(node):
+            shape = node
+        elif isinstance(node, ast.Return) and node.value is not None and fixed(node.value):
+            shape = node
+        elif isinstance(node, ast.Compare):
+            operands = [node.left, *node.comparators]
+            if any(isinstance(op, (ast.Eq, ast.NotEq, ast.In, ast.NotIn, ast.Is, ast.IsNot))
+                   for op in node.ops) and any(fixed(x) for x in operands):
+                shape = node
+        elif isinstance(node, ast.match_case) and any(isinstance(n, (ast.MatchValue, ast.MatchSingleton))
+                                                     for n in ast.walk(node.pattern)):
+            shape = node.pattern
+        if shape is not None:
+            counts[scope, ast.dump(shape, include_attributes=False)] += 1
+        for child in ast.iter_child_nodes(node):
+            visit(child, scope)
+    visit(tree)
+    return counts
+
+
 def candidate_diff(original, changes, editable):
     if not isinstance(changes, dict) or not changes or not set(changes) <= set(editable):
         raise Blocked("invalid_patch")
@@ -98,13 +142,7 @@ def candidate_diff(original, changes, editable):
         after_asserts = [ast.dump(n) for n in ast.walk(new) if isinstance(n, ast.Assert)]
         if before_asserts != after_asserts:
             raise Blocked("assertion_changes")
-        # Reject replacing a calculated return with a newly hardcoded value.
-        # A preview is still subject to independent human review: these
-        # syntactic checks cannot prove arbitrary Python semantics.
-        old_constants = {ast.dump(n.value, include_attributes=False) for n in ast.walk(old)
-                         if isinstance(n, ast.Return) and isinstance(n.value, ast.Constant)}
-        if any(isinstance(n, ast.Return) and isinstance(n.value, ast.Constant) and
-               ast.dump(n.value, include_attributes=False) not in old_constants for n in ast.walk(new)):
+        if _fixed_shapes(new) - _fixed_shapes(old):
             raise Blocked("test_specific_patch")
         added_names = {n.id for n in ast.walk(new) if isinstance(n, ast.Name)} - {
             n.id for n in ast.walk(old) if isinstance(n, ast.Name)}
@@ -254,30 +292,58 @@ def _validated_result(data, paths):
                 fingerprint=hashlib.sha256(json.dumps(sorted(data["names"])).encode()).hexdigest(),
                 locations=locations)
 
-def _summary(result):
-    return {k: v for k, v in result.items() if k != "fingerprint"}
+def _summary(result, *, independent=False):
+    return {k: v for k, v in result.items()
+            if k != "fingerprint" and (not independent or k != "locations")}
 
-async def repair_snapshot(files, sources, tests, propose, *, runner=None, max_attempts=3):
+async def repair_snapshot(files, sources, tests, propose, *, runner=None, max_attempts=3, verification_tests=None):
     """Return a report and candidate diff only; all temporary files are deleted."""
     report = dict(status="blocked", attempts=[], baseline=None, reason=None, diff={})
     try:
-        validate_selection(sources, tests)
-        if not isinstance(files, dict) or set(files) != set(sources + tests) or type(max_attempts) is not int or not 1 <= max_attempts <= 3:
+        # Legacy injected fixture runners may exercise the selected-test-only
+        # helper. Production always requires a separate holdout set, even for
+        # older wire clients. No production caller can supply a runner.
+        independent = [] if verification_tests is None else verification_tests
+        validate_selection(sources, tests, independent)
+        if not independent and (runner is None or verification_tests is not None):
+            raise Blocked("independent_verification_required")
+        if not isinstance(files, dict) or set(files) != set(sources + tests + independent) or type(max_attempts) is not int or not 1 <= max_attempts <= 3:
             raise Blocked("invalid_selection")
         if sum(len(checked_text(v).encode()) for v in files.values()) > MAX_TOTAL:
             raise Blocked("snapshot_limit")
+        if independent and set(files[p] for p in tests) & set(files[p] for p in independent):
+            raise Blocked("independent_duplicate_tests")
         runner = runner or SandboxRunner()
         with tempfile.TemporaryDirectory(prefix="super-isolated-repair-") as tmp:
             root = Path(tmp)
             baseline = root / "baseline"
             baseline.mkdir()
-            _materialize(baseline, files)
-            initial = _validated_result(await runner.run(baseline, tests), files)
+            selected_files = {p: files[p] for p in sources + tests}
+            _materialize(baseline, selected_files)
+            initial = _validated_result(await runner.run(baseline, tests), selected_files)
             report["baseline"] = _summary(initial)
             # An import/setup failure, skipped or expected-failure baseline is
             # not proof of a reproducible behavioral bug in the selected test.
             if not (initial["failures"] or initial["errors"]) or initial["loaderErrors"] or initial["skipped"] or initial["expected"] or initial["unexpected"]:
                 raise Blocked("baseline_not_reproduced")
+            # Explicit test injection of a real runner can exercise the old
+            # sandbox availability probe, but can never reach the model without
+            # independent verification.
+            if not independent and isinstance(runner, SandboxRunner):
+                raise Blocked("independent_verification_required")
+            holdout_initial = None
+            if independent:
+                # A different directory and process: generator context and
+                # selected-test execution never contain verification files.
+                verification_files = {p: files[p] for p in sources + independent}
+                holdout = root / "independent-baseline"
+                holdout.mkdir()
+                _materialize(holdout, verification_files)
+                holdout_initial = _validated_result(
+                    await runner.run(holdout, independent), verification_files)
+                report["verificationBaseline"] = _summary(holdout_initial, independent=True)
+                if any(holdout_initial[k] for k in ("loaderErrors", "skipped", "expected", "unexpected")):
+                    raise Blocked("independent_baseline_invalid")
             prior = set()
             state = initial
             for attempt in range(1, max_attempts + 1):
@@ -294,13 +360,28 @@ async def repair_snapshot(files, sources, tests, propose, *, runner=None, max_at
                     # pass through the proposal or patch mechanism.
                     trial = root / f"trial-{attempt}"
                     trial.mkdir()
-                    _materialize(trial, {**files, **changes})
-                    state = _validated_result(await runner.run(trial, tests), files)
+                    _materialize(trial, {**selected_files, **changes})
+                    state = _validated_result(await runner.run(trial, tests), selected_files)
                     row.update(result=_summary(state), changedLines=lines)
                     if state["fingerprint"] != initial["fingerprint"]:
                         raise Blocked("test_set_changed")
                     if not any(state[k] for k in ("failures","errors","skipped","unexpected","expected","loaderErrors")):
-                        report.update(status="review", reason=None, diff=diffs)
+                        if holdout_initial is not None:
+                            holdout = root / f"independent-trial-{attempt}"
+                            holdout.mkdir()
+                            _materialize(holdout, {**verification_files, **changes})
+                            independent_result = _validated_result(
+                                await runner.run(holdout, independent), verification_files)
+                            row["verification"] = _summary(independent_result, independent=True)
+                            if independent_result["fingerprint"] != holdout_initial["fingerprint"]:
+                                raise Blocked("independent_test_set_changed")
+                            if any(independent_result[k] for k in ("failures", "errors", "skipped",
+                                                                "unexpected", "expected", "loaderErrors")):
+                                # Do not reveal holdout outcomes to the generator
+                                # by allowing another attempt; rollback now.
+                                raise Blocked("independent_verification_failed")
+                        report.update(status="review", reason=None, diff=diffs,
+                                      independentlyVerified=holdout_initial is not None)
                         return report
                     row["reason"] = "tests_failed"
                 except Blocked as exc:

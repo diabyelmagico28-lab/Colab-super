@@ -127,8 +127,10 @@ class Factory:
 
     async def complex(self, d, client):
         """Explicit local multi-file test-driven proposal, never applied."""
-        if set(d) != {"op", "project", "epoch", "sources", "tests"}:
+        required = {"op", "project", "epoch", "sources", "tests"}
+        if not required <= set(d) or set(d) - required - {"verificationTests"}:
             raise web.HTTPForbidden()
+        verification_tests = d.get("verificationTests", [])
         a = self.a
         if os.getenv("COLAB_AGENT_COMPLEX_REPAIR") != "1" or a.mode != "write":
             raise web.HTTPForbidden()
@@ -136,7 +138,7 @@ class Factory:
             attempts = int(os.getenv("COLAB_AGENT_REPAIR_ATTEMPTS", "3"))
             if not 1 <= attempts <= 3:
                 raise ValueError()
-            validate_selection(d["sources"], d["tests"])
+            validate_selection(d["sources"], d["tests"], verification_tests)
         except (Blocked, ValueError):
             raise web.HTTPBadRequest() from None
         meta = dict(project=d["project"], epoch=d["epoch"], commit=a.review.commit, branch=a.review.branch)
@@ -147,7 +149,7 @@ class Factory:
                 async with asyncio.timeout(29):
                     await a.pin(d)
                     snapshot = {}
-                    for path in d["sources"] + d["tests"]:
+                    for path in d["sources"] + d["tests"] + verification_tests:
                         text, revision = await a._scoped_source(path, d["epoch"])
                         if text is None or revision:
                             raise web.HTTPConflict()
@@ -166,7 +168,7 @@ class Factory:
                             raise Blocked("proposal_unavailable") from None
 
                     report = await repair_snapshot(snapshot, d["sources"], d["tests"],
-                                                   proposal, max_attempts=attempts)
+                                                   proposal, max_attempts=attempts, verification_tests=verification_tests)
                     await a.pin(d)
                     if a.mode != "write":
                         raise web.HTTPForbidden()
@@ -183,7 +185,8 @@ class Factory:
             return dict(**meta, **report)
         # The engine returns only typed counts, bounded pinned locations and
         # enumerated reason codes on failure; never persist a diff or source.
-        data = {k: report[k] for k in ("status", "reason", "baseline", "attempts")}
+        data = {k: report[k] for k in ("status", "reason", "baseline", "attempts", "verificationBaseline")
+                if k in report}
         encoded = json.dumps(data, ensure_ascii=True)
         if len(encoded.encode()) > 16000:
             raise web.HTTPRequestEntityTooLarge(max_size=16000, actual_size=len(encoded.encode()))
