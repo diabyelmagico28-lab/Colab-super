@@ -39,7 +39,7 @@ class _TeamProjectsState extends State<TeamProjects> {
   TeamStore get store => widget.store;
   List<TeamView> teams = [];
   bool busy = false;
-  String? error;
+  String? error, savedSource;
   @override
   void initState() {
     super.initState();
@@ -51,6 +51,7 @@ class _TeamProjectsState extends State<TeamProjects> {
     setState(() {
       busy = true;
       error = null;
+      savedSource = null;
     });
     try {
       if (change != null) await change();
@@ -183,6 +184,18 @@ class _TeamProjectsState extends State<TeamProjects> {
     if (mounted && (done == true || issue != null)) await _refresh();
   }
 
+  Future<void> _export(TeamView team, TeamSource source) async {
+    if (busy) return;
+    await _refresh(() async {
+      final root = await getApplicationDocumentsDirectory();
+      if (!mounted) return;
+      final file = await store.exportSource(team, source.sha256, root);
+      if (mounted) {
+        savedSource = 'حُفظت نسخة المصدر في ملفات مستخدم ${store.profile.number}: ${file.uri.pathSegments.last}';
+      }
+    });
+  }
+
   Widget _card(TeamView t) => Card(
       child: Padding(
           padding: const EdgeInsets.all(14),
@@ -213,6 +226,22 @@ class _TeamProjectsState extends State<TeamProjects> {
                           children: [SelectableText(e.text)])
                   ])
               ],
+              if (t.sources.isNotEmpty)
+                ExpansionTile(
+                  title: const Text('ملفات مصدر مشتركة ZIP'),
+                  children: [
+                    for (final source in t.sources)
+                      ListTile(
+                        title: Text(source.name),
+                        subtitle: Text('مستخدم ${source.author} · ${source.size} بايت'),
+                        trailing: IconButton(
+                          tooltip: 'حفظ نسخة المصدر',
+                          onPressed: () => _export(t, source),
+                          icon: const Icon(Icons.download_outlined),
+                        ),
+                      ),
+                  ],
+                ),
               FilledButton.tonal(
                   onPressed: () => _edit(t),
                   child: const Text('تحرير المسودة')),
@@ -252,13 +281,14 @@ class _TeamProjectsState extends State<TeamProjects> {
                 absorbing: busy,
                 child: ListView(padding: const EdgeInsets.all(16), children: [
                   const Text(
-                      'تعاون على نفس الهاتف. المسودات اللي تحفظها هنا بس هي اللي بتتشارك. المحادثات والحسابات وحصص التشغيل تفضل خاصة.'),
+                      'تعاون على نفس الهاتف. المسودات ونسخ المصدر اللي تختار تشاركها فقط هي المتاحة للأعضاء. المحادثات والحسابات وحصص التشغيل تفضل خاصة.'),
                   FilledButton.icon(
                       onPressed: _create,
                       icon: const Icon(Icons.group_add),
                       label: const Text('مشروع مشترك جديد')),
                   if (busy) const LinearProgressIndicator(),
                   if (error != null) Text(error!),
+                  if (savedSource != null) Text(savedSource!),
                   for (final t in teams)
                     if (widget.kind == null || t.kind == widget.kind) _card(t),
                 ]))),

@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:colab_super/core/storage/team_store.dart';
 import 'package:colab_super/core/storage/phone_profile.dart';
 import 'package:colab_super/features/projects/presentation/team_projects.dart';
@@ -64,6 +66,55 @@ void main() {
     await expectLater(one.list(), throwsFormatException);
     expect(await file.readAsString(), 'broken');
   });
+  test('real source archive is shared only by accepted members, persists and verifies', () async {
+    final bytes = base64Decode('UEsDBBQAAAAIAG2YIV57pELTEQAAAA8AAAANAAAAbGliL21haW4uZGFydCvLz0xRyE3MzNPQVKiu5QIAUEsBAhQDFAAAAAgAbZghXnukQtMRAAAADwAAAA0AAAAAAAAAAAAAAIABAAAAAGxpYi9tYWluLmRhcnRQSwUGAAAAAAEAAQA7AAAAPAAAAAAA');
+    final hash = sha256.convert(bytes).toString();
+    final owner = store(PhoneProfile.one);
+    await owner.create('Source', TeamKind.app, PhoneProfile.values.toSet());
+    final initial = (await owner.list()).single;
+    await owner.publishSource(initial, 'my_app.zip', bytes, hash);
+    final ownerAfter = (await owner.list()).single;
+    final ownerFile = await owner.exportSource(ownerAfter, hash, Directory('${dir.path}/documents'));
+    expect(ownerFile.path, isNot(contains('/profiles/')));
+    expect(await ownerFile.readAsBytes(), bytes);
+    await expectLater(owner.readSource(initial, hash), throwsA(isA<TeamConflict>()));
+    for (final p in PhoneProfile.values.skip(1)) {
+      final member = store(p);
+      final invited = (await member.list()).single;
+      expect(invited.sources, isEmpty);
+      await expectLater(member.readSource(invited, hash), throwsA(isA<TeamConflict>()));
+      await member.respond(invited, true);
+      final joined = (await store(p).list()).single;
+      expect(joined.sources.single.sha256, hash);
+      expect(await member.readSource(joined, hash), bytes);
+      final f = await member.exportSource(joined, hash, Directory('${dir.path}/documents'));
+      expect(f.path, contains('/profiles/${p.number}/shared-sources/'));
+      expect(await f.readAsBytes(), bytes);
+    }
+    final before = (await owner.list()).single;
+    await expectLater(owner.publishSource(before, 'my_app.zip', bytes, hash),
+        throwsA(isA<TeamConflict>()));
+    expect(() => owner.publishSource(before, '../private.zip', bytes, hash),
+        throwsFormatException);
+    expect(() => owner.publishSource(before, 'my_app.zip', bytes, '0' * 64),
+        throwsFormatException);
+    expect(() => owner.publishSource(before, 'my_app.zip',
+        List<int>.filled(64001, 0), hash), throwsFormatException);
+    expect(() => owner.publishSource(before, 'my_app.zip',
+        [1, 2, 3, 4], hash), throwsFormatException);
+    final stale = (await store(PhoneProfile.two).list()).single;
+    await owner.membership(before, PhoneProfile.two, false);
+    final removed = store(PhoneProfile.two);
+    await expectLater(removed.readSource(stale, hash), throwsA(isA<TeamConflict>()));
+    expect(await removed.list(), isEmpty);
+    final latest = (await owner.list()).single;
+    final file = File('${dir.path}/teams-v1.json');
+    final rows = jsonDecode(await file.readAsString()) as List;
+    rows.single['sources'].single['data'] = base64Encode([80, 75, 3, 4, 0]);
+    await file.writeAsString(jsonEncode(rows));
+    await expectLater(owner.readSource(latest, hash), throwsFormatException);
+  });
+
   testWidgets(
       'phone creates a video invitation and accepts it from profile two',
       (t) async {

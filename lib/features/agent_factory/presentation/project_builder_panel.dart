@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import '../../../core/storage/team_store.dart';
 import '../../../core/runtime/runtime_sessions.dart';
 import '../../../core/runtime/session_transport.dart';
 import 'project_verifier_panel.dart';
@@ -10,7 +12,8 @@ import 'project_verifier_panel.dart';
 /// Explicit approval to generate a source snapshot, not to run/publish/build it.
 class ProjectBuilderPanel extends StatefulWidget {
   const ProjectBuilderPanel(this.sessions, this.host, this.project, this.plan,
-      {super.key});
+      {super.key, this.teamDirectory});
+  final Future<Directory> Function()? teamDirectory;
   final RuntimeSessions sessions;
   final String host, project;
   final Json plan;
@@ -72,7 +75,7 @@ class _ProjectBuilderPanelState extends State<ProjectBuilderPanel> {
     super.dispose();
   }
 
-  Future<void> request(String op, {String? key}) async {
+  Future<void> request(String op, {String? key, bool share = false}) async {
     if (!active() || busy) return;
     final connection = widget.sessions.lookup(widget.host)!;
     final selected = key ?? id;
@@ -124,6 +127,45 @@ class _ProjectBuilderPanelState extends State<ProjectBuilderPanel> {
             bytes.length != r['size'] ||
             sha256.convert(bytes).toString() != r['sha256'])
           throw const FormatException();
+        if (share) {
+          final root = await (widget.teamDirectory?.call() ??
+              getApplicationSupportDirectory());
+          if (!active() || g != generation) return;
+          final store = TeamStore(root, widget.sessions.owner);
+          final teams = (await store.list()).where((team) =>
+              team.kind == TeamKind.app && !team.invited &&
+              team.members.contains(store.profile.number)).toList();
+          if (!active() || g != generation) return;
+          if (teams.isEmpty) {
+            notice = 'أنشئ أو اقبل مشروع فريق للتطبيق أولًا.';
+            return;
+          }
+          final selectedTeam = await showDialog<TeamView>(
+              context: context,
+              builder: (c) => AlertDialog(
+                title: const Text('مشاركة ملفات المصدر ZIP'),
+                scrollable: true,
+                content: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Text('شارك نسخة المصدر فقط بعد مراجعتها. لا تشارك بيانات خاصة أو مفاتيح. الأعضاء يستطيعون حفظ نسخة مستقلة.'),
+                  for (final team in teams)
+                    ListTile(
+                      title: Text(team.name),
+                      subtitle: Text('الأعضاء: ${team.members.join("، ")}'),
+                      onTap: () => Navigator.pop(c, team),
+                    ),
+                ]),
+                actions: [TextButton(
+                    onPressed: () => Navigator.pop(c),
+                    child: const Text('إلغاء'))],
+              ));
+          if (!active() || g != generation || selectedTeam == null) return;
+          await store.publishSource(selectedTeam, '${name.text.trim()}.zip',
+              bytes, r['sha256'] as String);
+          if (active() && g == generation) {
+            notice = 'تم حفظ نسخة المصدر للفريق المحدد. لم تُرفع إلى الإنترنت.';
+          }
+          return;
+        }
         final dir = await widget.sessions.owner.documents();
         if (!active() || g != generation) return;
         final temp = await dir.createTemp('verified-source-');
@@ -260,6 +302,11 @@ class _ProjectBuilderPanelState extends State<ProjectBuilderPanel> {
                   FilledButton(
                       onPressed: busy ? null : () => request('artifact'),
                       child: const Text('حفظ ملفات المصدر ZIP')),
+                  OutlinedButton(
+                      onPressed: busy
+                          ? null
+                          : () => request('artifact', share: true),
+                      child: const Text('مشاركة مصدر ZIP مع فريق')),
                 ],
               ],
               if (notice != null) Text(notice!),

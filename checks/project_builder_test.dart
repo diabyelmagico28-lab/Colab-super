@@ -1,3 +1,7 @@
+import 'dart:io';
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
+import 'package:colab_super/core/storage/team_store.dart';
 import 'package:colab_super/core/storage/phone_profile.dart';
 import 'package:colab_super/core/runtime/runtime_sessions.dart';
 import 'package:colab_super/core/runtime/session_transport.dart';
@@ -18,6 +22,7 @@ class _Sessions extends Fake implements RuntimeSessions {
 class _Api extends Fake implements SessionApi {
   final calls = <Json>[];
   bool forged = false;
+  final archive = base64Decode('UEsDBBQAAAAIAImYIV57pELTEQAAAA8AAAANAAAAbGliL21haW4uZGFydCvLz0xRyE3MzNPQVKiu5QIAUEsBAhQDFAAAAAgAiZghXnukQtMRAAAADwAAAA0AAAAAAAAAAAAAAIABAAAAAGxpYi9tYWluLmRhcnRQSwUGAAAAAAEAAQA7AAAAPAAAAAAA');
   @override
   Future<Json> request(String path,
       {Map<String, String>? query, Json? body}) async {
@@ -36,8 +41,9 @@ class _Api extends Fake implements SessionApi {
       'verified': false,
       'built': forged,
       'published': false,
-      'size': 100,
-      'sha256': 'b' * 64,
+      'size': archive.length,
+      'sha256': sha256.convert(archive).toString(),
+      if (d['op'] == 'artifact') 'bytes': base64Encode(archive),
       'files': {
         'pubspec.yaml': 'a' * 64,
         'lib/main.dart': 'a' * 64,
@@ -90,5 +96,43 @@ void main() {
     await t.tap(find.text('توليد المصدر'));
     await t.pumpAndSettle();
     expect(s.api.calls.length, 1);
+  });
+  testWidgets('share verified source archive only after explicit team selection', (t) async {
+    final s = _Sessions();
+    final root = Directory.systemTemp.createTempSync('team-builder');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final store = TeamStore(root, PhoneProfile.one);
+    final member = TeamStore(root, PhoneProfile.two);
+    await t.runAsync(() async {
+      await store.create('Source Team', TeamKind.app, {PhoneProfile.two});
+      await member.respond((await member.list()).single, true);
+    });
+    await t.pumpWidget(MaterialApp(home: ProjectBuilderPanel(s, 'lab', 'P', plan,
+        teamDirectory: () async => root)));
+    await t.pumpAndSettle();
+    await t.tap(find.text('بدء التوليد'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('توليد المصدر'));
+    await t.pumpAndSettle();
+    Future<void> pumpIoUntil(Finder target) async {
+      for (var i = 0; i < 50; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await t.pump(const Duration(milliseconds: 50));
+        if (target.evaluate().isNotEmpty) return;
+      }
+      fail('expected visible UI');
+    }
+    await t.ensureVisible(find.text('مشاركة مصدر ZIP مع فريق'));
+    await t.tap(find.text('مشاركة مصدر ZIP مع فريق'));
+    await pumpIoUntil(find.text('Source Team'));
+    final before = await t.runAsync(() => member.list());
+    expect(before!.single.sources, isEmpty);
+    await t.tap(find.text('Source Team'));
+    await pumpIoUntil(find.textContaining('تم حفظ نسخة المصدر للفريق'));
+    final after = await t.runAsync(() async {
+      final view = (await member.list()).single;
+      return member.readSource(view, view.sources.single.sha256);
+    });
+    expect(after, s.api.archive);
   });
 }
