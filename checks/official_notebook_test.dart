@@ -37,6 +37,95 @@ void main() {
     }
   });
 
+  test(
+    'Colab preflight reads tier before eligibility and refuses redirects',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final requests = <String>[];
+      var mode = 'normal';
+      server.listen((request) async {
+        requests.add(request.uri.path);
+        expect(request.method, 'GET');
+        expect(request.uri.hasQuery, isFalse);
+        expect(
+          request.headers.value('authorization'),
+          'Bearer synthetic-colab-fixture',
+        );
+        final response = request.response;
+        response.headers.contentType = ContentType.json;
+        if (request.uri.path == '/v1beta/subscription') {
+          if (mode == 'auth') {
+            response.statusCode = 401;
+          } else if (mode == 'redirect') {
+            response.statusCode = 302;
+            response.headers.set('location', '/never-follow');
+          } else {
+            response.write(
+              jsonEncode({
+                'name': 'subscription',
+                'tier': mode == 'unknown'
+                    ? 'SUBSCRIPTION_TIER_UNSPECIFIED'
+                    : 'SUBSCRIPTION_TIER_FREE',
+              }),
+            );
+          }
+        } else if (request.uri.path == '/v1beta/runtimespecs') {
+          response.write(
+            jsonEncode({
+              'runtimeSpecs': [
+                {
+                  'eligible': true,
+                  'key': {
+                    'variant': 'VARIANT_CPU',
+                    'accelerator': 'NONE',
+                    'shape': 'SHAPE_STANDARD',
+                  },
+                },
+                {
+                  'eligible': false,
+                  'key': {
+                    'variant': 'VARIANT_GPU',
+                    'accelerator': 'T4',
+                    'shape': 'SHAPE_STANDARD',
+                  },
+                },
+              ],
+            }),
+          );
+        } else {
+          fail('Unexpected path');
+        }
+        await response.close();
+      });
+      final api = ColabOfficialApi.localLab(
+        Uri.parse('http://127.0.0.1:${server.port}/'),
+        'synthetic-colab-fixture',
+      );
+      addTearDown(api.close);
+      final access = await api.preflight();
+      expect(access.tier, 'SUBSCRIPTION_TIER_FREE');
+      expect(access.eligible.single['variant'], 'VARIANT_CPU');
+      expect(requests, ['/v1beta/subscription', '/v1beta/runtimespecs']);
+      for (final scenario in ['auth', 'unknown', 'redirect']) {
+        mode = scenario;
+        requests.clear();
+        await expectLater(
+          api.preflight(),
+          throwsA(isA<NotebookTransportError>()),
+        );
+        expect(requests, ['/v1beta/subscription']);
+      }
+      expect(
+        () => ColabOfficialApi.localLab(
+          Uri.parse('http://192.168.1.2:8888/'),
+          'synthetic-colab-fixture',
+        ),
+        throwsA(isA<NotebookTransportError>()),
+      );
+    },
+  );
+
   test('lab constructor rejects any non-loopback endpoint', () {
     expect(
         () => OfficialNotebookKernel.localLab(

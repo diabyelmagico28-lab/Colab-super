@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../core/runtime/official_notebook.dart';
 
@@ -19,7 +20,7 @@ class _OfficialJupyterDialogState extends State<OfficialJupyterDialog> {
   String _status = 'لم يتم الاتصال بعد.';
   bool _busy = false;
 
-  Future<void> _connect() async {
+  Future<void> _connect({bool fromClipboard = false}) async {
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -30,7 +31,10 @@ class _OfficialJupyterDialogState extends State<OfficialJupyterDialog> {
     _api?.close();
     _api = null;
     try {
-      final link = _link.text;
+      final link = fromClipboard
+          ? (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? ''
+          : _link.text;
+      if (!mounted) return;
       _link.clear();
       final api = OfficialNotebookKernel.kaggle(link);
       _api = api;
@@ -49,6 +53,16 @@ class _OfficialJupyterDialogState extends State<OfficialJupyterDialog> {
       }
       _api?.close();
       _api = null;
+    } on PlatformException {
+      if (mounted) {
+        setState(
+          () => _status = 'تعذر استيراد الرابط. اسمح باللصق أو أدخله يدويًا.',
+        );
+      }
+    } on MissingPluginException {
+      if (mounted) {
+        setState(() => _status = 'اللصق غير متاح هنا. أدخل الرابط يدويًا.');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -103,7 +117,14 @@ class _OfficialJupyterDialogState extends State<OfficialJupyterDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text(
-                'افتح نسختك بحسابك في Kaggle واختر Accelerator = None (CPU فقط). شغّل خلية حسابية لبدء الجلسة. من Run ← Kaggle Jupyter Server انسخ VS Code Compatible URL الخاص بالجلسة. لا ترسله لأحد. لا يُخزّن الرابط في التطبيق.'),
+                'افتح نسختك بحسابك في Kaggle واختر Accelerator = None (CPU فقط). شغّل خلية حسابية لبدء الجلسة. من Run ← Kaggle Jupyter Server استخدم Copy بجوار VS Code Compatible URL، ثم عُد هنا واضغط استيراد وربط. تحقق أنه رابط حسابك الحالي؛ لا ترسله لأحد. لا يُخزّن الرابط في التطبيق.'),
+            FilledButton.icon(
+              icon: const Icon(Icons.content_paste),
+              onPressed: _busy || _api != null
+                  ? null
+                  : () => _connect(fromClipboard: true),
+              label: const Text('استيراد الرابط المنسوخ وربطه'),
+            ),
             TextField(
               controller: _link,
               enabled: !_busy && _api == null,

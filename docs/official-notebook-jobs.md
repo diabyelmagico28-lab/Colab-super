@@ -37,3 +37,53 @@ Local tests use a fake RPC and secure vault. A real account token, private
 notebook, GPU quota, device secure storage, and official-site login are required
 for a live test. No live job is created by the test suite. Wire compatibility
 and actual mobile installation remain unverified until that test succeeds.
+
+## Official editor handoff (Phase 9 follow-up)
+
+* Kaggle documents external Jupyter notebook editors and its own Open in
+  Colab integration. It does not document a third-party mobile callback
+  that transfers the private VS Code URL. Use the official Copy button,
+  return to Colab Super, then tap "استيراد الرابط المنسوخ وربطه". Only that
+  explicit tap reads the OS clipboard; the strict Kaggle URL allowlist
+  is unchanged. No background clipboard monitoring, no extracting provider
+  credentials from DOM or cookies, and no persistence of the link.
+  The link is scoped to the user who created it; check the current account
+  before importing. This is a two-gesture fallback, **not** automatic
+  provider handoff or an authenticated GPU backend.
+* Colab official read-only preflight uses GET /v1beta/subscription before
+  GET /v1beta/runtimespecs, requests no allocation, and distinguishes
+  eligibility from availability. A registered native OAuth client and real
+  account consent still need to supply the short-lived scoped token.
+  No pasted token UI or write scope is introduced. Unknown tier,
+  authorization failure, non-200 responses, and redirects fail closed.
+* Official docs: https://www.kaggle.com/docs/notebooks ;
+  https://developers.google.com/colab/api/reference/rest/v1beta/TopLevel/getSubscription ;
+  https://developers.google.com/colab/api/reference/rest/v1beta/runtimespecs/list ;
+  https://developers.google.com/identity/sign-in/ios/start-integrating .
+  Listing assigned runtimes itself requires the separate full Colab OAuth
+  scope: https://developers.google.com/colab/api/reference/rest/v1beta/runtimes/list .
+  OAuth test-user token expiry must not affect other phone profiles.
+* Live registration attempt on 2027-01-01: Google Cloud credentials
+  console returned HTTP 403 in the available browser. No OAuth client was
+  created and no runtime was allocated. Real provider handoff and iPhone
+  clipboard/system consent still require a live pilot; no GPU inference
+  or live Colab account eligibility is claimed here.
+
+### Compatibility with the previous ColabDeck flow
+
+Read-only comparison with the prior public build at
+`377f1b938a754dffc4f95b81baa92d2cea445fad` (ColabDeck-Build-Lab):
+the previous launcher started cloudflared with a localhost origin, returned
+a temporary HTTPS URL, displayed an app link/QR, and monitored the tunnel
+independently of the server. The current SelfHosted_QuickConnect notebook
+already implements the same Run → temporary HTTPS → app link/QR experience
+for a host owned by the user where inbound tunneling is permitted, with
+pinned binary digest, signed backend identity and one-time grants instead
+of copying long-lived credentials into a deep link.
+
+This comparison does not justify removing the managed-runtime guard:
+Google's free managed Colab limitations prohibit bypassing the notebook UI
+and remote control; see https://research.google.com/colaboratory/faq.html.
+The provider's supported external Jupyter transport is the safe Kaggle
+route. The full automatic managed-runtime handoff remains unverified; the
+owner-operated tunnel is not advertised as a substitute for free Colab.

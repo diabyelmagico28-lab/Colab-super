@@ -67,20 +67,72 @@ Future<Object?> _jsonGet(
 /// supply a short-lived scoped token. No pasted Google credentials, allocation,
 /// billing, automatic retries, or runtime writes here.
 class ColabOfficialApi {
-  ColabOfficialApi(this._accessToken) {
+  ColabOfficialApi(String accessToken)
+    : this._(accessToken, Uri.https('colaboratory.googleapis.com', '/'));
+
+  ColabOfficialApi._(this._accessToken, this._base) {
     if (!RegExp(r'^[A-Za-z0-9._~-]{16,4096}$').hasMatch(_accessToken)) {
+      _http.close(force: true);
       throw const NotebookTransportError('auth');
     }
   }
+
+  /// Local read-only protocol fixture; never available to a release build.
+  factory ColabOfficialApi.localLab(Uri base, String token) {
+    if (const bool.fromEnvironment('dart.vm.product') ||
+        base.scheme != 'http' ||
+        base.host != '127.0.0.1' ||
+        !base.hasPort ||
+        base.userInfo.isNotEmpty ||
+        base.hasQuery ||
+        base.hasFragment ||
+        base.path != '/') {
+      throw const NotebookTransportError('invalid_lab');
+    }
+    return ColabOfficialApi._(token, base);
+  }
+
   final String _accessToken;
+  final Uri _base;
   final _http = _client();
   static const scope = 'https://www.googleapis.com/auth/colaboratory.readonly';
+
+  /// Read account tier without allocating a runtime. Unknown tier fails closed.
+  Future<String> subscriptionTier() async {
+    try {
+      final value = await _jsonGet(
+        _http,
+        _base.resolve('v1beta/subscription'),
+        {'Authorization': 'Bearer $_accessToken'},
+      ).timeout(const Duration(seconds: 20));
+      if (value is! Map ||
+          value['name'] != 'subscription' ||
+          !const {
+            'SUBSCRIPTION_TIER_FREE',
+            'SUBSCRIPTION_TIER_PRO',
+            'SUBSCRIPTION_TIER_PRO_PLUS',
+          }.contains(value['tier'])) {
+        throw const NotebookTransportError('protocol');
+      }
+      return value['tier'] as String;
+    } on TimeoutException {
+      close();
+      throw const NotebookTransportError('timeout');
+    }
+  }
+
+  /// Eligibility is not availability or authorization to allocate compute.
+  Future<({String tier, List<Map<String, dynamic>> eligible})>
+  preflight() async {
+    final tier = await subscriptionTier();
+    return (tier: tier, eligible: await eligibleSpecs());
+  }
 
   Future<List<Map<String, dynamic>>> eligibleSpecs() async {
     try {
       final value = await _jsonGet(
         _http,
-        Uri.https('colaboratory.googleapis.com', '/v1beta/runtimespecs'),
+        _base.resolve('v1beta/runtimespecs'),
         {'Authorization': 'Bearer $_accessToken'},
       ).timeout(const Duration(seconds: 20));
       if (value is! Map || value['runtimeSpecs'] is! List) {
