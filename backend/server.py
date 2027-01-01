@@ -17,6 +17,7 @@ from .factory import Factory
 from .browser_agent import decide
 from .remote_reader import RemoteReader
 from .contract import Contract, API
+from .notebook_pairing import NotebookGrants
 from .chat_jobs import ChatJobs
 from .task_notices import TaskPublisher
 from .hub_api import Manager, configured, search_public
@@ -32,6 +33,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
     pool = Pool(host)
     reader = RemoteReader(pool)
     contract = Contract(host,token,pool.epoch)
+    notebook_grants = NotebookGrants(token,contract)
     providers = Provider.configured() if providers is None else providers
     engine = configured(pool)
     if engine:
@@ -73,6 +75,8 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
             if not re.fullmatch("[0-9a-f]{32}",nonce):
                 raise web.HTTPBadRequest()
             return reply(**contract.hello(nonce), challenge=issue(nonce))
+        if request.path == "/v1/notebook/pair/redeem" and request.method == "POST":
+            return await handler(request)
         if not secrets.compare_digest(supplied,contract.bearer):
             if not secrets.compare_digest(supplied, ("Bearer " + token).encode()):
                 raise web.HTTPUnauthorized()
@@ -128,6 +132,26 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
 
     def reply(**data):
         return web.json_response(data, headers={"Cache-Control": "no-store"})
+
+    async def notebook_issue(request):
+        # Even compatibility mode cannot issue a grant with a raw legacy bearer.
+        if not secrets.compare_digest(request.headers.get("Authorization", "").encode(),contract.bearer):
+            raise web.HTTPForbidden()
+        try:
+            data=await request.json()
+        except (ValueError,TypeError):
+            raise web.HTTPBadRequest() from None
+        return reply(**notebook_grants.issue(data))
+
+    async def notebook_redeem(request):
+        try:
+            data=await request.json()
+        except (ValueError,TypeError):
+            raise web.HTTPBadRequest() from None
+        return reply(**notebook_grants.redeem(data))
+
+    app.router.add_post("/v1/notebook/pair/issue", notebook_issue)
+    app.router.add_post("/v1/notebook/pair/redeem", notebook_redeem)
 
     async def inventory(request):
         # Keep offline channels for existing observers, not new inventory proofs.

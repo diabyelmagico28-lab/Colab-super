@@ -17,3 +17,11 @@ targetRules = ["generic-api-key"]
 paths = ['^notebooks/(Colab|Kaggle)Super_Launcher\.ipynb$']
 regexTarget = "secret"
 regexes = ['''^01c9df6b2d33092874ced8d0655b6266845db3ffa3d961c0d15982cef50a2ee4$''', '''^1805700240f93a809efecda10640619a5e482ea5736d735f1ae6f7851eb40f04$''', '''^b5af8b73c60bf0cc87c67dae2e17072a7431aa1139b538c1aa52f8e722578cd2$''']
+
+[[allowlists]]
+description = "Exact verified SHA256 of hub_api.py in portable offline notebook manifests"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['^notebooks/(Colab|Kaggle)Super_Offline\.ipynb$']
+regexTarget = "secret"
+regexes = ['''^1805700240f93a809efecda10640619a5e482ea5736d735f1ae6f7851eb40f04$''']

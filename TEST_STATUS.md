@@ -622,3 +622,23 @@
   9.1 actual planning regression, are recorded separately. No claim that source
   calls or apps have been executed: these are verified planning outputs only.
 - Scope-guard immutable notebook snapshot 5a381228c04cb044e7013fed3af5372e41a23591 matches local source tree 8b3771c7fc2138a13d7fb3b50b07f43677dcfda3, local source aec0d4778c19533a7d4009aa63e9d72db3ff6fff. Native URL revision pairs and exact test literal updated, conditions unchanged.
+
+## Phase 9.2A — one-tap notebook pairing and lightweight launchers
+- Compared exact old ColabDeck notebook sizes 56,847 / 56,964 bytes, and
+  current embedded Colab Super baseline 211,587 / 211,673 bytes. New thin
+  launchers are 30,777 / 30,864 bytes (~85.4% smaller than that baseline).
+  Content-addressed compressed artifact 142,278 bytes is fetched once and
+  verified before execution; offline verified embedded launchers remain.
+  Page size reduction is not a claim of faster hosted GPU provisioning.
+- Targeted Flutter 12/12 (including actual loopback HTTPS one-use redemption,
+  signed connection, cold and warm link handling); Python grants / native
+  configuration / display 13/13. Four notebook fixtures pass with actual
+  local HTTP/WebSocket and signed one-use grant issuance/redeem/replay;
+  GitHub download and GPU inventory in those fixtures are simulated.
+  A test fixture variable shadowing failure was corrected without relaxing
+  checks. Thin local startup ~0.44s; warm server reuse ~0.01s.
+- A permitted trusted HTTPS gateway is required for public pairing.
+  No automatic tunnel or bypass of hosted notebook policies; official
+  free notebook jobs and manual pairing fallback are retained.
+- Real hosted Colab/Kaggle GPU and physical device link handoff require
+  live environment; no claim of successful remote connection.

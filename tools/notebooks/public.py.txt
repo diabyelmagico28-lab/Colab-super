@@ -3,7 +3,13 @@ async def link(address):
     u=urlsplit(address)
     require(u.scheme=='https' and u.hostname and u.username is None and u.password is None and u.path in ('','/') and not u.query and not u.fragment and not any(c in address for c in ('\\','?','#',' ')),'Use a trusted HTTPS origin only')
     require(S['epoch'] and S['process'].poll() is None,'Start local server first')
-    origin=address.rstrip('/')
+    try:
+        require(u.port is None or 1<=u.port<=65535,'Invalid HTTPS port')
+        host=u.hostname.lower()
+        require(re.fullmatch('[A-Za-z0-9.:-]+',host) is not None,'Invalid HTTPS host')
+        if ':' in host:host='['+host+']'
+        origin='https://'+host+(f':{u.port}' if u.port not in (None,443) else '')
+    except ValueError:raise RuntimeError('Invalid HTTPS origin') from None
     await check(local,S['token'],S['epoch'])
     await check(origin,S['token'],S['epoch'])
     S['public']=origin
@@ -26,9 +32,57 @@ async def show_pairing():
     finally:
         clear_output(wait=False)
 
-address=input('عنوان HTTPS موثوق يخصك وموجّه للسيرفر الحالي فقط، أو اتركه فارغًا ').strip()
-S['public']=None
-if address and input('سيتم التحقق من هوية السيرفر. اكتب اسم النطاق لتأكيد ملكيتك وثقتك به '+address+' ') == urlsplit(address).hostname:
+
+async def quick_grant():
+    require(S['public'] is not None and S['epoch'] and S['process'] is not None and S['process'].poll() is None,
+            'تحقق من رابط HTTPS أولًا')
+    import hmac
+    scope=f"2|{S['host']}|{S['epoch']}|{source}"
+    bearer='Bearer '+hmac.new(S['token'].encode(),('session|'+scope).encode(),hashlib.sha256).hexdigest()
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8),headers={'Authorization':bearer}) as client:
+        async with client.post(local+'/v1/notebook/pair/issue',json={'origin':S['public']},allow_redirects=False) as response:
+            require(response.status==200,'تعذر إعداد رمز الربط المؤقت')
+            grant=await response.json()
+    require(grant['api']==2 and grant['base']==commit and grant['source']==source and
+            grant['hostGroupId']==S['host'] and grant['epoch']==S['epoch'] and grant['origin']==S['public'] and
+            re.fullmatch('[0-9a-f]{64}',grant['code']) and grant['expiresIn']==60,'Invalid pairing grant')
+    return grant
+
+async def show_quick_pairing():
+    from IPython.display import display, HTML
+    from html import escape
+    from urllib.parse import urlencode
+    require(S['public'] is not None,'تحقق من رابط HTTPS أولًا')
+    if not S.get('private_confirmed'):
+        if os.getenv('COLAB_PAIRING_PRIVATE')!='1' and input('الربط خاص. اكتب PRIVATE للتأكيد مرة واحدة لهذه الجلسة ')!='PRIVATE':
+            print('لم يُعرض زر الربط');return
+        S['private_confirmed']=True
+    t0=time.monotonic()
+    await check(S['public'],S['token'],S['epoch'])
+    grant=await quick_grant()
+    # Fragment keeps the short-lived grant out of a normal HTTPS request URL.
+    # The app explicitly confirms the origin; no long-lived server token in the link.
+    payload={key:str(grant[key]) for key in ('api','base','source','origin','hostGroupId','epoch','code')}
+    href='colabsuper://pair#'+urlencode(payload)
+    view=display(HTML('<a target="_top" rel="noreferrer" href="'+escape(href,quote=True)+'" '
+        'style="display:inline-block;padding:12px 20px;background:#1565c0;color:white;border-radius:8px;font-weight:bold">اتصل بالتطبيق</a>'
+        '<p>رمز مؤقت لمرة واحدة، ينتهي بعد 60 ثانية. لا تحفظ المخرجات. إذا لم يفتح الهاتف التطبيق استخدم خلية الربط اليدوي.</p>'),display_id=True)
+    async def expire():
+        await asyncio.sleep(60)
+        try:view.update(HTML('<p>انتهت صلاحية زر الربط. أعد تشغيل خلية الربط.</p>'))
+        except Exception:print('انتهت صلاحية رمز الربط. أعد تشغيل خلية الربط.') # server expiry is authoritative
+    asyncio.create_task(expire())
+    print('Pairing setup seconds',round(time.monotonic()-t0,2))
+
+async def setup_public():
+    # A known user-owned gateway is permitted only on compute whose provider allows it.
+    configured=os.getenv('COLAB_PUBLIC_HTTPS_ORIGIN','').strip()
+    address=S.get('public') or configured or input('عنوان HTTPS موثوق ومسموح به، أو اتركه فارغًا ').strip()
+    if not address:
+        print('الاتصال محلي فقط. استخدم الدفاتر الرسمية عند عدم توفر بوابة مسموح بها.');return
+    if S.get('public')!=address and not configured and input('أكّد اسم النطاق الموثوق '+address+' ')!=urlsplit(address).hostname:
+        print('لم يتم تفعيل الربط');return
     await link(address)
-    await show_pairing()
-else:print('الاتصال محلي فقط')
+    await show_quick_pairing()
+
+await setup_public()

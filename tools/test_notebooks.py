@@ -97,5 +97,71 @@ async def test(path, n):
 
 
 assert len(list(Path("notebooks").glob("*Super_Launcher.ipynb"))) == 2
-for i, p in enumerate(sorted(Path("notebooks").glob("*Super_Launcher.ipynb")), 1):
+assert len(list(Path("notebooks").glob("*Super_Offline.ipynb"))) == 2
+# Preserve all existing embedded/local behavior checks against the portable backup.
+for i, p in enumerate(sorted(Path("notebooks").glob("*Super_Offline.ipynb")), 1):
     asyncio.run(test(str(p), i))
+
+
+async def thin_test(path,n):
+    import base64,hashlib,json,socket,time,urllib.request
+    from unittest.mock import MagicMock,patch
+    for key in ("COLAB_NTFY_ENABLED", "COLAB_NTFY_URL", "COLAB_NTFY_TOKEN", "COLAB_PUBLIC_HTTPS_ORIGIN", "COLAB_PAIRING_PRIVATE"):
+        os.environ.pop(key, None)
+    doc=nbformat.read(path,4);nbformat.validate(doc)
+    packed=Path("notebooks/backend-bundle.zlib").read_bytes()
+    git_blob=hashlib.sha1(f"blob {len(packed)}\0".encode()+packed).hexdigest()
+    url="https://api.github.com/repos/diabyelmagico28-lab/Colab-super/git/blobs/"+git_blob
+    blob={"sha":git_blob,"size":len(packed),"encoding":"base64","content":base64.b64encode(packed).decode()}
+    response=MagicMock();response.__enter__.return_value=response;response.status=200;response.geturl.return_value=url
+    response.read.return_value=json.dumps(blob).encode()
+    opener=MagicMock();opener.open.return_value=response
+    g={"input":lambda *a:""}
+    with tempfile.TemporaryDirectory() as d:
+        p=Path(d)/"nvidia-smi";p.write_text("#!/bin/sh\n"+"".join(f'echo "{i}, GPU-{i}, Test, 15360, 12000"\n' for i in range(n)));p.chmod(0o700)
+        previous=os.environ["PATH"];os.environ["PATH"]=d+":"+previous
+        with socket.socket() as sock:sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
+        code=doc.cells[1].source.replace("port = 8787",f"port = {port}")
+        async def cell():
+            result=eval(compile(code,path,"exec",flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT),g)
+            if result is not None:await result
+        try:
+            with patch("urllib.request.build_opener",return_value=opener):
+                t0=time.monotonic();await cell();print(path,"thin startup seconds (mock download, real local API)",round(time.monotonic()-t0,2))
+                assert g["S"]["process"].poll() is None
+                epoch=g["S"]["epoch"];pid=g["S"]["process"].pid
+                assert opener.open.call_count==1
+                for k in g["hashes"]:assert Path(k).read_bytes()==(g["root"]/k).read_bytes()
+                await cell();assert g["S"]["process"].pid==pid and g["S"]["epoch"]==epoch
+                assert opener.open.call_count==1
+                # Real signed notebook grant issuance and one-use redemption on
+                # loopback; the public HTTPS gateway itself is not simulated as live.
+                import aiohttp
+                g['S']['public']='https://fixture.invalid'
+                grant=await g['quick_grant']();assert 'token' not in grant
+                body={k:v for k,v in grant.items() if k!='expiresIn'}
+                async with aiohttp.ClientSession() as client:
+                    async with client.post(g['local']+'/v1/notebook/pair/redeem',json=body) as redeemed:
+                        assert redeemed.status==200 and (await redeemed.json())['token']==g['S']['token']
+                    async with client.post(g['local']+'/v1/notebook/pair/redeem',json=body) as replayed:
+                        assert replayed.status==410
+                g['S']['public']=None
+                print('Actual signed notebook grant redeemed once; replay rejected')
+                # The downloaded artifact is independently checked before unpacking.
+                invalid=bytearray(packed);invalid[0]^=1
+                response.read.return_value=json.dumps(dict(blob,content=base64.b64encode(invalid).decode())).encode()
+                try:g["load_packed"]()
+                except RuntimeError:pass
+                else:raise AssertionError("tampered bundle accepted")
+                response.read.return_value=json.dumps(blob).encode();response.geturl.return_value="https://other.invalid/"
+                try:g["load_packed"]()
+                except RuntimeError:pass
+                else:raise AssertionError("redirect accepted")
+                print(path,"THIN PASS; actual local signed API, mocked GitHub transport; tamper and redirect rejected")
+        finally:
+            os.environ["PATH"]=previous
+            if "stop" in g:g["stop"]()
+
+
+for i,p in enumerate(sorted(Path("notebooks").glob("*Super_Launcher.ipynb")),1):
+    asyncio.run(thin_test(str(p),i))

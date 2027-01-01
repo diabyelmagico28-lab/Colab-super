@@ -146,5 +146,7 @@ async def launch():
     except BaseException:
         stop()
         raise
+t0=time.monotonic()
 await launch()
+print('Server setup seconds',round(time.monotonic()-t0,2))
 print('نجح الفحص المحلي للمصادقة والكروت وWebSocket وHTTP. لم يتم اختبار اتصال الهاتف.')

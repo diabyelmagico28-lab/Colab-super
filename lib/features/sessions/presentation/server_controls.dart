@@ -216,7 +216,7 @@ class _ConnectState extends State<_ConnectDialog> {
   bool waiting = false;
   bool preparing = false;
   bool get busy => waiting || preparing;
-  String? error;
+  String? error, openingTime;
 
   @override
   void dispose() {
@@ -260,8 +260,12 @@ class _ConnectState extends State<_ConnectDialog> {
       preparing = true;
       error = null;
     });
+    final watch = Stopwatch()..start();
     try {
       await BrowserBridge.call('safari', site);
+      if (mounted)
+        openingTime =
+            'تم طلب فتح المتصفح خلال ${watch.elapsedMilliseconds} مللي ثانية؛ لا يشمل تحميل صفحة الدفتر.';
     } catch (_) {
       if (mounted) error = 'تعذر فتح الدفتر. راجع المتصفح والاتصال.';
     } finally {
@@ -302,92 +306,94 @@ class _ConnectState extends State<_ConnectDialog> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !busy,
-    child: AlertDialog(
-      scrollable: true,
-      title: const Text('ربط سيرفر'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Text(
-            '١. افتح الدفتر المطابق وشغّل خلايا الفحص والسيرفر والربط.',
-          ),
-          Wrap(
+        canPop: !busy,
+        child: AlertDialog(
+          scrollable: true,
+          title: const Text('ربط سيرفر'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              TextButton.icon(
-                icon: const Icon(Icons.open_in_new),
-                onPressed: busy ? null : () => openNotebook('colab-notebook'),
-                label: const Text('فتح دفتر Colab'),
+              const Text(
+                '١. افتح الدفتر الرسمي، اختر الكارت، ثم شغّل خلية التشغيل الواحدة.',
               ),
-              TextButton.icon(
-                icon: const Icon(Icons.download_outlined),
-                onPressed: busy ? null : () => openNotebook('kaggle-notebook'),
-                label: const Text('تحميل دفتر Kaggle'),
+              Wrap(
+                children: [
+                  TextButton.icon(
+                    icon: const Icon(Icons.open_in_new),
+                    onPressed:
+                        busy ? null : () => openNotebook('colab-notebook'),
+                    label: const Text('فتح دفتر Colab'),
+                  ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.download_outlined),
+                    onPressed:
+                        busy ? null : () => openNotebook('kaggle-notebook'),
+                    label: const Text('تحميل دفتر Kaggle'),
+                  ),
+                  TextButton(
+                    onPressed: busy ? null : () => openNotebook('kaggle'),
+                    child: const Text('فتح Kaggle'),
+                  ),
+                ],
               ),
-              TextButton(
-                onPressed: busy ? null : () => openNotebook('kaggle'),
-                child: const Text('فتح Kaggle'),
+              const Text(
+                '٢. إن كانت لديك بوابة HTTPS موثوقة ومسموح بها، أكّدها مرة واحدة في الدفتر. بعد التشغيل يظهر زر اتصل بالتطبيق. لا ينشئ الدفتر نفقًا تلقائيًا.',
               ),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.content_paste),
+                onPressed: busy ? null : importPairing,
+                label: const Text('لصق رمز الربط'),
+              ),
+              const Text(
+                '٣. زر الدفتر يفتح تأكيد الربط الآمن. اللصق أو إدخال الرابط والرمز يدويًا يظلان احتياطيين.',
+              ),
+              CheckboxListTile(
+                title: const Text('حفظ الاتصال في Keychain واستعادته تلقائيًا'),
+                value: remember,
+                onChanged:
+                    busy ? null : (v) => setState(() => remember = v == true),
+              ),
+              TextField(
+                controller: address,
+                contextMenuBuilder: arabicMenu,
+                enabled: !busy,
+                textDirection: TextDirection.ltr,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                  labelText: 'عنوان السيرفر',
+                  hintText: 'https://…',
+                ),
+              ),
+              TextField(
+                controller: token,
+                contextMenuBuilder: arabicMenu,
+                enabled: !busy,
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                textDirection: TextDirection.ltr,
+                decoration: const InputDecoration(labelText: 'رمز الاتصال'),
+              ),
+              if (openingTime != null) Text(openingTime!),
+              if (error != null)
+                Text(
+                  error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
             ],
           ),
-          const Text(
-            '٢. صِل بوابة HTTPS موثوقة تملكها بالمنفذ 8787. أكّد النطاق في خلية الربط، ثم اعرض الرمز في جلسة خاصة فقط. لا تشارك الرمز أو تحفظه في الدفتر.',
-          ),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.content_paste),
-            onPressed: busy ? null : importPairing,
-            label: const Text('لصق رمز الربط'),
-          ),
-          const Text(
-            '٣. راجع عنوان السيرفر واضغط اتصال. يمكنك أيضًا إدخال الرابط والرمز يدويًا.',
-          ),
-          CheckboxListTile(
-            title: const Text('حفظ الاتصال في Keychain واستعادته تلقائيًا'),
-            value: remember,
-            onChanged: busy
-                ? null
-                : (v) => setState(() => remember = v == true),
-          ),
-          TextField(
-            controller: address,
-            contextMenuBuilder: arabicMenu,
-            enabled: !busy,
-            textDirection: TextDirection.ltr,
-            keyboardType: TextInputType.url,
-            decoration: const InputDecoration(
-              labelText: 'عنوان السيرفر',
-              hintText: 'https://…',
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => Navigator.pop(context),
+              child: const Text('إلغاء'),
             ),
-          ),
-          TextField(
-            controller: token,
-            contextMenuBuilder: arabicMenu,
-            enabled: !busy,
-            obscureText: true,
-            autocorrect: false,
-            enableSuggestions: false,
-            textDirection: TextDirection.ltr,
-            decoration: const InputDecoration(labelText: 'رمز الاتصال'),
-          ),
-          if (error != null)
-            Text(
-              error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            FilledButton(
+              onPressed: busy ? null : connect,
+              child: Text(waiting ? 'جارٍ الاتصال…' : 'اتصال'),
             ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: busy ? null : () => Navigator.pop(context),
-          child: const Text('إلغاء'),
+          ],
         ),
-        FilledButton(
-          onPressed: busy ? null : connect,
-          child: Text(waiting ? 'جارٍ الاتصال…' : 'اتصال'),
-        ),
-      ],
-    ),
-  );
+      );
 }
 
 class LiveStatus extends StatelessWidget {

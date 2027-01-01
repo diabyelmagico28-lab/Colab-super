@@ -3,6 +3,9 @@ import ast
 import asyncio
 import contextlib
 import io
+import os
+import time
+from urllib.parse import urlparse, parse_qs
 from pathlib import Path
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -25,7 +28,7 @@ class NotebookPairingTests(unittest.IsolatedAsyncioTestCase):
         self.ns = {
             "S": self.state, "commit": BASE, "source": source_hash(),
             "check": self.check, "urlsplit": urlsplit, "asyncio": MagicMock(sleep=self.sleep),
-            "local": "http://127.0.0.1:8787", "require": self.require,
+            "local": "http://127.0.0.1:8787", "require": self.require,"os":os,"time":time,
         }
         exec(compile(tree, "public.py.txt", "exec"), self.ns)
 
@@ -69,3 +72,52 @@ class NotebookPairingTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await self.ns["show_pairing"]()
         clear.assert_called_once_with(wait=False)
+
+
+    async def test_quick_button_only_one_time_fragment_no_long_lived_secret(self):
+        grant={"api":2,"base":BASE,"source":source_hash(),"hostGroupId":"fixture",
+               "epoch":self.state["epoch"],"origin":self.state["public"],"code":"a"*64,"expiresIn":60}
+        self.ns["quick_grant"]=AsyncMock(return_value=grant)
+        self.ns["asyncio"].create_task.side_effect=lambda c:c.close()
+        with patch.dict(os.environ,{"COLAB_PAIRING_PRIVATE":"0"}), patch("builtins.input",return_value="PRIVATE"), patch("IPython.display.display") as display:
+            await self.ns["show_quick_pairing"]()
+        self.check.assert_awaited_once_with(self.state["public"],self.state["token"],self.state["epoch"])
+        html=display.call_args.args[0].data
+        self.assertIn("اتصل بالتطبيق",html)
+        self.assertNotIn(self.state["token"],html)
+        import re,html as html_module
+        uri=html_module.unescape(re.search(r'href="([^"]+)"',html).group(1))
+        parsed=urlparse(uri);self.assertEqual((parsed.scheme,parsed.netloc,parsed.query),("colabsuper","pair",""))
+        self.assertEqual(parse_qs(parsed.fragment)["code"],[grant["code"]])
+        self.assertEqual(parse_qs(parsed.fragment)["origin"],[grant["origin"]])
+
+    async def test_quick_decline_displays_no_grant(self):
+        self.ns["quick_grant"]=AsyncMock()
+        with patch.dict(os.environ,{"COLAB_PAIRING_PRIVATE":"0"}), patch("builtins.input",return_value=""), patch("IPython.display.display") as display:
+            await self.ns["show_quick_pairing"]()
+        display.assert_not_called();self.ns["quick_grant"].assert_not_awaited();self.check.assert_not_awaited()
+
+
+class NativePairingConfiguration(unittest.TestCase):
+    def test_ios_config_preserves_other_settings_and_registers_exact_scheme(self):
+        import tempfile,plistlib,shutil
+        from tools.configure_mobile import ios
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);runner=root/"ios/Runner";runner.mkdir(parents=True);(root/"native").mkdir()
+            shutil.copyfile("native/AppDelegate.swift",root/"native/AppDelegate.swift")
+            info=runner/"Info.plist";info.write_bytes(plistlib.dumps({"ExistingSetting":"keep","CFBundleURLTypes":[{"CFBundleURLName":"existing","CFBundleURLSchemes":["existing"]}]}))
+            ios(root);ios(root)
+            data=plistlib.loads(info.read_bytes());self.assertEqual(data["ExistingSetting"],"keep")
+            self.assertTrue(data["FlutterDeepLinkingEnabled"])
+            self.assertEqual([row for row in data["CFBundleURLTypes"] if "colabsuper" in row["CFBundleURLSchemes"]],
+                             [{"CFBundleURLName":"com.colabsuper.pairing","CFBundleURLSchemes":["colabsuper"]}])
+            self.assertIn({"CFBundleURLName":"existing","CFBundleURLSchemes":["existing"]},data["CFBundleURLTypes"])
+
+    def test_android_pairs_only_exact_scheme_and_host(self):
+        from xml.etree import ElementTree as ET
+        key="{http://schemas.android.com/apk/res/android}"
+        root=ET.parse("android/app/src/main/AndroidManifest.xml").getroot()
+        activity=root.find("application/activity")
+        entries=[e for e in activity.findall("intent-filter/data") if e.get(key+"scheme")=="colabsuper"]
+        self.assertEqual(len(entries),1);self.assertEqual(entries[0].get(key+"host"),"pair")
+        self.assertEqual(root.find("application").get(key+"usesCleartextTraffic"),"false")

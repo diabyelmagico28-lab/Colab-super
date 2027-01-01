@@ -56,6 +56,11 @@ def ios(root: Path):
     data.update(CFBundleDisplayName="Colab Super",
                 NSMicrophoneUsageDescription="Record a short voice command when requested.",
                 NSSpeechRecognitionUsageDescription="Convert a short voice command into editable text.")
+    types=data.get("CFBundleURLTypes",[])
+    if not any("colabsuper" in row.get("CFBundleURLSchemes",[]) for row in types):
+        types.append({"CFBundleURLName":"com.colabsuper.pairing","CFBundleURLSchemes":["colabsuper"]})
+    data["CFBundleURLTypes"]=types
+    data["FlutterDeepLinkingEnabled"]=True
     info.write_bytes(plistlib.dumps(data, sort_keys=False))
     shutil.copyfile(root / "native/AppDelegate.swift", runner / "AppDelegate.swift")
 

@@ -147,6 +147,14 @@ private final class ProfileBrowserFactory: NSObject, FlutterPlatformViewFactory 
                      "chat": "https://www.google.com/"]
         guard let key = call.arguments as? String, let site = sites[key],
               let url = URL(string: site) else { reply(browserError("invalid")); return }
+        // Notebook launch uses the system browser so an intentional deep-link
+        // tap can reopen the app; other trusted sites retain the safe Safari UI.
+        if key == "colab-notebook" || key == "kaggle-notebook" {
+          UIApplication.shared.open(url, options: [:]) { ok in
+            if ok { reply(true) } else { reply(browserError("unavailable")) }
+          }
+          return
+        }
         // Safari's UI is presented inside the app. It is outside the isolated stores.
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
           .filter { $0.activationState == .foregroundActive }

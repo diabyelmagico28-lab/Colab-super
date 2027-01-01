@@ -1,4 +1,5 @@
 import asyncio, sys, os, json, re, tempfile, shutil, secrets, subprocess, hashlib, base64, zlib, socket, time
+import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 from importlib.metadata import version
@@ -10,6 +11,53 @@ S = cs_runtime
 root = S['root']
 port = 8787
 local = f'http://127.0.0.1:{port}'
+def unpack_bundle(packed):
+    if len(packed)>2*1024*1024:
+        raise RuntimeError('Bundle too large')
+    decoder=zlib.decompressobj()
+    raw=decoder.decompress(packed,4*1024*1024+1)
+    if len(raw)>4*1024*1024 or not decoder.eof or decoder.unused_data:
+        raise RuntimeError('Invalid bundle compression')
+    files=json.loads(raw)
+    if not isinstance(files,dict) or files.keys()!=hashes.keys():
+        raise RuntimeError('Manifest mismatch')
+    verified={}
+    for name,content in files.items():
+        if not re.fullmatch(r'backend/[A-Za-z_][A-Za-z0-9_]*\.(?:py|txt)',name):
+            raise RuntimeError('Invalid file path')
+        data=base64.b64decode(content,validate=True)
+        if hashlib.sha256(data).hexdigest()!=hashes[name]:
+            raise RuntimeError('Source mismatch '+name)
+        verified[name]=data
+    return verified
+
+def load_packed():
+    if 'bundle' in globals():
+        return base64.b64decode(bundle,validate=True)
+    # Content-addressed blob from the same public repository. No credentials,
+    # arbitrary destination, redirects, or execution before digest verification.
+    if not re.fullmatch('[0-9a-f]{40}',blob_sha) or not re.fullmatch('[0-9a-f]{64}',bundle_sha) or not 0<bundle_size<=2*1024*1024:
+        raise RuntimeError('Invalid bundle pin')
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self,*args,**kwargs):
+            raise RuntimeError('Redirect refused')
+    url='https://api.github.com/repos/diabyelmagico28-lab/Colab-super/git/blobs/'+blob_sha
+    opener=urllib.request.build_opener(NoRedirect())
+    request=urllib.request.Request(url,headers={'Accept':'application/vnd.github+json','User-Agent':'ColabSuper-verified-notebook'})
+    with opener.open(request,timeout=15) as response:
+        if response.status!=200 or response.geturl()!=url:
+            raise RuntimeError('Bundle download failed')
+        raw=response.read(3*1024*1024+1)
+    if len(raw)>3*1024*1024:
+        raise RuntimeError('Bundle response too large')
+    blob=json.loads(raw)
+    if blob.get('sha')!=blob_sha or blob.get('encoding')!='base64' or blob.get('size')!=bundle_size:
+        raise RuntimeError('Bundle identity mismatch')
+    packed=base64.b64decode(''.join(blob['content'].split()),validate=True)
+    if len(packed)!=bundle_size or hashlib.sha256(packed).hexdigest()!=bundle_sha:
+        raise RuntimeError('Bundle integrity mismatch')
+    return packed
+
 def source_check():
     for name, digest in hashes.items():
         if hashlib.sha256((root/name).read_bytes()).hexdigest()!=digest:
@@ -17,11 +65,12 @@ def source_check():
     if {p.name for p in (root/'backend').iterdir()}!={Path(n).name for n in hashes}:
         raise RuntimeError('Unexpected backend files')
 if not (root/'backend').exists():
-    files=json.loads(zlib.decompress(base64.b64decode(bundle)))
-    if files.keys()!=hashes.keys(): raise RuntimeError('Manifest mismatch')
+    t0=time.monotonic()
+    files=unpack_bundle(load_packed())
     (root/'backend').mkdir()
     for name,content in files.items():
-        (root/name).write_bytes(base64.b64decode(content))
+        (root/name).write_bytes(content)
+    print('Verified source setup seconds',round(time.monotonic()-t0,2))
 source_check()
 print(PLATFORM,"base",commit,"local source",source,sys.version.split()[0], 'disk free GiB',shutil.disk_usage(root).free//2**30)
 if Path('/proc/meminfo').exists(): print([r.strip() for r in Path('/proc/meminfo').read_text().splitlines() if r.startswith(('MemTotal','MemAvailable'))])
@@ -35,16 +84,19 @@ def detect():
         cards[int(i)]=(u,n,int(t),int(f))
     if not cards or sorted(cards)!=list(range(len(cards))): raise RuntimeError('Missing or non-contiguous GPU indices')
     return cards
+t0=time.monotonic()
 cards=detect()
+print("GPU probe seconds",round(time.monotonic()-t0,2))
 for i,c in cards.items():print('CUDA:'+str(i),*c,'MiB total/free')
 def dependencies():
     try:
         v=tuple(map(int,version('aiohttp').split('.')[:3]))
         return (3,12,15)<=v<(4,)
     except Exception:return False
+t0=time.monotonic()
 if not dependencies():
     subprocess.run([sys.executable,'-m','pip','install','-r',str(root/'backend/requirements.txt')],check=True)
 if not dependencies():raise RuntimeError('aiohttp version mismatch')
 import aiohttp
 if aiohttp.__version__!=version('aiohttp'):raise RuntimeError('Restart runtime to refresh aiohttp')
-print('aiohttp',aiohttp.__version__,S['host'])
+print('aiohttp',aiohttp.__version__,S['host'],'dependency setup seconds',round(time.monotonic()-t0,2))

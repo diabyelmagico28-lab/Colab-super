@@ -1,4 +1,9 @@
 import 'dart:io';
+import 'dart:convert';
+import 'dart:async';
+import 'package:crypto/crypto.dart';
+import '../core/runtime/notebook_pairing.dart';
+import '../features/sessions/presentation/notebook_pair_dialog.dart';
 import '../features/browser/presentation/browser_tabs.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -19,6 +24,10 @@ class ColabSuperApp extends StatefulWidget {
 class _ColabSuperAppState extends State<ColabSuperApp>
     with WidgetsBindingObserver {
   late final WorkspaceCoordinator _coordinator;
+  final _navigator = GlobalKey<NavigatorState>();
+  NotebookGrant? _pendingPairing;
+  String? _lastGrantHash;
+  bool _presentingPairing = false;
 
   @override
   void initState() {
@@ -26,15 +35,80 @@ class _ColabSuperAppState extends State<ColabSuperApp>
     _coordinator = WorkspaceCoordinator(
       storage: widget.storage ?? InMemoryWorkspaceStorage(),
     );
+    WidgetsBinding.instance.addObserver(this);
     if (Platform.isIOS || Platform.isAndroid) {
-      WidgetsBinding.instance.addObserver(this);
       _coordinator.sessions.restore();
     }
+    final initial = WidgetsBinding.instance.platformDispatcher.defaultRouteName;
+    _acceptLink(initial);
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _coordinator.sessions.restore();
+    if (state == AppLifecycleState.resumed) {
+      if (Platform.isIOS || Platform.isAndroid) _coordinator.sessions.restore();
+      _schedulePairing();
+    }
+  }
+
+  @override
+  Future<bool> didPushRouteInformation(
+    RouteInformation routeInformation,
+  ) async =>
+      _acceptLink(routeInformation.uri.toString());
+
+  bool _acceptLink(String raw) {
+    if (!raw.toLowerCase().startsWith('colabsuper:')) return false;
+    try {
+      final grant = NotebookGrant.parseLink(raw);
+      final fingerprint = sha256.convert(utf8.encode(grant.code)).toString();
+      if (fingerprint == _lastGrantHash || _presentingPairing) return true;
+      _lastGrantHash = fingerprint;
+      _pendingPairing = grant;
+      _schedulePairing();
+    } catch (_) {
+      // A malformed app link is consumed, never treated as a Navigator route.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final c = _navigator.currentContext;
+        if (mounted && c != null)
+          ScaffoldMessenger.maybeOf(c)?.showSnackBar(
+            const SnackBar(
+              content: Text('رابط ربط غير صالح أو غير مطابق للنسخة.'),
+            ),
+          );
+      });
+    }
+    return true;
+  }
+
+  void _schedulePairing() {
+    if (_pendingPairing == null || _presentingPairing) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_showPairing());
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _showPairing() async {
+    final grant = _pendingPairing;
+    final c = _navigator.currentContext;
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (grant == null ||
+        c == null ||
+        _presentingPairing ||
+        !mounted ||
+        (state != null && state != AppLifecycleState.resumed)) return;
+    _pendingPairing = null;
+    _presentingPairing = true;
+    try {
+      await showDialog<bool>(
+        context: c,
+        barrierDismissible: false,
+        builder: (_) => NotebookPairDialog(_coordinator.sessions, grant),
+      );
+    } finally {
+      _presentingPairing = false;
+    }
   }
 
   @override
@@ -51,12 +125,11 @@ class _ColabSuperAppState extends State<ColabSuperApp>
       builder: (context, _) {
         return MaterialApp(
           title: 'Colab Super',
+          navigatorKey: _navigator,
+          initialRoute: '/',
           debugShowCheckedModeBanner: false,
           locale: const Locale('ar'),
-          supportedLocales: const [
-            Locale('ar'),
-            Locale('en'),
-          ],
+          supportedLocales: const [Locale('ar'), Locale('en')],
           localizationsDelegates: const [
             GlobalMaterialLocalizations.delegate,
             GlobalWidgetsLocalizations.delegate,
@@ -66,8 +139,9 @@ class _ColabSuperAppState extends State<ColabSuperApp>
           darkTheme: AppTheme.dark(),
           themeMode: _coordinator.themeMode,
           home: BrowserHost(
-              coordinator: _coordinator,
-              child: WorkspaceShell(coordinator: _coordinator)),
+            coordinator: _coordinator,
+            child: WorkspaceShell(coordinator: _coordinator),
+          ),
         );
       },
     );

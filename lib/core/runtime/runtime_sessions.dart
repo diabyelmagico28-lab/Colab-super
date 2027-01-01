@@ -25,8 +25,13 @@ class _Endpoint {
 
 /// Ephemeral connections. Credentials and live hardware are never written to disk.
 class RuntimeSessions {
-  RuntimeSessions(this.changed, this.config,
-      {this.excludedDevices, this.onForget, this.onDiagnostic});
+  RuntimeSessions(
+    this.changed,
+    this.config, {
+    this.excludedDevices,
+    this.onForget,
+    this.onDiagnostic,
+  });
   final void Function(DiagnosticCode)? onDiagnostic;
   final void Function(String host)? onForget;
   String? roleKey(RuntimeConnection node) {
@@ -46,7 +51,7 @@ class RuntimeSessions {
             !d.isModelService &&
             !excluded.contains(d.id) &&
             (loaded ? d.isReachable : d.isIdleReady))
-          d.deviceIndex
+          d.deviceIndex,
     ];
   }
 
@@ -70,14 +75,17 @@ class RuntimeSessions {
       onDiagnostic?.call(DiagnosticCode.gpuUnavailable);
       throw StateError('GPU unavailable');
     }
-    return target.api.request('models', body: {
-      'epoch': target.epoch,
-      'action': action ?? 'inspect',
-      'id': id,
-      if (action == null || action == 'start' || action == 'download')
-        'devices': modelDevices(host),
-      if (action == 'benchmark') 'devices': modelDevices(host, loaded: true),
-    });
+    return target.api.request(
+      'models',
+      body: {
+        'epoch': target.epoch,
+        'action': action ?? 'inspect',
+        'id': id,
+        if (action == null || action == 'start' || action == 'download')
+          'devices': modelDevices(host),
+        if (action == 'benchmark') 'devices': modelDevices(host, loaded: true),
+      },
+    );
   }
 
   final void Function() changed;
@@ -88,18 +96,26 @@ class RuntimeSessions {
   final _noticeRevisions = <String, int>{};
 
   Map<String, RemoteNoticeStatus?> get remoteNotices => Map.unmodifiable({
-        for (final host in _servers.keys)
-          host: _endpoints.values.any(
-                  (e) => e.snapshot.hostGroupId == host && !e.lost && !e.paused)
-              ? _noticeStatuses[host]
-              : null,
-      });
+    for (final host in _servers.keys)
+      host:
+          _endpoints.values.any(
+            (e) => e.snapshot.hostGroupId == host && !e.lost && !e.paused,
+          )
+          ? _noticeStatuses[host]
+          : null,
+  });
 
-  void _observeNotices(String host, SessionApi api, Object? raw, String epoch,
-      {bool notify = true}) {
+  void _observeNotices(
+    String host,
+    SessionApi api,
+    Object? raw,
+    String epoch, {
+    bool notify = true,
+  }) {
     if (_disposed || _servers[host] != api) return;
-    final next =
-        _noticeEpochs[host] == epoch ? parseRemoteNoticeStatus(raw) : null;
+    final next = _noticeEpochs[host] == epoch
+        ? parseRemoteNoticeStatus(raw)
+        : null;
     final previous = _noticeStatuses[host];
     if (next == null) {
       if (_noticeStatuses.remove(host) != null && notify) changed();
@@ -107,7 +123,8 @@ class RuntimeSessions {
     }
     final revision = _noticeRevisions[host] ?? -1;
     if (next.revision < revision ||
-        (next.revision == revision && previous != null)) return;
+        (next.revision == revision && previous != null))
+      return;
     _noticeRevisions[host] = next.revision;
     _noticeStatuses[host] = next;
     if ((next.lastError != null && previous?.lastError != next.lastError) ||
@@ -135,8 +152,10 @@ class RuntimeSessions {
   bool reserved(String host) => _leases.containsKey(_leaseKey(host));
 
   Future<bool> _held(SessionApi api, String epoch, String ticket) async =>
-      (await api.leaseRequest(
-          'reserve', ticket, {'epoch': epoch, 'check': true}))['held'] ==
+      (await api.leaseRequest('reserve', ticket, {
+        'epoch': epoch,
+        'check': true,
+      }))['held'] ==
       true;
 
   bool waiting(String host) => _reserving.contains(host);
@@ -146,15 +165,18 @@ class RuntimeSessions {
     if (api == null ||
         reserved(host) ||
         devices.isEmpty ||
-        devices
-            .any((i) => _endpoints['$host:gpu-$i']?.node.isIdleReady != true) ||
-        !_reserving.add(host)) throw StateError('Unavailable');
+        devices.any(
+          (i) => _endpoints['$host:gpu-$i']?.node.isIdleReady != true,
+        ) ||
+        !_reserving.add(host))
+      throw StateError('Unavailable');
     final epoch = lookup(host)!.epoch;
     final key = _scope(host, api, epoch);
     final random = Random.secure();
     final ticket = List.generate(
-            32, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'))
-        .join();
+      32,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
     final timer = Timer(const Duration(seconds: 60), () {
       _leases.remove(key);
       if (!_disposed) changed();
@@ -163,8 +185,10 @@ class RuntimeSessions {
     changed();
     try {
       try {
-        await api.leaseRequest(
-            'reserve', ticket, {'epoch': epoch, 'devices': devices});
+        await api.leaseRequest('reserve', ticket, {
+          'epoch': epoch,
+          'devices': devices,
+        });
       } catch (_) {
         // Never reserve twice. Keep the capability if the check also loses connectivity.
         if (!await _held(api, epoch, ticket)) {
@@ -207,7 +231,11 @@ class RuntimeSessions {
   int lastEventId(String id) => _endpoints[id]?.stream.cursor.lastEventId ?? 0;
 
   RuntimeConnection _decode(
-      String host, String key, Json data, SessionApi api) {
+    String host,
+    String key,
+    Json data,
+    SessionApi api,
+  ) {
     if (data['hostGroupId'] != host)
       throw const FormatException('Host changed');
     final status = NodeStatus.values.byName(data['status'] as String);
@@ -219,30 +247,38 @@ class RuntimeSessions {
       if (data['provider'] != key) throw const FormatException();
       final model = data['model'] as String;
       return RuntimeConnection(
-          id: id,
-          label:
-              '${key == 'llama' ? 'llama.cpp' : key == 'gemini' ? 'Gemini' : key == 'ollama' ? 'Ollama' : 'OpenRouter'} · $model',
-          provider: key == 'llama'
-              ? RuntimeProvider.llama
-              : key == 'ollama'
-                  ? RuntimeProvider.ollama
-                  : key == 'gemini'
-                      ? RuntimeProvider.geminiApi
-                      : RuntimeProvider.openRouterApi,
-          endpointUrl: api.base.origin,
-          hostGroupId: host,
-          role: GpuNodeRole.cloudPlanner,
-          gpuCount: 0,
-          status: status,
-          activeModel: ModelCapabilityProfile(
-              modelId: model,
-              deviceIndices: List<int>.from(data["devices"] ?? const []),
-              displayName: model,
-              streaming: data['streaming'] == true,
-              enabled: data['generationEnabled'] == true,
-              supportsNativeTools: data['nativeTools'] == true,
-              contextTokens: data['contextTokens'] as int? ?? 0,
-              maxInputBytes: data['maxInputBytes'] as int? ?? 0));
+        id: id,
+        label:
+            '${key == 'llama'
+                ? 'llama.cpp'
+                : key == 'gemini'
+                ? 'Gemini'
+                : key == 'ollama'
+                ? 'Ollama'
+                : 'OpenRouter'} · $model',
+        provider: key == 'llama'
+            ? RuntimeProvider.llama
+            : key == 'ollama'
+            ? RuntimeProvider.ollama
+            : key == 'gemini'
+            ? RuntimeProvider.geminiApi
+            : RuntimeProvider.openRouterApi,
+        endpointUrl: api.base.origin,
+        hostGroupId: host,
+        role: GpuNodeRole.cloudPlanner,
+        gpuCount: 0,
+        status: status,
+        activeModel: ModelCapabilityProfile(
+          modelId: model,
+          deviceIndices: List<int>.from(data["devices"] ?? const []),
+          displayName: model,
+          streaming: data['streaming'] == true,
+          enabled: data['generationEnabled'] == true,
+          supportsNativeTools: data['nativeTools'] == true,
+          contextTokens: data['contextTokens'] as int? ?? 0,
+          maxInputBytes: data['maxInputBytes'] as int? ?? 0,
+        ),
+      );
     }
     final index = data['deviceIndex'] as int;
     final total = data['totalMiB'] as int;
@@ -262,21 +298,22 @@ class RuntimeSessions {
     }
     _uuids[id] = uuid;
     return RuntimeConnection(
-        id: id,
-        label: '$host · CUDA:$index',
-        provider: RuntimeProvider.customServer,
-        endpointUrl: api.base.origin,
-        deviceIndex: index,
-        hostGroupId: host,
-        gpuName: data['name'] as String,
-        vramGb: total / 1024,
-        freeVramGb: free / 1024,
-        status: status,
-        hardwareAccelerationVerified: status != NodeStatus.offline,
-        capabilities: const {
-          RuntimeCapability.chatLlm,
-          RuntimeCapability.videoRenderGpu,
-        });
+      id: id,
+      label: '$host · CUDA:$index',
+      provider: RuntimeProvider.customServer,
+      endpointUrl: api.base.origin,
+      deviceIndex: index,
+      hostGroupId: host,
+      gpuName: data['name'] as String,
+      vramGb: total / 1024,
+      freeVramGb: free / 1024,
+      status: status,
+      hardwareAccelerationVerified: status != NodeStatus.offline,
+      capabilities: const {
+        RuntimeCapability.chatLlm,
+        RuntimeCapability.videoRenderGpu,
+      },
+    );
   }
 
   final _vault = SessionVault();
@@ -305,8 +342,12 @@ class RuntimeSessions {
         }
         final entry = e.value as Json;
         try {
-          await connect(entry['url'], entry['token'],
-              expected: e.key, hardware: entry['gpu']);
+          await connect(
+            entry['url'],
+            entry['token'],
+            expected: e.key,
+            hardware: entry['gpu'],
+          );
         } catch (_) {
           warning =
               'تعذّر استعادة ${e.key}. تحقق من الرابط والرمز وهوية الأجهزة.';
@@ -323,8 +364,13 @@ class RuntimeSessions {
   Future<void> relink(String host, [String? address]) async {
     if (_servers.containsKey(host)) throw StateError('Disconnect first');
     final entry = (await _vault.read())[host] as Json;
-    await connect(address ?? entry['url'], entry['token'],
-        expected: host, hardware: entry['gpu'], remember: address != null);
+    await connect(
+      address ?? entry['url'],
+      entry['token'],
+      expected: host,
+      hardware: entry['gpu'],
+      remember: address != null,
+    );
   }
 
   Future<void> forget(String host) async {
@@ -341,12 +387,46 @@ class RuntimeSessions {
     if (api == null) return null;
     return (
       api: api,
-      epoch: _endpoints.values.firstWhere((e) => e.api == api).stream.epoch
+      epoch: _endpoints.values.firstWhere((e) => e.api == api).stream.epoch,
     );
   }
 
-  Future<void> connect(String address, String token,
-      {bool remember = false, String? expected, String? hardware}) async {
+  Future<void> connect(
+    String address,
+    String token, {
+    bool remember = false,
+    String? expected,
+    String? hardware,
+  }) => _connect(
+    address,
+    token,
+    remember: remember,
+    expected: expected,
+    hardware: hardware,
+  );
+
+  Future<void> connectPaired(
+    String address,
+    String token, {
+    required String host,
+    required String epoch,
+    bool remember = false,
+  }) => _connect(
+    address,
+    token,
+    remember: remember,
+    expected: host,
+    expectedEpoch: epoch,
+  );
+
+  Future<void> _connect(
+    String address,
+    String token, {
+    bool remember = false,
+    String? expected,
+    String? hardware,
+    String? expectedEpoch,
+  }) async {
     if (_disposed) return;
     final SessionApi api;
     try {
@@ -359,11 +439,14 @@ class RuntimeSessions {
     final staged = <_Endpoint>[];
     String? joining;
     try {
-      final info =
-          await api.handshake(expected).timeout(config.heartbeatTimeout);
+      final info = await api
+          .handshake(expected)
+          .timeout(config.heartbeatTimeout);
       if (_disposed) return;
       final host = info['hostGroupId'] as String;
       final epoch = info['epoch'] as String;
+      if (expectedEpoch != null && epoch != expectedEpoch)
+        throw const FormatException('Runtime changed');
       final channels = info['channels'] as Json;
       if (!RegExp(r'^[a-zA-Z0-9_-]{1,64}$').hasMatch(host) ||
           _servers.containsKey(host) ||
@@ -382,11 +465,13 @@ class RuntimeSessions {
         staged.add(endpoint);
         _bind(endpoint, epoch, entry.value['id'] as int);
       }
-      final gpu = jsonEncode((staged
-          .where((e) => !e.node.isModelService)
-          .map((e) => '${e.key}:${_uuids[e.node.id]}')
-          .toList()
-        ..sort()));
+      final gpu = jsonEncode(
+        (staged
+            .where((e) => !e.node.isModelService)
+            .map((e) => '${e.key}:${_uuids[e.node.id]}')
+            .toList()
+          ..sort()),
+      );
       if ((expected != null && expected != host) ||
           (hardware != null && hardware != gpu))
         throw const FormatException('Host or GPU changed');
@@ -397,8 +482,11 @@ class RuntimeSessions {
       }
       if (_disposed) return;
       if (remember) {
-        await _vault.set(
-            host, {'url': api.base.origin, 'token': token.trim(), 'gpu': gpu});
+        await _vault.set(host, {
+          'url': api.base.origin,
+          'token': token.trim(),
+          'gpu': gpu,
+        });
         if (_disposed) return;
         _forgotten.remove(host);
         saved.add(host);
@@ -451,7 +539,8 @@ class RuntimeSessions {
           uuid is! String ||
           uuid.isEmpty ||
           _uuids[id] == uuid ||
-          pending[key] == uuid) continue;
+          pending[key] == uuid)
+        continue;
       pending[key] = uuid;
       final previous = _endpoints[id];
       if (previous != null) previous.lost = true;
@@ -475,7 +564,8 @@ class RuntimeSessions {
         info['hostGroupId'] != host ||
         state['uuid'] != uuid ||
         state['status'] == 'offline' ||
-        _offers[host]?[key] != uuid) throw StateError('stale');
+        _offers[host]?[key] != uuid)
+      throw StateError('stale');
     final id = '$host:$key';
     final old = _endpoints[id];
     final prior = _uuids.remove(id);
@@ -500,35 +590,36 @@ class RuntimeSessions {
 
   void _bind(_Endpoint e, String epoch, int cursor) {
     e.stream = DeviceStream(
-        e.api,
-        e.key,
-        epoch,
-        cursor,
-        (state, mode) {
-          if (_disposed ||
-              e.paused ||
-              _offers[e.snapshot.hostGroupId]?.containsKey(e.key) == true)
-            return;
-          final dirty = e.lost || state != null || mode != e.mode;
-          if (state != null)
-            e.snapshot = _decode(e.snapshot.hostGroupId, e.key, state, e.api);
-          e.lost = false;
-          e.mode = mode;
-          if (dirty) changed();
-        },
-        () {
-          if (_disposed || e.lost || e.paused) return;
-          e.lost = true;
-          e.mode = null;
-          changed();
-        },
-        config: config,
-        onInventory: (cards, revision) => _inventory(e, cards, revision),
-        onNotices: (value, epoch) {
-          if (_endpoints[e.node.id] == e && !e.paused) {
-            _observeNotices(e.snapshot.hostGroupId, e.api, value, epoch);
-          }
-        });
+      e.api,
+      e.key,
+      epoch,
+      cursor,
+      (state, mode) {
+        if (_disposed ||
+            e.paused ||
+            _offers[e.snapshot.hostGroupId]?.containsKey(e.key) == true)
+          return;
+        final dirty = e.lost || state != null || mode != e.mode;
+        if (state != null)
+          e.snapshot = _decode(e.snapshot.hostGroupId, e.key, state, e.api);
+        e.lost = false;
+        e.mode = mode;
+        if (dirty) changed();
+      },
+      () {
+        if (_disposed || e.lost || e.paused) return;
+        e.lost = true;
+        e.mode = null;
+        changed();
+      },
+      config: config,
+      onInventory: (cards, revision) => _inventory(e, cards, revision),
+      onNotices: (value, epoch) {
+        if (_endpoints[e.node.id] == e && !e.paused) {
+          _observeNotices(e.snapshot.hostGroupId, e.api, value, epoch);
+        }
+      },
+    );
   }
 
   void toggle(String id) {
