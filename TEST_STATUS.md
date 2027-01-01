@@ -926,3 +926,16 @@
   actual literal ref GET confirmed the exact existing ref, no duplicate push.
   Recovery uses the validated controller-owned literal branch path, new
   regression plus previous tests17/17. Actual delivery recovery pending.
+- Actual recovery from persisted pre-ref journal on 68c4ea2 literal ref GET
+  reconciled the same existing commit and run without duplicate publication.
+  Real GitHub run 53096976975 all 3 jobs success: analyze no issues, original
+  1/1 and independent 1/1 machine counts, skipped0. Real controller accepted
+  both full downloaded archives, exact manifest/commit and payload digests,
+  status complete/verified/built. The manual connector mailbox paused during
+  incremental client chunk retrieval because of repeated remote identity
+  reads; the complete verified payloads remain preserved. Narrow efficiency
+  fix: retain an identity receipt for at most 30 seconds for this exact
+  already-verified PUBLIC artifact only; every chunk still checks signed
+  project/epoch and the same authenticated session/workspace. Revocation,
+  expiry or a scope change denies the request. Revalidate remotely on expiry.
+  Added cache/revocation/expiration regression; targeted Python18/18.

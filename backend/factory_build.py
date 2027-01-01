@@ -22,6 +22,7 @@ from .log_redaction import redact
 
 LIMIT=96<<20
 CHUNK=256<<10
+CACHE_AUTH_SECONDS=30
 PRIMARY="diabyelmagico28-lab/colab-super"
 JOBS={
     "verify": {"Checkout exact source","Verify source manifest","Setup pinned Flutter","Resolve approved SDK dependencies","Analyze generated application","Run original widget tests","Run independent acceptance tests","Confirm unchanged source"},
@@ -134,7 +135,7 @@ class FactoryBuild:
     def __init__(self,verifier,accounts,transport=Transport):
         self.verifier=verifier;self.builder=verifier.builder;self.agent=verifier.agent
         self.accounts=accounts;self.transport=transport;self.db=verifier.db
-        self.lock=asyncio.Lock();self.tasks={};self.cache=None
+        self.lock=asyncio.Lock();self.tasks={};self.cache=None;self.cache_auth=None
         self.db.execute("CREATE TABLE IF NOT EXISTS factory_build(scope TEXT,id TEXT,data TEXT,PRIMARY KEY(scope,id))")
 
     def lookup(self,key):
@@ -268,7 +269,7 @@ class FactoryBuild:
         check(kind in ARTIFACTS and j["status"] in ("artifacts_pending","built"))
         meta=j["artifacts"][kind];cachekey=(self.agent.scope,j["id"],kind,meta["digest"])
         if self.cache and self.cache[0]==cachekey:return self.cache[1]
-        self.cache=None
+        self.cache=None;self.cache_auth=None
         raw=await t.request(client,f"/actions/artifacts/{meta['id']}/zip",archive=True)
         data=await asyncio.to_thread(archive_payload,raw,kind,meta,j)
         j.setdefault("payloads",{})[kind]={"size":len(data),"sha256":sha(data),"name":ARTIFACTS[kind][1]}
@@ -279,7 +280,7 @@ class FactoryBuild:
     async def close(self):
         tasks=list(self.tasks.values())
         for task in tasks:task.cancel()
-        await asyncio.gather(*tasks,return_exceptions=True);self.cache=None
+        await asyncio.gather(*tasks,return_exceptions=True);self.cache=None;self.cache_auth=None
 
     async def handle(self,d,client):
         fields={"repos":set(),"preview":{"id","verification","verificationRevision","workspace"},
@@ -335,7 +336,26 @@ class FactoryBuild:
                     await self.refresh(j,await self.selection(j,client),client)
             else:
                 check(isinstance(d["kind"],str) and d["kind"] in ARTIFACTS and type(d["offset"]) is int and d["offset"]>=0 and d["offset"]%CHUNK==0)
-                data=await self.artifact(j,await self.selection(j,client),d["kind"],client)
+                # Each chunk still checks signed project/epoch, selected
+                # account liveness, workspace identity and exact public artifact
+                # cache key. A short identity receipt avoids a GitHub API round
+                # trip per 256 KiB for already-downloaded verified public bytes.
+                session=self.session(j["workspace"])
+                kind=d["kind"]
+                meta=j.get("artifacts",{}).get(kind,{})
+                key=(self.agent.scope,j["id"],kind,meta.get("digest"))
+                auth=self.cache_auth
+                if (j["status"] in ("artifacts_pending","built") and j["identity"].get("public") is True and
+                        self.cache and self.cache[0]==key and auth and auth[0] is session and
+                        auth[1] is session.workspace and auth[2]==id(session.access) and
+                        auth[3]==j["epoch"] and auth[4]>time.monotonic()):
+                    data=self.cache[1]
+                else:
+                    data=await self.artifact(j,await self.selection(j,client),kind,client)
+                    # Identity was revalidated by selection. Invalidate if the
+                    # session is replaced or revoked before the next chunk.
+                    if self.session(j["workspace"]) is session:
+                        self.cache_auth=(session,session.workspace,id(session.access),j["epoch"],time.monotonic()+CACHE_AUTH_SECONDS)
                 check(d["offset"]<len(data))
                 part=data[d["offset"]:d["offset"]+CHUNK]
                 return {**self.public(j,d),"kind":d["kind"],"offset":d["offset"],"chunk":base64.b64encode(part).decode()}

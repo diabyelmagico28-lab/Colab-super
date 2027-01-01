@@ -120,6 +120,25 @@ class FactoryTests(unittest.IsolatedAsyncioTestCase):
         r=await self.call("status",id=self.key)
         self.assertEqual(r["status"],"artifacts_pending")
         self.assertEqual(sum(x[1]=="/git/refs" for x in self.transport.calls),1)
+    async def test_verified_public_chunk_receipt_revalidates_and_revocation_denies(self):
+        self.transport.identity=AsyncMock(wraps=self.transport.identity)
+        await self.start(await self.preview())
+        await self.call("status",id=self.key)
+        first=await self.call("artifact",id=self.key,kind="apk",offset=0)
+        before=self.transport.identity.await_count
+        again=await self.call("artifact",id=self.key,kind="apk",offset=0)
+        self.assertEqual(first["chunk"],again["chunk"])
+        self.assertEqual(self.transport.identity.await_count,before)
+        session=next(iter(self.f.accounts.sessions.values()))
+        session.revoking=True
+        with self.assertRaises(web.HTTPForbidden):
+            await self.call("artifact",id=self.key,kind="apk",offset=0)
+        session.revoking=False
+        auth=self.f.cache_auth
+        self.f.cache_auth=(*auth[:4],time.monotonic()-1)
+        await self.call("artifact",id=self.key,kind="apk",offset=0)
+        self.assertGreater(self.transport.identity.await_count,before)
+
     async def test_failed_workflow_never_builds(self):
         self.transport.run="failure";await self.start(await self.preview())
         r=await self.call("status",id=self.key)
