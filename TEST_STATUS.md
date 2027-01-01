@@ -642,3 +642,6 @@
   free notebook jobs and manual pairing fallback are retained.
 - Real hosted Colab/Kaggle GPU and physical device link handoff require
   live environment; no claim of successful remote connection.
+- Immutable notebook revision 3671a73831a6b144a5679eabc190be78d5eca295 (verified
+  tree e1ba00829cb7510b7a7e52fc240a374801da9eac). Native launch URLs and exact
+  regression-test revision pinned to it.
