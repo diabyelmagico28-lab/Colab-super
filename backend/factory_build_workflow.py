@@ -7,6 +7,7 @@ import re
 import zipfile
 from aiohttp import web
 from .project_verifier import _BASE_FILES, _TEST_FILE, digest
+from .flutter_sdk_knowledge import SDK_VERSION
 
 WORKFLOW_PATH=".github/workflows/factory-build.yml"
 PREFIX="factory-project/"
@@ -62,7 +63,7 @@ jobs:
       - name: Setup pinned Flutter
         uses: subosito/flutter-action@FLUTTER
         with:
-          flutter-version: '3.44.0'
+          flutter-version: 'FACTORY_SDK_VERSION'
           channel: stable
           cache: false
       - name: Resolve approved SDK dependencies
@@ -122,7 +123,7 @@ jobs:
       - name: Setup pinned Flutter
         uses: subosito/flutter-action@FLUTTER
         with:
-          flutter-version: '3.44.0'
+          flutter-version: 'FACTORY_SDK_VERSION'
           channel: stable
           cache: false
       - name: Generate separate Android runner
@@ -176,7 +177,7 @@ jobs:
       - name: Setup pinned Flutter
         uses: subosito/flutter-action@FLUTTER
         with:
-          flutter-version: '3.44.0'
+          flutter-version: 'FACTORY_SDK_VERSION'
           channel: stable
           cache: false
       - name: Generate separate iOS runner
@@ -220,7 +221,7 @@ jobs:
             Factory-unsigned.ipa.sha256
             source-commit.txt
             source-manifest.json
-""".replace("@CHECKOUT","@"+CHECKOUT).replace("@JAVA","@"+JAVA).replace("@FLUTTER","@"+FLUTTER).replace("@UPLOAD","@"+UPLOAD)
+""".replace("FACTORY_SDK_VERSION",SDK_VERSION).replace("@CHECKOUT","@"+CHECKOUT).replace("@JAVA","@"+JAVA).replace("@FLUTTER","@"+FLUTTER).replace("@UPLOAD","@"+UPLOAD)
 
 
 def project_files(bundle,name):

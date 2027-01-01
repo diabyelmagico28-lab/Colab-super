@@ -20,7 +20,7 @@ from backend.github_workspace import blob
 
 class DynamicGitHub(MockTransport):
     def __init__(self,session):
-        super().__init__(session);self.blobs={};self.runs=0;self.fail_first=False;self.environment_failure=False;self.hold=False
+        super().__init__(session);self.blobs={};self.runs=0;self.fail_first=False;self.environment_failure=False;self.analyzer_failure=False;self.hold=False
     async def request(self,client,path,method="GET",body=None,archive=False):
         if path=="/git/blobs":
             raw=base64.b64decode(body["content"]);self.blobs[blob(raw)]=raw
@@ -37,7 +37,7 @@ class DynamicGitHub(MockTransport):
             return dict(workflow_runs=[dict(id=7,head_sha=COMMIT,head_branch=q["branch"][0],path=".github/workflows/factory-build.yml",
                 repository=dict(id=12),event="push",run_attempt=1,status="in_progress" if self.hold else "completed",conclusion=None if self.hold else self.run)])
         if path=="/actions/runs/7/jobs?per_page=50" and self.run=="failure":
-            name="Setup pinned Flutter" if self.environment_failure else "Run independent acceptance tests"
+            name="Setup pinned Flutter" if self.environment_failure else ("Analyze generated application" if self.analyzer_failure else "Run independent acceptance tests")
             return dict(total_count=3,jobs=[dict(name=k,head_sha=COMMIT,conclusion="failure" if k=="verify" else "skipped",
                 steps=[dict(name=n,conclusion="failure" if n==name and k=="verify" else "success") for n in sorted(v)]) for k,v in JOBS.items()])
         return await super().request(client,path,method,body,archive)
@@ -104,6 +104,18 @@ class FactoryFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.proposal.await_args.args[4],{"failedStage":"independent"})
         self.assertNotIn(INDEPENDENT,str(self.proposal.await_args))
         self.assertEqual(self.builder._lookup(p["builderId"])["sha256"],b0["sha256"])
+    async def test_trusted_compiler_adapter_precedes_model_after_analysis_failure(self):
+        from backend.tests.test_factory_compiler_fix import OLD,NEW
+        self.builder.generator=AsyncMock(side_effect=[(OLD,"fixture"),(TEST,"fixture")])
+        self.transport.fail_first=True;self.transport.analyzer_failure=True
+        self.flow.compiler_fix=AsyncMock(return_value=NEW)
+        await self.approve(await self.start(),1)
+        q=await self.wait("complete")
+        self.assertTrue(q["verified"])
+        self.flow.compiler_fix.assert_awaited_once()
+        self.proposal.assert_not_awaited()
+        self.assertEqual(q["history"][0]["repairMethod"],"compiler")
+
     async def test_environment_failure_does_not_ask_model_to_repair(self):
         self.transport.fail_first=True;self.transport.environment_failure=True
         await self.approve(await self.start(),3)

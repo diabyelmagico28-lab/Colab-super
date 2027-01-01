@@ -18,6 +18,7 @@ from aiohttp import web
 from .agent_planner import _complete
 from .app_plans import _ID, _unique_object, _text
 from .factory_templates import templates
+from .flutter_sdk_knowledge import guidance as sdk_guidance, invalid_finder_matcher
 from .log_redaction import redact
 from .providers import ProviderError
 
@@ -59,7 +60,7 @@ def _source(raw, kind, name):
         elif (f"package:{name}/main.dart" not in imports or "package:flutter_test/flutter_test.dart" not in imports
               or "testWidgets(" not in code or "expect(" not in code or
               re.search(r"\bskip\s*:|\bexpect\s*\(\s*(?:true|false|null|\d+)\s*,",code)
-              or re.search(r"""\bfind\.text\s*\(\s*(?:'[^'\n]*'|"[^"\n]*"|[A-Za-z_][\w.]*)\s*,\s*key\s*:""",code)):
+              or re.search(r"""\bfind\.text\s*\(\s*(?:'[^'\n]*'|"[^"\n]*"|[A-Za-z_][\w.]*)\s*,\s*key\s*:""",code) or invalid_finder_matcher(code)):
             raise ValueError()
         return code.strip()+"\n"
     except (TypeError,ValueError):
@@ -156,6 +157,7 @@ async def propose_source(jobs,client,spec,name,kind,app=None):
                        "No skip or constant assertions. "
                        "Use public UI hints only as reference. Assert the owner-approved exact visible "
                        "values, never a changed label from the implementation. No claim tests ran.")
+    system+=sdk_guidance(kind)
     for attempt in range(2):
         raw,model=await _complete(jobs,client,prompt,system if not attempt else
                                   system+" Previous answer rejected. Use supported Flutter API signatures, a complete compact file and exact JSON only.",

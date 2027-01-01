@@ -19,6 +19,7 @@ from .app_plans import _ID
 from .github_installation import check
 from .project_builder import _NAME, _source, seal, exact_owner_source
 from .project_verifier import unpack, verify_archive, propose_repair, digest, _TEST_FILE
+from .flutter_sdk_knowledge import safe_sdk_migration
 
 TERMINAL={"complete","blocked","paused"}
 
@@ -27,10 +28,10 @@ def key_for(*args):
 
 
 class FactoryFlow:
-    def __init__(self,verifier,build,*,repair=propose_repair,poll=3,delivery_poll=12):
+    def __init__(self,verifier,build,*,repair=propose_repair,compiler_fix=None,poll=3,delivery_poll=12):
         self.verifier=verifier; self.builder=verifier.builder;self.build=build
         self.agent=verifier.agent;self.db=verifier.db
-        self.repair=repair;self.poll=poll;self.delivery_poll=delivery_poll
+        self.repair=repair;self.compiler_fix=compiler_fix;self.poll=poll;self.delivery_poll=delivery_poll
         self.lock=asyncio.Lock();self.running={}
         self.db.execute("CREATE TABLE IF NOT EXISTS factory_flow(scope TEXT,id TEXT,data TEXT,PRIMARY KEY(scope,id))")
 
@@ -149,8 +150,22 @@ class FactoryFlow:
         original=self.builder._lookup(j["originalBuilder"])
         check(original and original["status"]=="source_ready")
         before=unpack(source["artifact"]);first=unpack(original["artifact"])
-        # Only implementation and typed failure category reach the model.
-        proposed=await self.repair(self.agent.jobs,client,j["name"],before["lib/main.dart"],j["diagnostic"],spec=plan["proposal"])
+        # Optional trusted compiler worker is configured by the administrator,
+        # never by model or HTTP client. It sees the immutable verification bundle,
+        # but the model receives only implementation and typed failure category.
+        proposed=None;method="model";compiler_result="not_requested"
+        if self.compiler_fix is not None and j["diagnostic"].get("failedStage")=="analyze":
+            try:
+                async with asyncio.timeout(180):
+                    fixed=await self.compiler_fix(v["bundle"])
+                if safe_sdk_migration(before["lib/main.dart"],fixed):
+                    proposed=fixed;method="compiler";compiler_result="candidate"
+                else:compiler_result="unavailable" if fixed is None else "rejected"
+            except (OSError,RuntimeError,TimeoutError,ValueError):
+                # Safe absence of a compiler worker is not evidence of repair.
+                compiler_result="unavailable"
+        if proposed is None:
+            proposed=await self.repair(self.agent.jobs,client,j["name"],before["lib/main.dart"],j["diagnostic"],spec=plan["proposal"])
         code=_source(json.dumps({"source":proposed}),"app",j["name"])
         exact_owner_source(code,plan["proposal"],"app")
         check(code!=before["lib/main.dart"] and
@@ -180,7 +195,7 @@ class FactoryFlow:
         b.update(status="source_ready",reason=None,revision=1,updated=now)
         nv.update(status="prepared",reason=None,revision=1,updated=now)
         j.setdefault("history",[]).append(dict(attempt=j["attempt"],sourceSha=j["sourceSha"],
-            verificationSha=j["verificationSha"],buildId=j["buildId"],diagnostic=j["diagnostic"]))
+            verificationSha=j["verificationSha"],buildId=j["buildId"],diagnostic=j["diagnostic"],repairMethod=method,compilerFix=compiler_result))
         j.update(attempt=attempt,builderId=bid,builderRevision=1,verificationId=vid,verificationRevision=1,
                  sourceSha=artifact["sha256"],verificationSha=bundle["sha256"],buildId=key_for(j["id"],"build",attempt),
                  seen=[*j["seen"],artifact["sha256"]],status="preview",reason=None,updated=now,revision=j["revision"]+1)

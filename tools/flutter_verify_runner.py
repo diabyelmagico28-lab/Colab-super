@@ -19,6 +19,7 @@ import tempfile
 import zipfile
 
 from backend.project_verifier import digest, _BASE_FILES, _TEST_FILE, safe_analysis_issues
+from backend.flutter_sdk_knowledge import verify_installed_sdk, safe_sdk_migration
 
 # Runs before inner bwrap solely inside a NEW user/network namespace; the
 # only interface set UP is lo for Flutter's harness. No host configuration,
@@ -131,6 +132,20 @@ def _sandbox(sdk,pub,root,work,command):
     return args
 
 
+def _dart_fix_command(sdk,pub,root,work,*,apply):
+    args=_sandbox(sdk,pub,root,work,[])
+    last=len(args)-1-args[::-1].index("--")
+    args=args[:last+1]+[str(sdk/"bin/dart"),"fix","--apply" if apply else "--dry-run","--code=undefined_getter"]
+    if apply:
+        # Only this fresh scratch source directory is writable. Production
+        # verification uses the original read-only sandbox unmodified.
+        match=["--ro-bind",str(work/"lib"),"/work/lib"]
+        idx=[i for i in range(len(args)-2) if args[i:i+3]==match]
+        if len(idx)!=1:raise RuntimeError("compiler_sandbox_layout")
+        args[idx[0]]="--bind"
+    return args
+
+
 _PROBE = r"""
 import errno,os,pathlib,socket
 lines=pathlib.Path('/proc/self/status').read_text().splitlines()
@@ -166,6 +181,7 @@ def run_bundle(bundle, sdk, pub, evidence, *, timeout=90):
     evidence=Path(evidence);evidence.mkdir(mode=0o700,parents=True,exist_ok=False)
     if not (sdk/"bin/flutter").is_file() or not (sdk/"bin/cache").is_dir() or not pub.is_dir():
         raise RuntimeError("trusted_flutter_sdk_or_cache_missing")
+    if not verify_installed_sdk(sdk):raise RuntimeError("factory_sdk_version_or_catalog_mismatch")
     if not all(Path(p).is_file() for p in ("/usr/bin/unshare","/usr/bin/bwrap","/usr/bin/python3")):
         raise RuntimeError("sandbox_unavailable")
     with tempfile.TemporaryDirectory(prefix="colab-flutter-verify-") as d:
@@ -213,3 +229,87 @@ def run_bundle(bundle, sdk, pub, evidence, *, timeout=90):
             if issues:result["analysisIssues"]=issues
         (evidence/"result.json").write_text(json.dumps(result,indent=2))
         return result
+
+
+
+def propose_dart_fix(bundle,sdk,pub,evidence,*,timeout=90):
+    """Trusted offline worker returns a source-only candidate, never a PASS.
+
+    A fresh scratch project has a writable lib for the fixed Dart CLI only;
+    tests, dependencies, README, SDK and host credentials remain inaccessible
+    or read-only. Original verification must run again on any candidate.
+    """
+    sdk=Path(sdk).resolve(strict=True);pub=Path(pub).resolve(strict=True)
+    evidence=Path(evidence);evidence.mkdir(mode=0o700,parents=True,exist_ok=False)
+    if not verify_installed_sdk(sdk):raise RuntimeError("factory_sdk_version_or_catalog_mismatch")
+    if not all(Path(p).is_file() for p in ("/usr/bin/unshare","/usr/bin/bwrap","/usr/bin/python3")):
+        raise RuntimeError("sandbox_unavailable")
+    if not 1<=timeout<=180:raise ValueError("compiler_timeout")
+    def execute(key,args):
+        (evidence/(key+".command")).write_text(" ".join(args)+"\n")
+        with (evidence/(key+".log")).open("wb") as log:
+            p=subprocess.Popen(args,env={"PATH":"/usr/bin:/bin"},stdout=log,
+                               stderr=subprocess.STDOUT,start_new_session=True)
+            try:rc=p.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid,signal.SIGKILL);p.wait();rc=124
+        (evidence/(key+".exit")).write_text(f"exit={rc}\n")
+        return rc
+    with tempfile.TemporaryDirectory(prefix="colab-dart-fix-") as d:
+        root=Path(d);work=root/"project";work.mkdir(mode=0o700)
+        _extract(bundle,work)
+        original={p:(work/p).read_bytes() for p in bundle["files"]}
+        shutil.copytree(sdk/"bin/cache",root/"cache",symlinks=True)
+        shutil.copytree(pub,root/"pub",symlinks=True)
+        (root/"home").mkdir(mode=0o700)
+        if execute("sandbox",_probe_command(sdk,pub,root,work))!=0:
+            raise RuntimeError("sandbox_probe_failed")
+        if execute("pub-get",_sandbox(sdk,pub,root,work,_ALLOWED["pub-get"]))!=0:return None
+        if execute("dry-run",_dart_fix_command(sdk,pub,root,work,apply=False))!=0:return None
+        if any((work/p).read_bytes()!=value for p,value in original.items()):
+            raise RuntimeError("compiler_dry_run_changed_source")
+        # Prove the apply sandbox still protects tests and external network while
+        # allowing writes only to the isolated source copy.
+        apply_args=_dart_fix_command(sdk,pub,root,work,apply=True)
+        boundary=len(apply_args)-1-apply_args[::-1].index("--")
+        probe=_PROBE.replace(
+            "try:\n    pathlib.Path('/work/lib/.write-probe').write_text('unexpected')",
+            "marker=pathlib.Path('/work/lib/.write-probe');marker.write_text('scratch');marker.unlink()\ntry:\n    pathlib.Path('/work/test/.write-probe').write_text('unexpected')"
+        ).replace("source unexpectedly writable","tests unexpectedly writable").replace("source readonly","tests readonly; scratch writable")
+        if execute("apply-sandbox",apply_args[:boundary+1]+["/usr/bin/python3","-c",probe])!=0:
+            raise RuntimeError("compiler_apply_sandbox_probe_failed")
+        if execute("apply",apply_args)!=0:return None
+        lib=work/"lib"
+        if lib.is_symlink() or set(p.name for p in lib.iterdir())!={"main.dart"} or (lib/"main.dart").is_symlink():
+            raise RuntimeError("compiler_unexpected_source_path")
+        for path,old in original.items():
+            if path!="lib/main.dart" and ((work/path).is_symlink() or (work/path).read_bytes()!=old):
+                raise RuntimeError("compiler_changed_protected_input")
+        p=lib/"main.dart"
+        if p.stat().st_size>16000:return None
+        before=original["lib/main.dart"].decode()
+        after=p.read_text()
+        if not safe_sdk_migration(before,after):return None
+        import difflib
+        (evidence/"source.patch").write_text("".join(difflib.unified_diff(
+            before.splitlines(keepends=True),after.splitlines(keepends=True),
+            fromfile="a/lib/main.dart",tofile="b/lib/main.dart")))
+        return after
+
+
+
+def compiler_adapter(sdk,pub,evidence_root):
+    """Administrator-owned adapter, opt-in only; not an HTTP endpoint.
+
+    Supply as create_app(factory_compiler_fix=compiler_adapter(...)) on a
+    trusted worker with the pinned SDK, offline cache, and sandbox. Default
+    server deployments (including notebooks without SDK) never execute Dart.
+    """
+    import asyncio
+    import uuid
+    root=Path(evidence_root).resolve(strict=True)
+    sdk=Path(sdk).resolve(strict=True);pub=Path(pub).resolve(strict=True)
+    if not verify_installed_sdk(sdk):raise RuntimeError("factory_sdk_version_or_catalog_mismatch")
+    async def worker(bundle):
+        return await asyncio.to_thread(propose_dart_fix,bundle,sdk,pub,root/uuid.uuid4().hex,timeout=40)
+    return worker

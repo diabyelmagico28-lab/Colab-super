@@ -29,7 +29,7 @@ from .pool import Pool, discover
 from .providers import Provider, ProviderError
 
 
-def create_app(host, token, *, probe=discover, providers=None, allow_generation=False, database=":memory:", strict=False):
+def create_app(host, token, *, probe=discover, providers=None, allow_generation=False, database=":memory:", strict=False, factory_compiler_fix=None):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", host):
         raise ValueError("Set COLAB_HOST_ID to a stable unique host name")
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token):
@@ -336,7 +336,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
     builder = ProjectBuilder(plans)
     verifier = ProjectVerifier(builder)
     factory_build = FactoryBuild(verifier,factory.accounts)
-    factory_flow = FactoryFlow(verifier,factory_build)
+    factory_flow = FactoryFlow(verifier,factory_build,compiler_fix=factory_compiler_fix)
 
     async def factory_request(request):
         try:
