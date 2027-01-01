@@ -8,7 +8,40 @@ on:
 permissions:
   contents: read
 jobs:
+  linux_checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: diabyelmagico28-lab/Colab-super
+          ref: 6798890287757feea3e9eb0aea0d416bc2aa06e7
+          persist-credentials: false
+
+      - name: Check source revision
+        run: |
+          test "$(git rev-parse HEAD)" = "6798890287757feea3e9eb0aea0d416bc2aa06e7"
+          test "$(git rev-parse HEAD^{tree})" = "9f7a85924544516b644dc8eff7e115bb6bbed2f3"
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+
+      - name: Verify server, launchers and integration prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends tesseract-ocr imagemagick fonts-dejavu-core
+          python -m pip install -r backend/requirements.txt nbformat pillow
+          python -m tools.check_secrets
+          python -m tools.check_ci
+          python -m tools.contract --check
+          python -m unittest discover -v
+          python -m tools.notebooks --check
+          python -m tools.test_notebooks
+
   build_ios_ipa:
+    needs: linux_checks
     runs-on: macos-15-intel
     timeout-minutes: 25
     env:
@@ -38,16 +71,6 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-
-      - name: Verify server, launchers and integration prerequisites
-        run: |
-          python -m pip install -r backend/requirements.txt nbformat
-          python -m tools.check_secrets
-          python -m tools.check_ci
-          python -m tools.contract --check
-          python -m unittest discover -v
-          python -m tools.notebooks --check
-          python -m tools.test_notebooks
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
