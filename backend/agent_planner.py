@@ -40,7 +40,9 @@ async def propose_bundle(jobs, client, files, tests, diagnosis):
         from .isolated_repair import Blocked
         raise Blocked("invalid_model_response") from None
 
-async def _complete(jobs, client, prompt, system, *, schema=None, output_limit=None, required_model=None):
+async def _complete(jobs, client, prompt, system, *, schema=None, output_limit=None, required_model=None, timeout_seconds=175):
+    if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 300:
+        raise ValueError("bounded model timeout required")
     pool = jobs.pool
     for name in ("llama", "ollama"):
         provider = jobs.providers.get(name)
@@ -52,13 +54,13 @@ async def _complete(jobs, client, prompt, system, *, schema=None, output_limit=N
             lease = None
             if name == "ollama" and pool.cards:
                 try:
-                    lease = pool.acquire(list(pool.cards), duration=200)
+                    lease = pool.acquire(list(pool.cards), duration=timeout_seconds + 25)
                 except RuntimeError:
                     continue
             try:
                 parts = []
                 size = 0
-                async with asyncio.timeout(175):
+                async with asyncio.timeout(timeout_seconds):
                     async for part in stream_text(
                         provider, client, [dict(role="user", content=prompt)], system=system,
                         **({"schema": schema} if schema is not None else {}),

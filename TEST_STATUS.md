@@ -815,3 +815,18 @@
   external transport; Flutter6/6 including prior cases, analyzer exit0. Actual
   9.5 external run and both verified artifacts proven, new 9.6 live idea-to-build
   and exact full gates pending. Device OAuth, installation/GPU still untested.
+- Exact local candidate ec615dc32dca1be5e71f8b4df8114d24f296636f full ten gates
+  all exit0: Flutter262/262, Python368/368, pairing11/11. Immutable snapshot
+  c810c8168d451fc875d8ca41a6b71c8a840c91af, tree
+  5dbf1a309384cb238a310688c38804ad11cfd434; native notebook URLs repinned.
+- Actual 7B local-CPU model with fresh task status application idea, signed
+  server HTTP and approved isolated external GitHub connector transport test
+  in progress. The connector transport does not establish real mobile OAuth.
+- Real CPU trial on ec615dc uncovered a genuine planning timeout at the
+  190-second outer cap while the model was still generating the next
+  constrained response. No source/publication resulted. Stopped the retry
+  before external changes. Fix: only verified local planning has a bounded
+  600s multi-turn deadline; per-call output-based cap 175–300s, GPU lease
+  remains bounded and is always released; ordinary model call default
+  unchanged. Added regression tests for local/default and hard upper bound.
+  Targeted planning/factory Python43/43. Actual same-idea retest pending.

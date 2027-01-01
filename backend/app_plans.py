@@ -210,7 +210,8 @@ class ApplicationPlans:
     async def _plan(self, key, revision, epoch, client):
         try:
             snapshot = self.lookup(key)
-            async with asyncio.timeout(190):
+            from .adaptive_planning import planning_deadline
+            async with asyncio.timeout(planning_deadline(self.agent.jobs)):
                 pin={"project":self.agent.review.project,"epoch":epoch}
                 # Serialize short pin checks with status/update requests; never
                 # hold the controller lock during retrieval or model inference.

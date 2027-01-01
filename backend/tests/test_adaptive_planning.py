@@ -200,3 +200,29 @@ class AdaptivePlanning(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(normal["max_tokens"],4096//3)
         self.assertEqual(bounded["max_tokens"],128)
         self.assertNotIn("response_format",normal)
+
+class LocalPlanningDeadline(unittest.IsolatedAsyncioTestCase):
+    def test_only_verified_local_planning_gets_bounded_multiturn_budget(self):
+        from types import SimpleNamespace
+        import asyncio
+        from backend.adaptive_planning import planning_deadline,planning_call_deadline
+        plain=SimpleNamespace(providers={},locks={})
+        self.assertEqual(planning_deadline(plain),190)
+        provider=SimpleNamespace(verified=True,model="fixture",context=4096)
+        local=SimpleNamespace(providers={"llama":provider},locks={"llama":asyncio.Lock()})
+        self.assertEqual(planning_deadline(local),600)
+        provider.verified=False
+        self.assertEqual(planning_deadline(local),190)
+        self.assertEqual(planning_call_deadline(224),175)
+        self.assertEqual(planning_call_deadline(850),300)
+        self.assertEqual(planning_call_deadline(100000),300)
+    async def test_existing_model_call_default_and_planner_specific_bound(self):
+        from backend.adaptive_planning import _planning_complete
+        from unittest.mock import AsyncMock,patch
+        complete=AsyncMock(return_value=("{}", "fixture"))
+        with patch("backend.adaptive_planning._complete",complete):
+            await _planning_complete(None,None,"prompt","system",output_limit=850)
+        self.assertEqual(complete.await_args.kwargs["timeout_seconds"],300)
+        from backend.agent_planner import _complete
+        with self.assertRaises(ValueError):
+            await _complete(None,None,"prompt","system",timeout_seconds=301)
