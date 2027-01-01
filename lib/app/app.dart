@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:async';
 import 'package:crypto/crypto.dart';
 import '../core/runtime/notebook_pairing.dart';
-import '../core/runtime/browser_session.dart';
 import '../features/sessions/presentation/notebook_pair_dialog.dart';
 import '../features/browser/presentation/browser_tabs.dart';
 import 'package:flutter/material.dart';
