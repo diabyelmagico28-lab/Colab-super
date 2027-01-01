@@ -128,7 +128,7 @@ class _ModelManagerState extends State<ModelManager> {
             padding: const EdgeInsets.all(12),
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${m["id"]} · ${m["quant"]} · ${m["language"]}'),
+              Text('${m["name"] ?? m["id"]} · ${m["quant"]} · ${m["language"]}'),
               Text('${m["repo"]} · ${m["license"]}',
                   textDirection: TextDirection.ltr),
               Text(
@@ -191,7 +191,7 @@ class _ModelManagerState extends State<ModelManager> {
             if (searchError != null) Text(searchError!),
             if (error != null) Text(error!),
             if (data?['configured'] == false)
-              const Text('لم يتم إعداد كتالوج GGUF الموثوق على هذا السيرفر.'),
+              const Text('لم يتم إعداد كتالوج GGUF الموثوق على هذا السيرفر. جهّز محرك النموذج على الخادم أولًا؛ المكتبة متاحة للتصفح دون تنزيل.'),
             if (data?['error'] != null)
               Text('فشلت العملية · ${data!["error"]}'),
             if (data?['action'] != null)

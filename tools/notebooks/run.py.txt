@@ -150,3 +150,24 @@ t0=time.monotonic()
 await launch()
 print('Server setup seconds',round(time.monotonic()-t0,2))
 print('نجح الفحص المحلي للمصادقة والكروت وWebSocket وHTTP. لم يتم اختبار اتصال الهاتف.')
+
+async def prepare_model_engine():
+    # Never restart or stop a live server implicitly; a setup is optional, not
+    # part of rendering/video or the normal fast notebook bootstrap.
+    if S['process'] is not None and S['process'].poll() is None:
+        print('أوقف الخادم بعد انتهاء مهامك أولًا ثم أعد تشغيل خلية تجهيز المحرك.')
+        return
+    if os.getenv('COLAB_LLAMA_BIN') or os.getenv('COLAB_LLAMA_SHA256') or os.getenv('COLAB_MODEL_MANIFEST'):
+        print('إعداد محرك أو كتالوج مخصص موجود؛ لم يتم تغييره.')
+        return
+    if input('تنزيل محرك CUDA الرسمي المثبت (~840 MB) فقط، دون أوزان. للتأكيد اكتب INSTALL: ').strip() != 'INSTALL':
+        print('تم الإلغاء دون تنزيل أو تعديل.')
+        return
+    source_check()
+    import runpy
+    install=runpy.run_path(str(root/'backend/model_engine_setup.py'))['prepare']
+    t0=time.monotonic()
+    params=await asyncio.to_thread(install,root/'model-engine',mode='cuda')
+    os.environ.update(params)
+    print('تم التحقق من المحرك وتشغيل اختبار الإصدار؛ مدة التجهيز بالثواني',round(time.monotonic()-t0,2))
+    print('شغّل الخادم مجددًا ثم افتح مدير النماذج. اختبار GPU الحقيقي يتم عند بدء نموذج، وليس هنا.')

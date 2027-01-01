@@ -5,6 +5,7 @@ import '../../../core/state/workspace_coordinator.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/info_banner_card.dart';
 import 'model_sharding_card.dart';
+import 'model_library.dart';
 import 'server_controls.dart';
 
 /// Isolated UI panel for independent GPU connections (same host or separate servers).
@@ -56,6 +57,14 @@ class GpuSessionsPanel extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         ServerControls(coordinator.sessions),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.library_books_outlined),
+          label: const Text('مكتبة النماذج المحلية'),
+          onPressed: () => showDialog<void>(
+            context: context,
+            builder: (_) => ModelLibrary(coordinator.sessions),
+          ),
+        ),
         for (final node in coordinator.gpuPool.nodes)
           Container(
             margin: const EdgeInsets.only(bottom: 10),

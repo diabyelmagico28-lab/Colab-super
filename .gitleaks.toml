@@ -25,3 +25,12 @@ targetRules = ["generic-api-key"]
 paths = ['^notebooks/(Colab|Kaggle)Super_Offline\.ipynb$']
 regexTarget = "secret"
 regexes = ['''^1805700240f93a809efecda10640619a5e482ea5736d735f1ae6f7851eb40f04$''']
+
+
+[[allowlists]]
+description = "Exact Phase 9.2B SHA256 of hub_api.py, independently verified in generated notebook manifests"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['^notebooks/(Colab|Kaggle)Super_(Launcher|Offline)\.ipynb$']
+regexTarget = "secret"
+regexes = ['''^e6a3291fbc6420d6c55f6b4297244ca7140336b6a1a40fd79db57b64eb88fb13$''']

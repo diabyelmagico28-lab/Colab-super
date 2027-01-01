@@ -657,3 +657,26 @@
   visible notebook heading: old 3.940s, thin 3.709s (one observation, not
   a statistically established speedup). Browser showed sign-in required
   for a managed runtime, not an authenticated GPU session.
+
+## Phase 9.2B — server-owned local model library
+- Offline catalog generated from the same source-pinned 13 approved publisher
+  GGUF revisions, Qwen coding/chat/reasoning 0.5B–32B and Microsoft Phi-4.
+  Each exact file size and LFS SHA256 verified against official HF metadata.
+  Apache-2.0/MIT only; unavailable, nonpermissive or unverified variants and
+  video-generation engines not falsely advertised as installed or working.
+- Offline browsing/filtering and explicit connected-host selection, preserved
+  existing custom manifests and explicit server-side download/start/delete
+  confirms. No automatic model weights or CUDA setup on normal notebook opening.
+- Optional CUDA engine provisioning from official pinned llama.cpp b13876
+  assets (sizes and SHA256 pinned), explicit INSTALL after stopped server,
+  bounded safe extraction, version probe; cleanup on failure. Existing engine
+  and provider selections preserved. CPU archive actual verify/extract/version
+  diagnostic succeeded; CUDA/GPU and physical mobile test not yet available.
+- Actual official HF resumed download: cached verified prefix 490,351,488 bytes,
+  requested last 1,048,576 bytes, verified total 491,400,064 after resume in
+  5.89s (cloud lab's normal configured egress proxy). Direct cloud DNS failed
+  and first strict CDN allowlist rejected exact official us.aws.cdn.hf.co;
+  added only that observed host, SSRF-like unsafe redirects still rejected.
+- Targeted Python 26/26, Flutter 6/6 passed; initial widget test missed
+  off-screen dropdown, moved host selector to top and exercised actual taps;
+  old tests unchanged. Full exact-commit gates pending.

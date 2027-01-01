@@ -7,14 +7,18 @@ from pathlib import Path
 
 from aiohttp import web
 from .hub import Catalog, Engine, allocation
+from .model_library import approved_models, preview
 
 
 def configured(pool):
     path = os.getenv("COLAB_MODEL_MANIFEST")
-    if not path:
+    # Preserve an administrator's explicit catalog exactly. The built-in catalog
+    # is used only when a pinned engine has been configured on this server.
+    if not path and not (os.getenv("COLAB_LLAMA_BIN") and os.getenv("COLAB_LLAMA_SHA256")):
         return None
     root = Path(os.environ.get("COLAB_MODEL_DIR", Path.home() / ".colab-super" / "models"))
-    return Engine(pool, Catalog(root, json.loads(Path(path).read_text())))
+    entries = json.loads(Path(path).read_text()) if path else approved_models()
+    return Engine(pool, Catalog(root, entries))
 
 
 class Manager:
@@ -30,7 +34,7 @@ class Manager:
     def status(self,allowed=None):
         engine = self.engine
         if engine is None:
-            return dict(configured=False, models=[])
+            return dict(configured=False, models=[], library=preview(), engineState="setup_required")
         models = []
         for e in engine.store.entries.values():
             try:
@@ -42,6 +46,9 @@ class Manager:
                     **{k: e[k] for k in ("id", "repo", "license", "revision", "context")},
                     quant=e.get("quant", ""),
                     language=e.get("language", ""),
+                    name=e.get("name", e["id"]),
+                    category=e.get("category", "custom"),
+                    parametersB=e.get("parametersB"),
                     **engine.store.status(e),
                     devices=devices
                 )
@@ -49,6 +56,8 @@ class Manager:
         return dict(
             configured=True,
             models=models,
+            library=preview(),
+            engineState="configured",
             action=self.action,
             item=self.item,
             error=self.error,
@@ -85,6 +94,7 @@ class Manager:
                     "engine_or_device_lost",
                     "gpu_offload_unverified",
                     "download_failed",
+                    "unsafe_model_redirect",
                     "download_incomplete",
                     "unexpected_size",
                     "benchmark_failed",

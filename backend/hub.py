@@ -9,11 +9,53 @@ import shutil
 import socket
 import time
 from pathlib import Path
+from contextlib import asynccontextmanager
+from urllib.parse import urljoin, urlsplit
 
 import aiohttp
 
 from .providers import Provider
 from .chat_stream import stream_text
+
+
+_HF_DOWNLOAD_HOSTS = {
+    "huggingface.co",
+    "cas-bridge.xethub.hf.co",
+    "cdn-lfs.huggingface.co",
+    "cdn-lfs-us-1.hf.co",
+    "cdn-lfs.hf.co",
+    "cdn-lfs-eu-1.hf.co",
+    "us.aws.cdn.hf.co", # Observed official Hugging Face signed asset redirect.
+}
+
+
+def _trusted_model_url(url):
+    try:
+        p = urlsplit(url)
+        return (p.scheme == "https" and p.hostname in _HF_DOWNLOAD_HOSTS
+                and p.username is None and p.password is None and p.port in (None, 443)
+                and not p.fragment and not re.search(r"[\s\\]", url))
+    except ValueError:
+        return False
+
+
+@asynccontextmanager
+async def _model_response(client, url, headers, timeout):
+    # The model repository and revision are manifest-pinned. Follow only
+    # known HTTPS model-CDN redirects, never private/local destinations.
+    for _ in range(5):
+        if not _trusted_model_url(url):
+            raise ValueError("unsafe_model_redirect")
+        async with client.get(url, headers=headers, timeout=timeout, allow_redirects=False) as response:
+            if response.status in (301, 302, 303, 307, 308):
+                location = response.headers.get("Location")
+                if not location:
+                    raise ValueError("download_failed")
+                url = urljoin(url, location)
+                continue
+            yield response
+            return
+    raise ValueError("download_failed")
 
 
 def digest(path):
@@ -136,12 +178,14 @@ class Catalog:
                 url = f"https://huggingface.co/{e['repo']}/resolve/{e['revision']}/{f['name']}"
                 headers = {"Accept-Encoding": "identity", "Range": f"bytes={offset}-"}
                 timeout = aiohttp.ClientTimeout(total=None, sock_connect=20, sock_read=90)
-                async with client.get(url, headers=headers, timeout=timeout) as r:
+                async with _model_response(client, url, headers, timeout) as r:
                     if r.status == 200:
                         offset = 0
-                    elif r.status != 206 or not r.headers.get("Content-Range", "").startswith(
-                        f"bytes {offset}-"
-                    ):
+                    elif r.status == 206:
+                        match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", r.headers.get("Content-Range", ""))
+                        if not match or int(match[1]) != offset or int(match[3]) != f["size"] or not offset <= int(match[2]) < f["size"]:
+                            raise ValueError("download_failed")
+                    else:
                         raise ValueError("download_failed")
                     size = offset
                     start = time.monotonic()

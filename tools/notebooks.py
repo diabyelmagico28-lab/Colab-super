@@ -31,7 +31,7 @@ for p in ["Colab", "Kaggle"]:
     header=f"""# Colab Super · {p}
 {intro}
 
-شغّل الخلايا عند الحاجة فقط. دفتر واحد لكل Runtime حتى لو ظهر كرتان. الخلية الأخيرة توقف الخادم. لإتاحة المدير اختر كتالوجًا موثوقًا عبر COLAB_MODEL_MANIFEST وCOLAB_LLAMA_BIN وCOLAB_LLAMA_SHA256. لا تُدخل مفاتيح في الخلايا. الهوية والرمز عشوائيان وثابتان داخل نفس النواة فقط. لا تعِد إرسال مهمة قديمة تلقائيًا.
+شغّل الخلايا عند الحاجة فقط. دفتر واحد لكل Runtime حتى لو ظهر كرتان. خلية الإيقاف توقف الخادم. المدير يعرض المكتبة المثبتة تلقائيًا بعد تجهيز محرك CUDA الاختياري، أو استخدم إعدادك المخصص عبر COLAB_MODEL_MANIFEST وCOLAB_LLAMA_BIN وCOLAB_LLAMA_SHA256. لا تُدخل مفاتيح في الخلايا. الهوية والرمز عشوائيان وثابتان داخل نفس النواة فقط. لا تعِد إرسال مهمة قديمة تلقائيًا.
 
 الخدمات السحابية اختيارية ومقفلة افتراضيًا. ضع مفتاح الخدمة في أسرار المنصة باسم GEMINI_API_KEY أو OPENROUTER_API_KEY. حدّد COLAB_PROVIDERS وGEMINI_MODEL أو OPENROUTER_MODEL. يلزم إذن منفصل للتوليد الخارجي COLAB_ALLOW_GENERATION=1 وقد يستهلك رصيدًا. اختياريًا COLAB_NTFY_ENABLED وCOLAB_NTFY_URL وCOLAB_NTFY_TOKEN في أسرار المنصة. لا ينزّل الدفتر أوزانًا تلقائيًا ولا يفعّل خدمة مدفوعة.
 
@@ -68,6 +68,8 @@ for p in ["Colab", "Kaggle"]:
             add("## إيقاف يدوي\nانتظر انتهاء المهام. تُغلق العملية وتحرر الحجوزات؛ أي بوابة خارجية تحت إدارتك.")
             add("stop()\nprint('تم إيقاف الخادم المحلي')",True)
             dest=out/(p+"Super_Launcher.ipynb")
+        add("## تجهيز محرك النماذج (اختياري)\nلا يلزم للرندر أو فتح الدفتر. أوقف الخادم بعد انتهاء المهام، ثم شغّل هذه الخلية وأكّد تنزيل محرك CUDA المثبت. لا تُنزّل أوزانًا. بعدها شغّل الخادم كالعادة.")
+        add("await prepare_model_engine()",True)
         doc=v.new_notebook(cells=cells,metadata={"kernelspec":dict(name="python3",display_name="Python 3",language="python")})
         nb.validate(doc)
         if "--check" not in sys.argv:

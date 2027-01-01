@@ -133,3 +133,32 @@ class NativePairingConfiguration(unittest.TestCase):
         self.assertNotIn("UIApplication.shared.open(",swift)
         self.assertLess(app.index("NotebookGrant.parseLink(raw)"),app.index("BrowserBridge.call('dismissNotebookSafari', '')"))
         self.assertLess(app.index("BrowserBridge.call('dismissNotebookSafari', '')"),app.index("await showDialog<bool>"))
+
+
+class OptionalEngineSetup(unittest.IsolatedAsyncioTestCase):
+    async def test_requires_stopped_server_and_explicit_install(self):
+        import ast, asyncio, os, runpy, tempfile
+        from unittest.mock import Mock, patch
+        source=Path("tools/notebooks/run.py.txt").read_text()
+        node=next(n for n in ast.parse(source).body if isinstance(n,ast.AsyncFunctionDef) and n.name=="prepare_model_engine")
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ,{},clear=True):
+            state={"process":Mock(poll=Mock(return_value=None))}
+            verify=Mock()
+            ns={"S":state,"root":Path(d),"source_check":verify,"os":os,"asyncio":asyncio,"time":__import__("time")}
+            exec(compile(ast.Module(body=[node],type_ignores=[]),"<engine-cell>","exec"),ns)
+            with patch("builtins.input",return_value="INSTALL") as confirm, patch.object(runpy,"run_path") as load:
+                await ns["prepare_model_engine"]()
+                confirm.assert_not_called();load.assert_not_called();verify.assert_not_called()
+            state["process"]=None
+            with patch("builtins.input",return_value="NO"),patch.object(runpy,"run_path") as load:
+                await ns["prepare_model_engine"]()
+                load.assert_not_called();verify.assert_not_called()
+            installer=Mock(return_value={"COLAB_LLAMA_BIN":"/fixture/bin","COLAB_LLAMA_SHA256":"dummy","LD_LIBRARY_PATH":"/fixture/lib"})
+            with patch("builtins.input",return_value="INSTALL"),patch.object(runpy,"run_path",return_value={"prepare":installer}):
+                await ns["prepare_model_engine"]()
+                verify.assert_called_once()
+                installer.assert_called_once_with(Path(d)/"model-engine",mode="cuda")
+                self.assertEqual(os.environ["COLAB_LLAMA_BIN"],"/fixture/bin")
+            with patch("builtins.input") as confirm,patch.object(runpy,"run_path") as load:
+                await ns["prepare_model_engine"]()
+                confirm.assert_not_called();load.assert_not_called()
