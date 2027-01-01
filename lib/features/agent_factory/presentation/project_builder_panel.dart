@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import '../../../core/runtime/runtime_sessions.dart';
 import '../../../core/runtime/session_transport.dart';
+import 'project_verifier_panel.dart';
 
 /// Explicit approval to generate a source snapshot, not to run/publish/build it.
 class ProjectBuilderPanel extends StatefulWidget {
@@ -244,6 +245,19 @@ class _ProjectBuilderPanelState extends State<ProjectBuilderPanel> {
                   for (final file in (job!['files'] as Map).keys)
                     Text(file.toString()),
                   SelectableText('SHA256: ${job!['sha256']}'),
+                  FilledButton(
+                    onPressed: busy
+                        ? null
+                        : () => showDialog<void>(
+                              context: context,
+                              builder: (_) => ProjectVerifierPanel(
+                                  widget.sessions,
+                                  widget.host,
+                                  widget.project,
+                                  job!),
+                            ),
+                    child: const Text('تجهيز الاختبار المستقل'),
+                  ),
                   FilledButton(
                       onPressed: busy ? null : () => request('artifact'),
                       child: const Text('حفظ ملفات المصدر ZIP')),

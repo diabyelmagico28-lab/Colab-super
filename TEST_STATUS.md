@@ -726,3 +726,39 @@
   Analyze on generated project exit0. Immutable notebook snapshot
   f6a04ecedecaff7400230a17bb97dc74e3fd896e matches candidate local tree
   88e1daeead388dd711616e46205f0dc9fc8a6e07. Native launchers pinned to snapshot.
+
+## Phase 9.4 — independent verification and isolated repair
+- Independent test preparation receives ONLY approved requirements/acceptance
+  and package name, not existing app/test source. Trusted import preamble and
+  model-generated Dart body avoid hallucinated Flutter package names. Cosmetic
+  and common action/expected-label duplicates rejected; actual additional edge
+  required. Scope-bound immutable verification bundle, exact source and
+  independent digest, no public API accepts a PASS claim, no execution on
+  connected provider. UI labels prepared, not verified/built/published.
+- Internal trusted runner repair loop only changes lib/main.dart, no protected
+  tests/pubspec/readme, no hidden independent source in prompt; exact source
+  and test SHA, nonzero test counts, skipped/empty/malformed reports never
+  accepted, max three bounded changes, rollback original on failure.
+- Linux external verification worker runs fixed offline Flutter CLI inside
+  outer fresh user/network/mount/PID namespace and inner bubblewrap with
+  cap-drop ALL, no new privileges, disabled nested userns, readonly source
+  and test mounts, private writable SDK cache/pub-cache/home/project build
+  state. Only loopback in private network enabled; external connectivity
+  unavailable, no host workspace or environment secrets. No fallback to
+  unsandboxed execution. SDK absolute paths preserved for pinned cache.
+- Actual sandbox probes: default bwrap network setup initially failed
+  NETLINK_ROUTE; outer unshare + inner bwrap preserved network isolation,
+  CapEff=0, NoNewPrivs=1. Actual Flutter offline pubget, analyze and widget
+  test passed after private loopback setup; fixed owner fixture full runner
+  analyzed/visible/independent 0/0/0, 1+1 tests, no skips. No sandbox or
+  AppArmor/global policy disabled.
+- Actual 7B independent candidate hallucinated package:material, rejected.
+  Trusted preamble fixed this; earlier machine JSON arrays handled by
+  count parser; semantic equivalent action sequence refused rather than
+  accept merely different finder syntax. Actual 7B generated independent
+  test with extra reset-at-zero behavior. Healthy baseline actual sandbox
+  all three exits0; planted increment-by-two bug in fixture copy passes
+  analyzer but visible and independent actual exit1 with same protected
+  digests. Actual source-only repair in progress; no code changed manually.
+- Targeted Python verifier12/12, Flutter4/4, analyzer exit0. Full exact
+  verification and repaired artifact evidence pending.

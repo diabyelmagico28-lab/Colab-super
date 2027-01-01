@@ -14,6 +14,7 @@ from .agent_review import ProjectReview
 from .agent_tasks import AgentTasks
 from .app_plans import ApplicationPlans
 from .project_builder import ProjectBuilder
+from .project_verifier import ProjectVerifier
 from .factory import Factory
 from .browser_agent import decide
 from .remote_reader import RemoteReader
@@ -121,6 +122,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
     async def shutdown(_):
         factory.accounts.prune(close=True)
         await reader.close()
+        await verifier.close()
         await builder.close()
         await plans.close()
         await agent.close()
@@ -328,6 +330,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
     factory = Factory(agent)
     plans = ApplicationPlans(agent)
     builder = ProjectBuilder(plans)
+    verifier = ProjectVerifier(builder)
 
     async def factory_request(request):
         try:
@@ -362,6 +365,14 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
             raise web.HTTPGatewayTimeout() from None
 
     app.router.add_post("/v1/agent/project-builder", project_builder)
+
+    async def project_verifier(request):
+        try:
+            return reply(**await verifier.handle(await body(request), client))
+        except TimeoutError:
+            raise web.HTTPGatewayTimeout() from None
+
+    app.router.add_post("/v1/agent/project-verifier", project_verifier)
     async def browser_step(request):
         return reply(**decide(await body(request), pool.epoch))
 
