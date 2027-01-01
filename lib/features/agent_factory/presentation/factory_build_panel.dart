@@ -14,11 +14,13 @@ class FactoryBuildPanel extends StatefulWidget {
     this.host,
     this.project,
     this.verification, {
+    this.existingDelivery,
     super.key,
   });
   final RuntimeSessions sessions;
   final String host, project;
   final Json verification;
+  final Json? existingDelivery;
   @override
   State<FactoryBuildPanel> createState() => _FactoryBuildPanelState();
 }
@@ -46,7 +48,14 @@ class _FactoryBuildPanelState extends State<FactoryBuildPanel> {
   void initState() {
     super.initState();
     target = widget.sessions.lookup(widget.host);
-    WidgetsBinding.instance.addPostFrameCallback((_) => call('repos'));
+    final existing = widget.existingDelivery;
+    if (existing != null) {
+      id = existing['id'] as String;
+      row = {'repo': existing['repo']};
+      job = existing;
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => call('repos'));
+    }
   }
 
   bool get active =>

@@ -227,7 +227,20 @@ class FactoryBuild:
         check(j.get("run",r["id"])==r["id"])
         j["run"]=r["id"]
         if r["status"]!="completed":self.save(j,"running");return
-        if r["conclusion"]!="success":self.save(j,"failed","workflow_failed");return
+        if r["conclusion"]!="success":
+            # A repair decision may use only a confirmed failed test/analyzer
+            # step from this exact run, never hidden output or model claims.
+            jobs=await t.request(client,f"/actions/runs/{j['run']}/jobs?per_page=50")
+            rows=[x for x in jobs.get("jobs",[]) if x.get("name")=="verify" and
+                  x.get("head_sha")==j["commit"] and x.get("conclusion")=="failure"]
+            if len(rows)==1:
+                categories={"Analyze generated application":"analyze",
+                            "Run original widget tests":"visible",
+                            "Run independent acceptance tests":"independent"}
+                failed=[categories[x["name"]] for x in rows[0].get("steps",[])
+                        if x.get("conclusion")=="failure" and x.get("name") in categories]
+                if len(failed)==1:j["diagnostic"]={"failedStage":failed[0]}
+            self.save(j,"failed","workflow_failed");return
         jobs=await t.request(client,f"/actions/runs/{j['run']}/jobs?per_page=50")
         check(jobs["total_count"]==len(JOBS)==len(jobs["jobs"]))
         for row in jobs["jobs"]:

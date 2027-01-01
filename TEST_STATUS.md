@@ -799,3 +799,19 @@
   actual analyzer zero, 1 original + 1 independent widget test successful.
   Hardened run 53090428927 machine reports 1+1, skipped0, analyze no issues;
   native builds running. Actual artifact bytes checked separately before PASS.
+
+### Phase 9.6 — end-to-end factory orchestration (candidate, 2027-01-01)
+- Existing plan and source/verifier/build APIs remain available. Approved-plan
+  factory flow durable SQLite records, deterministic child IDs, one explicit
+  public-source/build/limited-repair approval. Background execution survives
+  closing the UI; pause stops follow-up work but cannot revoke a dispatched
+  GitHub run. Exact status reattachment and no duplicate branch.
+- Automatically proposes source-only bounded repair for an exact failed
+  analyzer/original/independent test step only; no build-environment repair,
+  unchanged visible and independent test hashes, original source retained,
+  up to user-approved three attempts, no hidden source/output in repair prompt.
+  Repeated/unchanged/oversized repairs block. No model-controlled workflow.
+- Targeted Python16/16 including real local HTTP authentication and mocked
+  external transport; Flutter6/6 including prior cases, analyzer exit0. Actual
+  9.5 external run and both verified artifacts proven, new 9.6 live idea-to-build
+  and exact full gates pending. Device OAuth, installation/GPU still untested.

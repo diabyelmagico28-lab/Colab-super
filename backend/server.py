@@ -16,6 +16,7 @@ from .app_plans import ApplicationPlans
 from .project_builder import ProjectBuilder
 from .project_verifier import ProjectVerifier
 from .factory_build import FactoryBuild
+from .factory_flow import FactoryFlow
 from .factory import Factory
 from .browser_agent import decide
 from .remote_reader import RemoteReader
@@ -121,6 +122,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
                 await notices.close()
 
     async def shutdown(_):
+        await factory_flow.close()
         await factory_build.close()
         factory.accounts.prune(close=True)
         await reader.close()
@@ -334,6 +336,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
     builder = ProjectBuilder(plans)
     verifier = ProjectVerifier(builder)
     factory_build = FactoryBuild(verifier,factory.accounts)
+    factory_flow = FactoryFlow(verifier,factory_build)
 
     async def factory_request(request):
         try:
@@ -386,6 +389,15 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
 
     app.router.add_post("/v1/agent/factory-build", factory_build_request)
 
+    async def factory_flow_request(request):
+        try:
+            return reply(**await factory_flow.handle(await body(request), client))
+        except TimeoutError:
+            raise web.HTTPGatewayTimeout() from None
+        except (ValueError,TypeError,KeyError,AttributeError,IndexError):
+            raise web.HTTPBadGateway() from None
+
+    app.router.add_post("/v1/agent/factory-flow", factory_flow_request)
     async def browser_step(request):
         return reply(**decide(await body(request), pool.epoch))
 

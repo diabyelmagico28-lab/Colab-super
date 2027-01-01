@@ -3,6 +3,7 @@ import '../../../core/runtime/runtime_sessions.dart';
 import '../../../core/runtime/session_transport.dart';
 import 'agent_tasks.dart' show newTaskId;
 import 'project_builder_panel.dart';
+import 'factory_flow_panel.dart';
 
 /// A project-specific planning workspace. A reviewed specification is not
 /// permission to run tools, publish code or start a build.
@@ -523,6 +524,14 @@ class _ApplicationPlanPanelState extends State<ApplicationPlanPanel> {
                   builder: (_) => ProjectBuilderPanel(widget.sessions, host!, widget.project, p),
                 ),
                 child: const Text('توليد مشروع Flutter معزول'),
+              ),
+            if (state == 'approved' && host != null)
+              FilledButton(
+                onPressed: busy ? null : () => showDialog<void>(
+                  context: context,
+                  builder: (_) => FactoryFlowPanel(widget.sessions, host!, widget.project, p),
+                ),
+                child: const Text('نفّذ مصنع التطبيقات التلقائي'),
               ),
             if (state == 'approved')
               TextButton(
