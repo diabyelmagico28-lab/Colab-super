@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:async';
 import 'package:crypto/crypto.dart';
 import '../core/runtime/notebook_pairing.dart';
+import '../core/runtime/browser_session.dart';
 import '../features/sessions/presentation/notebook_pair_dialog.dart';
 import '../features/browser/presentation/browser_tabs.dart';
 import 'package:flutter/material.dart';
@@ -101,6 +102,19 @@ class _ColabSuperAppState extends State<ColabSuperApp>
     _pendingPairing = null;
     _presentingPairing = true;
     try {
+      if (Platform.isIOS) {
+        try {
+          await BrowserBridge.call('dismissNotebookSafari', '');
+        } catch (_) {
+          if (mounted) {
+            ScaffoldMessenger.maybeOf(c)?.showSnackBar(const SnackBar(
+              content:
+                  Text('إذا بقي الدفتر ظاهرًا اضغط تم للعودة إلى تأكيد الربط.'),
+            ));
+          }
+        }
+      }
+      if (!mounted || !c.mounted) return;
       await showDialog<bool>(
         context: c,
         barrierDismissible: false,

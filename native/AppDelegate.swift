@@ -132,12 +132,23 @@ private final class ProfileBrowserFactory: NSObject, FlutterPlatformViewFactory 
   private let messenger: FlutterBinaryMessenger
   private var clearing = Set<UUID>()
   private var active = [UUID: NSHashTable<ProfilePage>]()
+  private weak var notebookSafari: SFSafariViewController?
   init(_ messenger: FlutterBinaryMessenger) {
     self.messenger = messenger
     super.init()
     let control = FlutterMethodChannel(name: "colab_super/browser", binaryMessenger: messenger)
     control.setMethodCallHandler { [weak self] call, reply in
       guard let self = self else { reply(browserError("closed")); return }
+      // Only dismiss the specific notebook controller after the app has
+      // validated a pairing link. Never dismiss an isolated browser profile.
+      if call.method == "dismissNotebookSafari" {
+        guard let safari = self.notebookSafari, safari.presentingViewController != nil else {
+          reply(true); return
+        }
+        self.notebookSafari = nil
+        safari.dismiss(animated: true) { reply(true) }
+        return
+      }
       if call.method == "safari" {
         let sites = ["colab": "https://colab.research.google.com/",
                      "colab-notebook": "https://colab.research.google.com/github/diabyelmagico28-lab/Colab-super/blob/3671a73831a6b144a5679eabc190be78d5eca295/notebooks/ColabSuper_Launcher.ipynb",
@@ -147,14 +158,6 @@ private final class ProfileBrowserFactory: NSObject, FlutterPlatformViewFactory 
                      "chat": "https://www.google.com/"]
         guard let key = call.arguments as? String, let site = sites[key],
               let url = URL(string: site) else { reply(browserError("invalid")); return }
-        // Notebook launch uses the system browser so an intentional deep-link
-        // tap can reopen the app; other trusted sites retain the safe Safari UI.
-        if key == "colab-notebook" || key == "kaggle-notebook" {
-          UIApplication.shared.open(url, options: [:]) { ok in
-            if ok { reply(true) } else { reply(browserError("unavailable")) }
-          }
-          return
-        }
         // Safari's UI is presented inside the app. It is outside the isolated stores.
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
           .filter { $0.activationState == .foregroundActive }
@@ -165,6 +168,9 @@ private final class ProfileBrowserFactory: NSObject, FlutterPlatformViewFactory 
           return
         }
         let safari = SFSafariViewController(url: url)
+        if key == "colab-notebook" || key == "kaggle-notebook" || key == "kaggle" {
+          self.notebookSafari = safari
+        }
         root.present(safari, animated: true) { reply(true) }
         return
       }

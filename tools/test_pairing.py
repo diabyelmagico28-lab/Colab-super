@@ -121,3 +121,15 @@ class NativePairingConfiguration(unittest.TestCase):
         entries=[e for e in activity.findall("intent-filter/data") if e.get(key+"scheme")=="colabsuper"]
         self.assertEqual(len(entries),1);self.assertEqual(entries[0].get(key+"host"),"pair")
         self.assertEqual(root.find("application").get(key+"usesCleartextTraffic"),"false")
+
+    def test_ios_notebook_return_dismisses_only_tracked_safari(self):
+        swift=Path("native/AppDelegate.swift").read_text()
+        app=Path("lib/app/app.dart").read_text()
+        self.assertIn("private weak var notebookSafari: SFSafariViewController?",swift)
+        self.assertIn("let safari = self.notebookSafari, safari.presentingViewController != nil",swift)
+        self.assertIn("self.notebookSafari = nil",swift)
+        self.assertIn("safari.dismiss(animated: true) { reply(true) }",swift)
+        self.assertIn("SFSafariViewController(url: url)",swift)
+        self.assertNotIn("UIApplication.shared.open(",swift)
+        self.assertLess(app.index("NotebookGrant.parseLink(raw)"),app.index("BrowserBridge.call('dismissNotebookSafari', '')"))
+        self.assertLess(app.index("BrowserBridge.call('dismissNotebookSafari', '')"),app.index("await showDialog<bool>"))

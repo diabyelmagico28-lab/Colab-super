@@ -645,3 +645,15 @@
 - Immutable notebook revision 3671a73831a6b144a5679eabc190be78d5eca295 (verified
   tree e1ba00829cb7510b7a7e52fc240a374801da9eac). Native launch URLs and exact
   regression-test revision pinned to it.
+- Full exact candidate 5824a49: Flutter 250 passed / 1 failed; existing native
+  in-app Safari invariant rejected the external UIApplication.open call.
+  The test was unchanged: removed the external launch, restored in-app
+  SFSafariViewController, and track/dismiss only the notebook controller after
+  a valid pairing link. Flutter targeted browser + pairing 34/34 passed;
+  native configuration static checks 3/3 passed. Physical iOS handoff
+  and native compiler remain unverified locally.
+- Public GitHub artifact fetch: HTTP 200, 196,327 response bytes, verified
+  142,278 binary bytes, 2.78s. Official Colab opening, same browser/tab,
+  visible notebook heading: old 3.940s, thin 3.709s (one observation, not
+  a statistically established speedup). Browser showed sign-in required
+  for a managed runtime, not an authenticated GPU session.
