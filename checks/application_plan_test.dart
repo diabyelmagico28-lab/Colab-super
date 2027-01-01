@@ -15,7 +15,7 @@ class _Sessions extends Fake implements RuntimeSessions {
 
 class _Api extends Fake implements SessionApi {
   final calls = <Json>[];
-  bool wrongScope = false, forgedExecution = false;
+  bool wrongScope = false, forgedExecution = false, forgedMemory = false;
   String status = 'review';
   int revision = 2;
   String? id;
@@ -73,6 +73,41 @@ class _Api extends Fake implements SessionApi {
     calls.add(d);
     final op = d['op'];
     if (op == 'list') return {'project': 'A', 'epoch': 'e', 'plans': <Json>[]};
+    if (op == 'memory')
+      return {
+        'project': wrongScope ? 'foreign' : 'A',
+        'epoch': 'e',
+        'commit': 'a' * 40,
+        'scanned': 2,
+        'skipped': 0,
+        'truncated': false,
+        'bytes': 640,
+        'reason': null,
+        'hits': [
+          {
+            'path': 'lib/invoice.dart',
+            'sha256': 'c' * 64,
+            'line': 8,
+            'excerpt': 'class InvoiceStore {}',
+            'symbols': [
+              {'name': 'InvoiceStore', 'line': 8}
+            ],
+            'dependencies': ['dart:convert'],
+            'score': 3
+          }
+        ],
+        'decisions': [
+          {
+            'id': 'd' * 32,
+            'updated': 123,
+            'title': 'Offline invoice',
+            'requirements': ['Store invoice'],
+            'score': 1,
+            'source': 'owner_approved_spec',
+            'authorization': forgedMemory
+          }
+        ]
+      };
     if (op == 'create') id = d['id'] as String;
     return result(op as String);
   }
@@ -125,6 +160,37 @@ void main() {
       expect(find.text('تحديث حالة الخطة'), findsOneWidget);
     });
   }
+
+  testWidgets(
+      'project memory preview is scoped reference, never execution authorization',
+      (t) async {
+    final s = _Sessions();
+    await begin(t, s);
+    await t.enterText(
+        find.widgetWithText(TextField, 'بحث في ذاكرة المشروع'), 'invoice');
+    await tap(t, 'اعرض ذاكرة المشروع');
+    expect(s.api.calls.last['op'], 'memory');
+    expect(s.api.calls.last['query'], 'invoice');
+    expect(find.text('lib/invoice.dart:8'), findsOneWidget);
+    expect(find.text('قرار سابق: Offline invoice'), findsOneWidget);
+    expect(find.text('الذاكرة مرجع فقط؛ لا تمنح صلاحيات تنفيذ أو رفع.'),
+        findsOneWidget);
+    expect(s.api.calls.where((x) => x['op'] == 'approve'), isEmpty);
+  });
+
+  testWidgets(
+      'memory preview rejects a forged authorization without mutating plan',
+      (t) async {
+    final s = _Sessions();
+    await begin(t, s);
+    s.api.forgedMemory = true;
+    await t.enterText(
+        find.widgetWithText(TextField, 'بحث في ذاكرة المشروع'), 'invoice');
+    await tap(t, 'اعرض ذاكرة المشروع');
+    expect(find.textContaining('تعذّر قراءة ذاكرة المشروع'), findsOneWidget);
+    expect(find.text('lib/invoice.dart:8'), findsNothing);
+    expect(find.text('أوافق على المواصفات فقط'), findsOneWidget);
+  });
 
   testWidgets('clarifications require revision and cannot be approved directly',
       (t) async {

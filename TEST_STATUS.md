@@ -574,3 +574,29 @@
 - Live GPU on Colab/Kaggle, physical-device tests, and downstream application
   creation/build remain unverified here. No change to ordinary chat generation.
 - Matching immutable public notebook source snapshot: 699307a7cdf51066d9c03420ec6a70c620f8388a, tree 7aa2f97d7b54790fc04e0887284be83df9d4f846, equal to local source commit 77c0d48530cea646e1be1e8e8d681bbe071e56c3. Native notebook pointers and the exact-version pairing assertion now reference this snapshot; no assertion conditions were weakened. No automatic build was dispatched.
+
+## 2027-01-01 — Phase 9.2 project memory and source grounding
+
+- Read-only deterministic retrieval from the authenticated, administrator-pinned
+  Git tree; bounded source bytes/files/hits, AST/lexical symbol and dependency
+  metadata, Arabic/English query concepts, literal-secret and redaction checks.
+  No working-tree/untracked reads or external embedding service. Approved plan
+  references persist in the same project/snapshot scope without authorization.
+  Generic words such as offline cannot retrieve unrelated approved app plans.
+- Flutter plan panel exposes memory search and validates every returned scope,
+  source/hash and non-authorizing decision. No execution or external approval.
+- Real authenticated local Git/HTTP regression exposed concurrent background pin
+  and status polling HTTP 429; permanent regression failed before and passed
+  after serializing short pin checks without locking inference or retrieval.
+- Actual CPU Qwen2.5-Coder-7B memory diagnostic (not a mock) selected a randomized
+  existing source identifier from a synthetic pinned Git repository and proposed
+  a call assertion tied to invoice persistence. Pinned-only run exit 0, 152.79s;
+  no-memory and earlier incomplete source-grounding attempts did not pass.
+  The owner-specific reference is verified against a bounded source catalog and
+  bound once, in-place, rather than duplicating an architecture requirement.
+  This is a plan, not proof an application was generated or run. Full comparison
+  and exact-commit tests are reported in the phase 9.2 evidence archive.
+- Targeted Python regression/HTTP tests: 47/47, exit 0. Targeted Flutter UI and
+  loopback: 7/7 after regenerating the backend pin. No new dependency or change
+  to ordinary chat/media behavior. GPU, physical devices, and downstream
+  app creation and builds remain separate unverified stages.

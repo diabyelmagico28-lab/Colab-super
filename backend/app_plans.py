@@ -13,6 +13,7 @@ import time
 from aiohttp import web
 from .agent_planner import _complete
 from .log_redaction import redact
+from .project_memory import ProjectMemory
 
 _ID = re.compile(r"^[a-f0-9]{32}$")
 _HASH = re.compile(r"^[a-f0-9]{64}$")
@@ -97,14 +98,14 @@ def validate_proposal(text):
         raise web.HTTPUnprocessableEntity() from None
 
 
-async def propose_application(jobs, client, idea, answers):
+async def propose_application(jobs, client, idea, answers, *, memory=None):
     from .adaptive_planning import local_profile, compact_plan, staged_plan
     profile = local_profile(jobs)
     if profile is not None:
         if profile["strategy"] == "staged_quality":
-            return await staged_plan(jobs, client, idea, answers, [],
+            return await staged_plan(jobs, client, idea, answers, memory or [],
                                      text_check=_text, validate=validate_proposal)
-        return await compact_plan(jobs, client, idea, answers,
+        return await compact_plan(jobs, client, idea, answers, memory=memory,
                                   text_check=_text, validate=validate_proposal)
     prompt = json.dumps({"idea": idea, "clarifications": answers}, ensure_ascii=False)
     for attempt in range(2):
@@ -140,6 +141,7 @@ class ApplicationPlans:
         self.planner = planner
         self.lock = asyncio.Lock()
         self.running = {}
+        self.memory = ProjectMemory(agent)
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS application_plans("
             "scope TEXT NOT NULL,id TEXT NOT NULL,updated INTEGER NOT NULL,data TEXT NOT NULL,"
@@ -159,6 +161,8 @@ class ApplicationPlans:
         plan["updated"] = int(time.time())
         plan["history"] = (plan["history"] + [[status, plan["updated"]]])[-24:]
         with self.db:
+            if status == "approved" and plan.get("reason") == "execution_not_enabled":
+                plan["memoryStatus"] = "recorded" if self.memory.record_approved(plan) else "redaction_skipped"
             self.db.execute(
                 "INSERT OR REPLACE INTO application_plans VALUES(?,?,?,?)",
                 (self.agent.scope, plan["id"], plan["updated"], json.dumps(plan, ensure_ascii=False)),
@@ -207,8 +211,25 @@ class ApplicationPlans:
         try:
             snapshot = self.lookup(key)
             async with asyncio.timeout(190):
+                pin={"project":self.agent.review.project,"epoch":epoch}
+                # Serialize short pin checks with status/update requests; never
+                # hold the controller lock during retrieval or model inference.
+                async with self.lock:
+                    await self._pin(pin)
+                memory=await self.memory.search(snapshot["idea"],budget=2000)
+                # Serialize short pin checks with status/update requests; never
+                # hold the controller lock during retrieval or model inference.
+                async with self.lock:
+                    await self._pin(pin)
+                reference=[dict(kind="approved_spec",**row) for row in memory["decisions"]]+[
+                    dict(kind="source_reference",**row) for row in memory["hits"]]
                 proposal, model = await self.planner(
-                    self.agent.jobs, client, snapshot["idea"], snapshot["answers"])
+                    self.agent.jobs, client, snapshot["idea"], snapshot["answers"],
+                    **({"memory":reference} if reference else {}))
+                # Serialize short pin checks with status/update requests; never
+                # hold the controller lock during retrieval or model inference.
+                async with self.lock:
+                    await self._pin(pin)
             async with self.lock:
                 current = self.lookup(key)
                 if (not current or current["revision"] != revision or
@@ -222,6 +243,9 @@ class ApplicationPlans:
                 # their structure. Never treat a model-produced action as executable.
                 current["proposal"] = validate_proposal(json.dumps(proposal, ensure_ascii=False))
                 current["model"] = _text(model, 180)
+                current["memory"] = {"commit":memory["commit"],"sources":len(memory["hits"]),
+                                     "decisions":len(memory["decisions"]),"truncated":memory["truncated"],
+                                     "reason":memory["reason"]}
                 current["reason"] = None
                 if current["proposal"]["questions"]:
                     self._save(current, "needs_clarification")
@@ -247,7 +271,7 @@ class ApplicationPlans:
         if self.running:
             raise web.HTTPTooManyRequests()
         plan.update(epoch=self.agent.jobs.pool.epoch, proposal=None, approval=None,
-                    reason=None, model=None, steps=graph())
+                    reason=None, model=None, memory=None, steps=graph())
         self._save(plan, "planning")
         self.running[plan["id"]] = asyncio.create_task(
             self._plan(plan["id"], plan["revision"], plan["epoch"], client)
@@ -267,6 +291,7 @@ class ApplicationPlans:
     async def handle(self, d, client):
         fields = {
             "list": set(), "status": {"id"}, "create": {"id", "idea"},
+            "memory": {"query"},
             "revise": {"id", "revision", "answer"},
             "review": {"id", "revision"},
             "approve": {"id", "revision", "approval"},
@@ -290,6 +315,12 @@ class ApplicationPlans:
                 return dict(project=self.agent.review.project, epoch=self.agent.jobs.pool.epoch,
                             plans=[{k: p[k] for k in ("id", "status", "revision", "updated")}
                                    for p in (self._current(json.loads(row[0])) for row in rows)])
+            if op == "memory":
+                result=await self.memory.search(_text(d["query"],3200))
+                await self._pin(d)
+                if self.agent.mode != "write":
+                    raise web.HTTPForbidden()
+                return dict(project=self.agent.review.project,epoch=self.agent.jobs.pool.epoch,**result)
             key = d["id"]
             if not isinstance(key, str) or not _ID.fullmatch(key):
                 raise web.HTTPBadRequest()
