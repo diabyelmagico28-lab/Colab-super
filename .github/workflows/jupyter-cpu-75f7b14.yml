@@ -1,0 +1,31 @@
+name: Jupyter CPU integration 75f7b14
+on:
+  push:
+    branches: ['lab/jupyter-cpu-75f7b14']
+permissions:
+  contents: read
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check source and prepare local tools
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object lib/core/runtime/official_notebook.dart)" = 7dda5baa792912980eb27c3ab2c427f0deee5c3f
+          test "$(git hash-object tests/live_lab/jupyter_kernel_test.dart)" = bd9c19e5f8f8729787e5adf5474bae4f58e7a7f2
+          test "$(git hash-object tests/live_lab/run_jupyter_lab.py)" = bc8d0bff87dc84846ee6b9e298ada4caa70d1c44
+          python3 -m venv "$RUNNER_TEMP/lab"
+          "$RUNNER_TEMP/lab/bin/python" -m pip install --quiet jupyter-server==2.17.0 ipykernel==6.30.1
+          git clone --depth 1 --branch 3.44.0 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Execute two independent arithmetic probes using authenticated localhost Jupyter
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: 'true'
+          RUN_LIVE_TESTS: '1'
+        run: |
+          flutter pub get --enforce-lockfile
+          "$RUNNER_TEMP/lab/bin/python" tests/live_lab/run_jupyter_lab.py
