@@ -719,3 +719,10 @@
   added exact signature guard and supported Flutter finder instructions; compact
   test context uses public widget hints instead of entire implementation.
   Actual re-generation pending. No generated source manually patched.
+- Actual second model generation source ZIP 1519 bytes, SHA256
+  2441b23d1ae60d04d2f6c8d80389426bd07ed1663aa3fd63d13c7860a016eb0b, time 198.64s
+  including concurrent full local gates. Generated task-specific Flutter test
+  now uses valid find.descendant/matchRoot instead of nonexistent key param.
+  Analyze on generated project exit0. Immutable notebook snapshot
+  f6a04ecedecaff7400230a17bb97dc74e3fd896e matches candidate local tree
+  88e1daeead388dd711616e46205f0dc9fc8a6e07. Native launchers pinned to snapshot.
