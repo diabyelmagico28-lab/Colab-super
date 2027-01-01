@@ -15,6 +15,7 @@ from .agent_tasks import AgentTasks
 from .app_plans import ApplicationPlans
 from .project_builder import ProjectBuilder
 from .project_verifier import ProjectVerifier
+from .factory_build import FactoryBuild
 from .factory import Factory
 from .browser_agent import decide
 from .remote_reader import RemoteReader
@@ -120,6 +121,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
                 await notices.close()
 
     async def shutdown(_):
+        await factory_build.close()
         factory.accounts.prune(close=True)
         await reader.close()
         await verifier.close()
@@ -331,6 +333,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
     plans = ApplicationPlans(agent)
     builder = ProjectBuilder(plans)
     verifier = ProjectVerifier(builder)
+    factory_build = FactoryBuild(verifier,factory.accounts)
 
     async def factory_request(request):
         try:
@@ -373,6 +376,16 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
             raise web.HTTPGatewayTimeout() from None
 
     app.router.add_post("/v1/agent/project-verifier", project_verifier)
+    async def factory_build_request(request):
+        try:
+            return reply(**await factory_build.handle(await body(request), client))
+        except TimeoutError:
+            raise web.HTTPGatewayTimeout() from None
+        except (ValueError,TypeError,KeyError,AttributeError,IndexError):
+            raise web.HTTPBadGateway() from None
+
+    app.router.add_post("/v1/agent/factory-build", factory_build_request)
+
     async def browser_step(request):
         return reply(**decide(await body(request), pool.epoch))
 

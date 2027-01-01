@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import '../../../core/runtime/runtime_sessions.dart';
 import '../../../core/runtime/session_transport.dart';
+import 'factory_build_panel.dart';
 
 /// Prepares a protected independent acceptance bundle; it cannot set PASS.
 class ProjectVerifierPanel extends StatefulWidget {
@@ -163,6 +164,11 @@ class _ProjectVerifierPanelState extends State<ProjectVerifierPanel> {
             FilledButton(
                 onPressed: busy ? null : () => call('artifact'),
                 child: const Text('حفظ ZIP للتحقق الخارجي')),
+            FilledButton(
+                onPressed: busy ? null : () => showDialog<void>(
+                    context: context,
+                    builder: (_) => FactoryBuildPanel(widget.sessions, widget.host, widget.project, verification!)),
+                child: const Text('تحقق وابنِ عبر GitHub')),
           ] else if (verification?['status'] != 'preparing')
             FilledButton(
                 onPressed: busy ? null : () => call('prepare'),

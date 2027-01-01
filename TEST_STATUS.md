@@ -771,3 +771,23 @@
   Flutter258, Python352, pairing11, all ten exact gates exit0. Snapshot
   1bf31bc7a373eed272a17cc9c41dd60dc25e1057 verified exact tree
   183bd4850397f4482af86f1d102593531840679e and mobile notebook URLs pinned.
+
+### Phase 9.5 — isolated GitHub factory delivery (candidate, 2027-01-01)
+- Public dedicated repository only, explicit separate publication/build approval,
+  no main/master mutation. Exact server-generated source + independent bundle,
+  pinned workflow, new immutable factory/run-* ref, durable pre-ref journal.
+  An uncertain ref is reconciled read-only; no blind retry or second branch.
+- Standard Ubuntu and macOS Intel GitHub runners only; fixed SHA-pinned actions,
+  read-only job permissions, no repository credentials persisted, no model YAML.
+  Real analysis and original/independent machine test reports require positive
+  counts, success and zero skips. APK signature check and arm64 unsigned IPA
+  verification. Artifacts are not declared built/verified bytes until downloaded,
+  checked against GitHub digest, exact manifest/commit, payload SHA and container.
+- Isolated lab initial actual run 53089986469: initial verify job passed,
+  native builds awaiting results. Hardened machine-count/signature workflow
+  exact generated-source lab revision 8f1ac6dd3a551ac1faed2c6cf21daafe66ccedca,
+  run 53090428927 awaiting results; primary and lab main unchanged.
+- Targeted Python 8/8 (including actual local HTTP auth; mock GitHub transport),
+  Flutter 4/4 including previous verifier cases, analyze exit0 before final
+  regeneration. Full exact gate, real artifact readback, and live app GitHub
+  device/account path not yet proven. Physical device install requires signing.
