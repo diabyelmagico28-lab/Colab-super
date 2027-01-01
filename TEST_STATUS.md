@@ -762,3 +762,12 @@
   digests. Actual source-only repair in progress; no code changed manually.
 - Targeted Python verifier12/12, Flutter4/4, analyzer exit0. Full exact
   verification and repaired artifact evidence pending.
+- Actual 7B repair changed exactly one line in isolated faulty fixture:
+  _counter += 2 -> _counter += 1 (2 changed diff lines), new source artifact
+  264746c33286222b029d44a499f4401c1c8fcd8e2f7140a01c37a2cdf1c6f376.
+  Actual sandbox analyzer0, visible0, independent0 (1+1 tests, skipped0).
+  Same independent SHA d5fed7cd5c1c271ff770b4072853eed352237ca2d8851afef85b5343872264ca
+  and identical visible test, first repair attempt exit0. Full local
+  Flutter258, Python352, pairing11, all ten exact gates exit0. Snapshot
+  1bf31bc7a373eed272a17cc9c41dd60dc25e1057 verified exact tree
+  183bd4850397f4482af86f1d102593531840679e and mobile notebook URLs pinned.
