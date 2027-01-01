@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
 import '../../../core/runtime/runtime_sessions.dart';
 import '../../../core/runtime/session_transport.dart';
 
@@ -83,8 +82,7 @@ class _FactoryBuildPanelState extends State<FactoryBuildPanel> {
     );
     if (!active ||
         r['project'] != widget.project ||
-        r['epoch'] != target!.epoch)
-      throw const FormatException();
+        r['epoch'] != target!.epoch) throw const FormatException();
     if (op != 'repos' &&
         (r['id'] != id ||
             r['verificationSha'] != widget.verification['sha256'] ||
@@ -150,7 +148,7 @@ class _FactoryBuildPanelState extends State<FactoryBuildPanel> {
     Directory? tmp;
     IOSink? sink;
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await widget.sessions.owner.documents();
       tmp = await dir.createTemp('factory-');
       final part = File('${tmp.path}/download.part');
       sink = part.openWrite();
@@ -216,94 +214,95 @@ class _FactoryBuildPanelState extends State<FactoryBuildPanel> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('مصنع التطبيقات: GitHub'),
-    scrollable: true,
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const Text(
-          'اختر مستودعًا عامًا مخصصًا للبناء من حساب GitHub المرتبط. لن يتم لمس الفرع الرئيسي، ولن يحدث بناء على Colab.',
-        ),
-        if (busy) const LinearProgressIndicator(),
-        if (repos.isEmpty && !busy)
-          const Text('اربط حساب GitHub واختر مستودع مختبر منفصلًا أولًا.'),
-        if (job == null)
-          for (final item in repos)
-            TextButton(
-              onPressed: busy
-                  ? null
-                  : () {
-                      row = item;
-                      id = sha256
-                          .convert(
-                            utf8.encode(
-                              jsonEncode([
-                                widget.verification['id'],
-                                widget.verification['revision'],
-                                item['repo'],
-                                target?.epoch,
-                              ]),
-                            ),
-                          )
-                          .toString()
-                          .substring(0, 32);
-                      call('preview');
-                    },
-              child: Text(item['repo'] as String),
-            ),
-        if (job != null) ...[
-          Text(labels[job!['status']]!),
-          SelectableText(
-            '${job!['repo']}\n${job!['branch']}\nSHA256: ${job!['verificationSha']}',
-          ),
-          if (job!['status'] == 'preview') ...[
+        title: const Text('مصنع التطبيقات: GitHub'),
+        scrollable: true,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
             const Text(
-              'سيصبح كود المشروع والاختبارات متاحًا للجميع. التشغيل القياسي المجاني فقط، والـIPA غير موقعة.',
+              'اختر مستودعًا عامًا مخصصًا للبناء من حساب GitHub المرتبط. لن يتم لمس الفرع الرئيسي، ولن يحدث بناء على Colab.',
             ),
-            CheckboxListTile(
-              value: accepted,
-              onChanged: busy
-                  ? null
-                  : (v) => setState(() => accepted = v == true),
-              title: const Text('أوافق على النشر العام والفحص وبناء النسختين'),
+            if (busy) const LinearProgressIndicator(),
+            if (repos.isEmpty && !busy)
+              const Text('اربط حساب GitHub واختر مستودع مختبر منفصلًا أولًا.'),
+            if (job == null)
+              for (final item in repos)
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () {
+                          row = item;
+                          id = sha256
+                              .convert(
+                                utf8.encode(
+                                  jsonEncode([
+                                    widget.verification['id'],
+                                    widget.verification['revision'],
+                                    item['repo'],
+                                    target?.epoch,
+                                  ]),
+                                ),
+                              )
+                              .toString()
+                              .substring(0, 32);
+                          call('preview');
+                        },
+                  child: Text(item['repo'] as String),
+                ),
+            if (job != null) ...[
+              Text(labels[job!['status']]!),
+              SelectableText(
+                '${job!['repo']}\n${job!['branch']}\nSHA256: ${job!['verificationSha']}',
+              ),
+              if (job!['status'] == 'preview') ...[
+                const Text(
+                  'سيصبح كود المشروع والاختبارات متاحًا للجميع. التشغيل القياسي المجاني فقط، والـIPA غير موقعة.',
+                ),
+                CheckboxListTile(
+                  value: accepted,
+                  onChanged:
+                      busy ? null : (v) => setState(() => accepted = v == true),
+                  title:
+                      const Text('أوافق على النشر العام والفحص وبناء النسختين'),
+                ),
+                FilledButton(
+                  onPressed: busy || !accepted || job!['approval'] == null
+                      ? null
+                      : () => call('start'),
+                  child: const Text('ارفع وافحص وابنِ'),
+                ),
+              ],
+              if (job!['run'] is int)
+                SelectableText(
+                  'https://github.com/${job!['repo']}/actions/runs/${job!['run']}',
+                ),
+              if (const {
+                'artifacts_pending',
+                'built',
+              }.contains(job!['status'])) ...[
+                FilledButton(
+                  onPressed: busy ? null : () => download('apk'),
+                  child: const Text('تحقق ونزّل APK'),
+                ),
+                FilledButton(
+                  onPressed: busy ? null : () => download('ipa'),
+                  child: const Text('تحقق ونزّل IPA غير موقّع'),
+                ),
+              ],
+            ],
+            TextButton(
+              onPressed:
+                  busy ? null : () => call(job == null ? 'repos' : 'status'),
+              child: const Text('تحديث الحالة'),
             ),
-            FilledButton(
-              onPressed: busy || !accepted || job!['approval'] == null
-                  ? null
-                  : () => call('start'),
-              child: const Text('ارفع وافحص وابنِ'),
-            ),
+            if (notice != null) Text(notice!),
           ],
-          if (job!['run'] is int)
-            SelectableText(
-              'https://github.com/${job!['repo']}/actions/runs/${job!['run']}',
-            ),
-          if (const {
-            'artifacts_pending',
-            'built',
-          }.contains(job!['status'])) ...[
-            FilledButton(
-              onPressed: busy ? null : () => download('apk'),
-              child: const Text('تحقق ونزّل APK'),
-            ),
-            FilledButton(
-              onPressed: busy ? null : () => download('ipa'),
-              child: const Text('تحقق ونزّل IPA غير موقّع'),
-            ),
-          ],
-        ],
-        TextButton(
-          onPressed: busy ? null : () => call(job == null ? 'repos' : 'status'),
-          child: const Text('تحديث الحالة'),
         ),
-        if (notice != null) Text(notice!),
-      ],
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('إغلاق'),
-      ),
-    ],
-  );
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('إغلاق'),
+          ),
+        ],
+      );
 }

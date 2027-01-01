@@ -72,13 +72,22 @@ import Security
 
 private enum SessionVault {
   static func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let parts = call.method.split(separator: ".", omittingEmptySubsequences: false)
+    let owner: String
+    if parts.count == 1 {
+      owner = ""
+    } else if parts.count == 2 && ["p2", "p3", "p4", "p5"].contains(String(parts[0])) {
+      owner = String(parts[0]) + "."
+    } else {
+      result(FlutterMethodNotImplemented); return
+    }
     let key: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "colabsuper") + ".sessions",
-      kSecAttrAccount as String: "hosts.v1"
+      kSecAttrAccount as String: owner + "hosts.v1"
     ]
     let status: OSStatus
-    switch call.method {
+    switch String(parts[parts.count - 1]) {
     case "read":
       var query = key
       query[kSecReturnData as String] = true
@@ -114,6 +123,18 @@ import SafariServices
 
 // Stable partition identifiers. Neither a tunnel URL nor a runtime name selects a store.
 private let partitions = [
+  "p2.browser-chat": "F2642BA7-29D7-4988-9DD9-BED2C6CF7330",
+  "p2.browser-isolated-1": "574B8DD0-E747-4ADD-8E0E-B80614A3163B",
+  "p2.browser-isolated-2": "DAEC594A-02EE-474D-B4DC-26D3F91A4E70",
+  "p3.browser-chat": "1E295BA7-5AA2-4F0A-A6BA-826CAFA4DEA4",
+  "p3.browser-isolated-1": "A20B4491-B78B-4261-A12E-31ADF30E7782",
+  "p3.browser-isolated-2": "C8053BB4-4F60-49D1-859B-E120FFB15819",
+  "p4.browser-chat": "841BDD72-D9C5-45A0-8E45-0C8657E8290E",
+  "p4.browser-isolated-1": "DCAEABFF-DE6F-40AB-8839-29173E486228",
+  "p4.browser-isolated-2": "72478492-3A6B-4CBC-8BAC-8FDA615606A5",
+  "p5.browser-chat": "40442E6D-1640-42B9-A342-1FF5B3263917",
+  "p5.browser-isolated-1": "9B4B579E-4852-4E88-AA26-F9C32D3E1159",
+  "p5.browser-isolated-2": "F4E610E4-F637-4FD3-B8BD-5D604FB12A54",
   "browser-chat": "4121D9EF-62F6-4C64-A38D-B28D30F0539C",
   "browser-isolated-1": "29765268-98E8-49B9-B534-1CAFB3A178C2",
   "browser-isolated-2": "CCD487D9-9208-4D7A-8FAA-B025852BA58B"
@@ -471,7 +492,7 @@ private final class ProfilePage: NSObject, FlutterPlatformView, WKNavigationDele
       let page = self.web
       switch call.method {
       case "chatStep":
-        guard #available(iOS 17.0, *), id.uuidString == partitions["browser-chat"] else {
+        guard #available(iOS 17.0, *), partitions.contains(where: { ($0.key == "browser-chat" || $0.key.hasSuffix(".browser-chat")) && $0.value == id.uuidString }) else {
           reply(browserError("scope")); return
         }
         self.chatStep(call.arguments, reply)

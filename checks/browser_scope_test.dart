@@ -1,3 +1,4 @@
+import 'package:colab_super/core/storage/phone_profile.dart';
 import 'package:colab_super/core/runtime/browser_session.dart';
 import 'package:colab_super/core/models/browser_profile.dart';
 import 'package:colab_super/core/state/workspace_coordinator.dart';
@@ -45,6 +46,8 @@ class _Server extends Fake implements RuntimeSessions, SessionApi {
 }
 
 class _Workspace extends Fake implements WorkspaceCoordinator {
+  @override
+  PhoneProfile get owner => PhoneProfile.one;
   @override
   final _Deck chatDeck = _Deck();
   @override

@@ -1,3 +1,5 @@
+import 'package:colab_super/features/projects/presentation/team_projects.dart';
+import '../../../core/storage/team_store.dart';
 import 'github_panel.dart';
 import 'package:flutter/material.dart';
 import '../../../core/models/agent_models.dart';
@@ -213,6 +215,7 @@ class _FactoryPanelState extends State<FactoryPanel> {
         onChanged: (_) => setState(reset));
     final p = preview;
     return ExpansionTile(title: const Text('المصنع وفحص GitHub'), children: [
+      TeamButton(widget.c.owner,kind:TeamKind.app),
       for (final h in widget.c.sessions.hosts)
         ChoiceChip(
             label: Text(h),

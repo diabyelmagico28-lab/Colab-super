@@ -1,3 +1,4 @@
+import '../../../core/storage/phone_profile.dart';
 import 'dart:async';
 import 'dart:io';
 import 'browser_agent.dart';
@@ -56,7 +57,8 @@ class _BrowserHostState extends State<BrowserHost> with WidgetsBindingObserver {
     final target = deck.current;
     if (!target.resident) {
       try {
-        await BrowserBridge.call('available', target.profile.id);
+        await BrowserBridge.call(
+            'available', widget.coordinator.owner.key(target.profile.id));
       } catch (_) {
         if (mounted)
           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -339,7 +341,7 @@ class _BrowserTabsState extends State<BrowserTabs> {
               UiKitView(
                   key: ValueKey((t, t.generation)),
                   viewType: 'colab_super/page',
-                  creationParams: t.profile.id,
+                  creationParams: ProfileScope.read(context).key(t.profile.id),
                   creationParamsCodec: const StandardMessageCodec(),
                   onPlatformViewCreated: t.attachCurrent)
         ])),

@@ -1,3 +1,4 @@
+import 'package:colab_super/core/storage/phone_profile.dart';
 import 'package:colab_super/core/runtime/runtime_sessions.dart';
 import 'package:colab_super/core/runtime/session_transport.dart';
 import 'package:colab_super/features/agent_factory/presentation/factory_build_panel.dart';
@@ -5,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Sessions extends Fake implements RuntimeSessions {
+  @override
+  PhoneProfile get owner => PhoneProfile.one;
   final api = _Api();
   @override
   ({SessionApi api, String epoch})? lookup(String host) =>

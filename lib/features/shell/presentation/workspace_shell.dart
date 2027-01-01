@@ -1,3 +1,4 @@
+import '../../../core/storage/phone_profile.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/models/workspace_section.dart';
@@ -116,6 +117,13 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           body: SafeArea(
             child: Column(
               children: [
+                if (ProfileScope.maybe(context) case final scope?)
+                  Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                          onPressed: scope.leave,
+                          icon: const Icon(Icons.switch_account_outlined),
+                          label: Text('مستخدم ${scope.owner.number} · تبديل'))),
                 ValueListenableBuilder<String?>(
                   valueListenable: _c.storageError,
                   builder: (context, error, _) => error == null

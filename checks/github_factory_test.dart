@@ -1,3 +1,4 @@
+import 'package:colab_super/core/storage/phone_profile.dart';
 import 'package:flutter/services.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -22,6 +23,8 @@ class _Sessions extends Fake implements RuntimeSessions {
 }
 
 class _Coordinator extends Fake implements WorkspaceCoordinator {
+  @override
+  PhoneProfile get owner => PhoneProfile.one;
   @override
   final _Sessions sessions = _Sessions();
   @override

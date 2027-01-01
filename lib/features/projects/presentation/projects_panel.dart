@@ -1,3 +1,4 @@
+import 'package:colab_super/features/projects/presentation/team_projects.dart';
 import 'package:flutter/material.dart';
 import 'project_editor.dart';
 
@@ -42,6 +43,7 @@ class ProjectsPanel extends StatelessWidget {
             icon: const Icon(Icons.add),
             label: const Text('مشروع جديد')),
         const SizedBox(height: 12),
+        TeamButton(coordinator.owner),
         for (final proj in coordinator.projects)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),

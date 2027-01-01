@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
 import '../../../core/runtime/runtime_sessions.dart';
 import '../../../core/runtime/session_transport.dart';
 import 'project_verifier_panel.dart';
@@ -125,7 +124,7 @@ class _ProjectBuilderPanelState extends State<ProjectBuilderPanel> {
             bytes.length != r['size'] ||
             sha256.convert(bytes).toString() != r['sha256'])
           throw const FormatException();
-        final dir = await getApplicationDocumentsDirectory();
+        final dir = await widget.sessions.owner.documents();
         if (!active() || g != generation) return;
         final temp = await dir.createTemp('verified-source-');
         try {

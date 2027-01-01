@@ -1,3 +1,5 @@
+import 'package:colab_super/features/projects/presentation/team_projects.dart';
+import '../../../core/storage/team_store.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/state/workspace_coordinator.dart';
@@ -57,6 +59,7 @@ class VideoStudioPanel extends StatelessWidget {
           border: border,
           textColor: primaryText,
         ),
+        TeamButton(coordinator.owner,kind:TeamKind.video),
         const SizedBox(height: 10),
         InfoBannerCard(
           text: 'مسار الحفظ اللحظي على Drive:\n${manifest.driveOutputFolder}',

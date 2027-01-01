@@ -1,3 +1,4 @@
+import '../core/storage/phone_profile.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'dart:async';
@@ -34,6 +35,7 @@ class _ColabSuperAppState extends State<ColabSuperApp>
   void initState() {
     super.initState();
     _coordinator = WorkspaceCoordinator(
+      owner: ProfileScope.read(context),
       storage: widget.storage ?? InMemoryWorkspaceStorage(),
     );
     WidgetsBinding.instance.addObserver(this);
@@ -41,7 +43,7 @@ class _ColabSuperAppState extends State<ColabSuperApp>
       _coordinator.sessions.restore();
     }
     final initial = WidgetsBinding.instance.platformDispatcher.defaultRouteName;
-    _acceptLink(initial);
+    if (ProfileScope.maybe(context) == null) _acceptLink(initial);
   }
 
   @override
@@ -60,6 +62,17 @@ class _ColabSuperAppState extends State<ColabSuperApp>
 
   bool _acceptLink(String raw) {
     if (!raw.toLowerCase().startsWith('colabsuper:')) return false;
+    // A legacy deep link has no owner or request ID. Never attribute it
+    // to the current profile after switching or restarting.
+    if (!mounted) return true;
+    if (ProfileScope.maybe(context) != null) {
+      final c = _navigator.currentContext;
+      if (c != null)
+        ScaffoldMessenger.maybeOf(c)?.showSnackBar(const SnackBar(
+            content: Text(
+                'رابط بلا هوية مستخدم. استخدم مسح QR أو لصق رمز الربط من ملفك.')));
+      return true;
+    }
     try {
       final grant = NotebookGrant.parseLink(raw);
       final fingerprint = sha256.convert(utf8.encode(grant.code)).toString();

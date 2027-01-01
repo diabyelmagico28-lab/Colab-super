@@ -1,14 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
-import 'package:path_provider/path_provider.dart';
+import '../../../core/storage/phone_profile.dart';
 import '../../../core/runtime/session_transport.dart';
 
 Future<String> verifiedDownload(
-    Json r, Future<Json> Function(Json) read, bool Function() active) async {
+    Json r, Future<Json> Function(Json) read, bool Function() active,
+    {PhoneProfile owner = PhoneProfile.one}) async {
   Directory? tmp;
   try {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await owner.documents();
     tmp = await dir.createTemp('verified-');
     final file = File('${tmp.path}/download.part');
     int offset = 0;

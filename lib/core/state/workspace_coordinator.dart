@@ -1,3 +1,4 @@
+import '../storage/phone_profile.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 
@@ -23,11 +24,13 @@ import '../runtime/diagnostics.dart';
 class WorkspaceCoordinator extends ChangeNotifier {
   WorkspaceCoordinator({
     required WorkspaceStorage storage,
+    this.owner = PhoneProfile.one,
     VideoRenderManifest initialManifest =
         DefaultWorkspaceSeeds.sampleVideoManifest,
   })  : _storage = storage,
         _videoManifest = initialManifest;
 
+  final PhoneProfile owner;
   final WorkspaceStorage _storage;
   final taskNotices = TaskNotices();
   final diagnostics = Diagnostics();
@@ -47,6 +50,7 @@ class WorkspaceCoordinator extends ChangeNotifier {
       const ResilientTransportConfig();
 
   late final sessions = RuntimeSessions(_syncDevices, transportConfig,
+      owner: owner,
       onDiagnostic: diagnostics.record,
       onForget: (host) {
         for (final links in _clearing.values) {

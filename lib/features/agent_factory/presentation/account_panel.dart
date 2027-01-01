@@ -1,3 +1,4 @@
+import '../../../core/storage/phone_profile.dart';
 import 'verified_download.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -70,7 +71,8 @@ class _AccountPanelState extends State<AccountPanel> {
                   'workspace': workspace!['workspace'],
                   ...chunk
                 }),
-            () => mounted);
+            () => mounted,
+            owner: ProfileScope.read(context));
         result = oldResult;
         return;
       }

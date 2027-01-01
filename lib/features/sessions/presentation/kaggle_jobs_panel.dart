@@ -1,3 +1,4 @@
+import '../../../core/storage/phone_profile.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -9,7 +10,9 @@ import 'official_jupyter_panel.dart';
 
 /// Separate record from live-session credentials. Never use plaintext storage.
 class KaggleJobVault {
-  static const _key = 'colab_super.kaggle_jobs.v1';
+  KaggleJobVault({this.owner = PhoneProfile.one});
+  final PhoneProfile owner;
+  String get _key => owner.key('colab_super.kaggle_jobs.v1');
   static const _storage = FlutterSecureStorage(
     aOptions: AndroidOptions(
       resetOnError: false,
@@ -119,7 +122,7 @@ class _KaggleJobsDialogState extends State<KaggleJobsDialog> {
   void initState() {
     super.initState();
     api = widget.api ?? KaggleJobsApi();
-    vault = widget.vault ?? KaggleJobVault();
+    vault = widget.vault ?? KaggleJobVault(owner: ProfileScope.read(context));
     unawaited(_restore());
   }
 

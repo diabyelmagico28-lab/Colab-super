@@ -1,3 +1,4 @@
+import '../storage/phone_profile.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -28,6 +29,7 @@ class RuntimeSessions {
   RuntimeSessions(
     this.changed,
     this.config, {
+    this.owner = PhoneProfile.one,
     this.excludedDevices,
     this.onForget,
     this.onDiagnostic,
@@ -309,7 +311,8 @@ class RuntimeSessions {
     );
   }
 
-  final _vault = SessionVault();
+  final PhoneProfile owner;
+  late final _vault = SessionVault(owner: owner);
   final saved = <String>{};
   String? warning;
   bool _restoring = false;

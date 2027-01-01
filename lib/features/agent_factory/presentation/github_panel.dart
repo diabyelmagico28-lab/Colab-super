@@ -116,7 +116,8 @@ class _GithubPanelState extends State<GithubPanel> {
     });
     try {
       message = await verifiedDownload(
-          r, (fields) => call('Download', fields), () => active);
+          r, (fields) => call('Download', fields), () => active,
+          owner: widget.c.owner);
     } on FileSystemException {
       message = 'تعذر تنظيف الملف المؤقت.';
     } finally {

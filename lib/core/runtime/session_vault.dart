@@ -1,3 +1,4 @@
+import '../storage/phone_profile.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -13,15 +14,16 @@ class SessionVault {
     resetOnError: false,
     storageNamespace: 'colab_super_sessions',
   ));
-  SessionVault({bool? useAndroid})
+  SessionVault({bool? useAndroid, this.owner = PhoneProfile.one})
       : _useAndroid = useAndroid ?? Platform.isAndroid;
   final bool _useAndroid;
-  static const _key = 'colab_super.sessions.v1';
+  final PhoneProfile owner;
+  String get _key => owner.key('colab_super.sessions.v1');
   Future<void> _tail = Future.value();
   Future<Json> read() async {
     final text = _useAndroid
         ? await _android.read(key: _key)
-        : await channel.invokeMethod<String>('read');
+        : await channel.invokeMethod<String>(owner.key('read'));
     return text == null ? <String, dynamic>{} : jsonDecode(text) as Json;
   }
 
@@ -37,13 +39,13 @@ class SessionVault {
         if (_useAndroid) {
           await _android.delete(key: _key);
         } else {
-          await channel.invokeMethod<void>('clear');
+          await channel.invokeMethod<void>(owner.key('clear'));
         }
       } else {
         if (_useAndroid) {
           await _android.write(key: _key, value: jsonEncode(all));
         } else {
-          await channel.invokeMethod<void>('write', jsonEncode(all));
+          await channel.invokeMethod<void>(owner.key('write'), jsonEncode(all));
         }
       }
     });

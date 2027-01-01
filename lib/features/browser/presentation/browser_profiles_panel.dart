@@ -106,7 +106,8 @@ class _PanelState extends State<BrowserProfilesPanel> {
                       child: const Text('مسح'))
                 ]));
     if (yes != true || !mounted) return;
-    await c.clearProfile(p.id, () => BrowserBridge.call('clear', p.id));
+    await c.clearProfile(
+        p.id, () => BrowserBridge.call('clear', c.owner.key(p.id)));
     if (!mounted) return;
     notice = 'تأكدنا من عدم وجود مخزن هذا الملف. لم نطلب مسح أي ملف آخر.';
   }
@@ -162,7 +163,7 @@ class _PanelState extends State<BrowserProfilesPanel> {
   }
 
   Future<void> openPage(BrowserSessionProfile p, String initialUrl) async {
-    await BrowserBridge.call('available', p.id);
+    await BrowserBridge.call('available', c.owner.key(p.id));
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
     if (p.isIsolated) {
       final deck = c.browserDeck;
