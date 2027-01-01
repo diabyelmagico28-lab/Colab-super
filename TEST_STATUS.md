@@ -534,3 +534,22 @@
 - التحقق المستقل: تطبيع AST يتجاهل التعليقات والفراغات والـdocstrings والأسماء الشكلية البسيطة قبل تشغيل اختبار/مولد الرقعة، ويحتفظ بالمدخلات والتوقعات والتدفق. تكرار الحالة بتعليق يوقف المحرك بلا diff؛ 50 اختبارًا موجهًا exit=0، المختبر authored exit=0، النظام المعزول والنموذج الحقيقي SKIPPED. staged Gitleaks exit=0؛ commit 78f7edc. هذا ليس إثبات تكافؤ دلالي لكل برامج Python.
 - عدم استقرار DOM: حد 24 عينة كما كان، أصبح dom_unsettled/dom_samples يعلنان partial وسببًا محدودًا دون URL/query؛ الاختبار الأصلي سجل 24 عينة وpartial=True. Python 32/32 وFlutter 32/32 موجهة، Analyze ناجح. لا تعطيل SSRF أو sandbox. البصمة والدفتران جُددا فقط لأن فحص العقد أظهر out of sync لكل تعديل خادم.
 - بعد تثبيت البند الثالث يعاد تشغيل الحزمتين كاملتين لأن عقد Flutter تغير، مع فحص الأسرار والعقد والدفاتر على الكوميت النهائي. Chromium/Vision/GitHub الحي والأجهزة ورندر الفيديو الحقيقي SKIPPED. لا إصلاح لمؤشرات Bandit السابقة أو MobSF INFO، ولا رفع أو بناء أو لمس main/master أو مصادر المرحلة الثامنة. تفصيل الأدلة والكوميت النهائي ومسودة Workflow V3 خارج المستودع.
+
+## 2027-01-01 — Phase 9.1 application plan foundation
+
+- Source snapshot local 773186f4151d6d660bec81546cb29519576fea89:
+  Flutter analyze clean, 244 Flutter tests and 293 Python tests passed,
+  including new permanent plan and authenticated loopback checks; separate
+  pairing tests 5/5 and contract/notebooks/CI/secrets checks succeeded.
+- Local and actual GitHub snapshot share tree
+  3614009fa4ff026706585e48c989a563bdd1561b. The two notebook links and
+  their exact-revision assertion now point to the immutable snapshot
+  49184615ec23aa84318e1274811830ffdd9f5647. Assertion conditions unchanged.
+- Actual CPU Qwen2.5-Coder 0.5B Q4_K_M via checksum-verified llama-server
+  failed unconstrained JSON, then supplied unusable numeric acceptance under
+  schema-only constraints; the stricter acceptance gate rejected/failed the
+  tiny model rather than claim a plan succeeded. No execution was authorized.
+  Stronger CPU model and managed GPU/device evidence remain separate.
+- Planning fixture tests do not prove successful model generation, and 9.1
+  does not execute or publish application code. Final stage readiness and
+  exact new commit evidence are in the external phase 9.1 audit.

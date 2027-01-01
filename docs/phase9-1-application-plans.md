@@ -35,3 +35,9 @@ must not interpret spec approval as approval to write or publish.
 - The live managed GPU and mobile-device tests are still separate. An
   optional actual CPU inference experiment uses official verified local
   weights and a loopback-only runner outside production source.
+
+The new backend contract requires a corresponding launcher revision. This
+stage's native notebook links target immutable GitHub snapshot
+49184615ec23aa84318e1274811830ffdd9f5647 (tree identical to local source
+snapshot 773186f). The existing exact-revision test was rebased to the
+new pinned literal only; its validation rules were not loosened.
