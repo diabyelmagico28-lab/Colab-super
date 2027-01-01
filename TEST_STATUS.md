@@ -939,3 +939,16 @@
   project/epoch and the same authenticated session/workspace. Revocation,
   expiry or a scope change denies the request. Revalidate remotely on expiry.
   Added cache/revocation/expiration regression; targeted Python18/18.
+- Final backend candidate 4ee21d0a24375e6edf38c74a9126af3b15bd6db6 full ten
+  local gates exit0: Flutter262/262, Python382/382, pairing11/11.
+  Actual continued delivery on this exact code, original real model/source/run
+  untouched, full APK43552466 bytes and IPA6008790 bytes reconstructed through
+  authenticated-scope chunk handler with exact SHA256 values. Four actual
+  connector requests (two identity, two archive reads), exit0. No duplicate
+  publication; recovered actual external run 53096976975. All generated
+  project artifacts verified. The lab uses a synthetic account selection
+  adapter; physical mobile OAuth/connection and install remain untested.
+  Notebook snapshot 7848746298e8555f468e27aec0cc3c645af8e5d0 exact tree
+  9ce091903cc70c00429508fd60a7b8510f5d6ef1, all 45 embedded backend files
+  verified byte-identical to tracked public source, no cell outputs, relative
+  decompressed Gitleaks exit0; native URLs repinned.
