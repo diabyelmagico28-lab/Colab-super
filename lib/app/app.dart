@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:async';
 import 'package:crypto/crypto.dart';
 import '../core/runtime/notebook_pairing.dart';
+import '../core/runtime/profile_pairing.dart';
 import '../features/sessions/presentation/notebook_pair_dialog.dart';
 import '../features/sessions/presentation/model_manager.dart';
 import '../features/browser/presentation/browser_tabs.dart';
@@ -16,8 +17,9 @@ import '../core/theme/app_theme.dart';
 import '../features/shell/presentation/workspace_shell.dart';
 
 class ColabSuperApp extends StatefulWidget {
-  const ColabSuperApp({super.key, this.storage});
+  const ColabSuperApp({super.key, this.storage, this.pairingInbox});
   final WorkspaceStorage? storage;
+  final ProfilePairingInbox<PhoneProfile>? pairingInbox;
 
   @override
   State<ColabSuperApp> createState() => _ColabSuperAppState();
@@ -28,6 +30,8 @@ class _ColabSuperAppState extends State<ColabSuperApp>
   late final WorkspaceCoordinator _coordinator;
   final _navigator = GlobalKey<NavigatorState>();
   NotebookGrant? _pendingPairing;
+  ProfilePairingRequest<PhoneProfile>? _profileRequest;
+  StreamSubscription<void>? _pairingSubscription;
   String? _lastGrantHash;
   bool _presentingPairing = false;
 
@@ -44,12 +48,48 @@ class _ColabSuperAppState extends State<ColabSuperApp>
     }
     final initial = WidgetsBinding.instance.platformDispatcher.defaultRouteName;
     if (ProfileScope.maybe(context) == null) _acceptLink(initial);
+    _pairingSubscription = widget.pairingInbox?.changes.listen(
+      (_) => _receiveProfilePairing(),
+    );
+    _receiveProfilePairing();
+  }
+
+  void _receiveProfilePairing() {
+    final inbox = widget.pairingInbox;
+    if (!mounted || inbox == null) return;
+    final owner = _coordinator.owner;
+    final previous = _profileRequest;
+    if (previous != null && !inbox.isCurrent(previous, owner)) {
+      _profileRequest = null;
+      _pendingPairing = null;
+    }
+    final error = inbox.takeError(owner);
+    if (error != null) _pairingError(error);
+    if (_presentingPairing) return;
+    final request = inbox.take(owner);
+    if (request == null) return;
+    _profileRequest = request;
+    _pendingPairing = request.grant;
+    _schedulePairing();
+  }
+
+  void _pairingError(String message) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = _navigator.currentContext;
+      if (mounted && c != null) {
+        ScaffoldMessenger.maybeOf(
+          c,
+        )?.showSnackBar(SnackBar(content: Text(message)));
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       if (Platform.isIOS || Platform.isAndroid) _coordinator.sessions.restore();
+      _receiveProfilePairing();
       _schedulePairing();
     }
   }
@@ -68,9 +108,13 @@ class _ColabSuperAppState extends State<ColabSuperApp>
     if (ProfileScope.maybe(context) != null) {
       final c = _navigator.currentContext;
       if (c != null)
-        ScaffoldMessenger.maybeOf(c)?.showSnackBar(const SnackBar(
+        ScaffoldMessenger.maybeOf(c)?.showSnackBar(
+          const SnackBar(
             content: Text(
-                'رابط بلا هوية مستخدم. استخدم مسح QR أو لصق رمز الربط من ملفك.')));
+              'رابط بلا هوية مستخدم. استخدم مسح QR أو لصق رمز الربط من ملفك.',
+            ),
+          ),
+        );
       return true;
     }
     try {
@@ -105,6 +149,17 @@ class _ColabSuperAppState extends State<ColabSuperApp>
 
   Future<void> _showPairing() async {
     final grant = _pendingPairing;
+    final request = _profileRequest;
+    bool valid() =>
+        mounted &&
+        (request == null ||
+            widget.pairingInbox?.isCurrent(request, _coordinator.owner) ==
+                true);
+    if (!valid()) {
+      _pendingPairing = null;
+      _profileRequest = null;
+      return;
+    }
     final c = _navigator.currentContext;
     final state = WidgetsBinding.instance.lifecycleState;
     if (grant == null ||
@@ -113,6 +168,7 @@ class _ColabSuperAppState extends State<ColabSuperApp>
         !mounted ||
         (state != null && state != AppLifecycleState.resumed)) return;
     _pendingPairing = null;
+    _profileRequest = null;
     _presentingPairing = true;
     try {
       if (Platform.isIOS) {
@@ -120,21 +176,29 @@ class _ColabSuperAppState extends State<ColabSuperApp>
           await BrowserBridge.call('dismissNotebookSafari', '');
         } catch (_) {
           if (mounted) {
-            ScaffoldMessenger.maybeOf(c)?.showSnackBar(const SnackBar(
-              content:
-                  Text('إذا بقي الدفتر ظاهرًا اضغط تم للعودة إلى تأكيد الربط.'),
-            ));
+            ScaffoldMessenger.maybeOf(c)?.showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'إذا بقي الدفتر ظاهرًا اضغط تم للعودة إلى تأكيد الربط.',
+                ),
+              ),
+            );
           }
         }
       }
-      if (!mounted || !c.mounted) return;
+      if (!valid() || !c.mounted) return;
       final paired = await showDialog<bool>(
         context: c,
         barrierDismissible: false,
-        builder: (_) => NotebookPairDialog(_coordinator.sessions, grant),
+        builder: (_) => NotebookPairDialog(
+          _coordinator.sessions,
+          grant,
+          confirmProfile: request != null,
+          canRedeem: valid,
+        ),
       );
       if (paired == true &&
-          mounted &&
+          valid() &&
           c.mounted &&
           _coordinator.sessions.hosts.contains(grant.host)) {
         // Like the earlier workflow, take the user directly to the actual
@@ -146,12 +210,14 @@ class _ColabSuperAppState extends State<ColabSuperApp>
       }
     } finally {
       _presentingPairing = false;
+      if (mounted) _receiveProfilePairing();
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _pairingSubscription?.cancel();
     _coordinator.dispose();
     super.dispose();
   }

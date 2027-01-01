@@ -10,10 +10,14 @@ class NotebookPairDialog extends StatefulWidget {
     this.grant, {
     super.key,
     this.exchange,
+    this.confirmProfile = false,
+    this.canRedeem,
   });
   final RuntimeSessions sessions;
   final NotebookGrant grant;
   final Future<String> Function(NotebookGrant)? exchange;
+  final bool confirmProfile;
+  final bool Function()? canRedeem;
   @override
   State<NotebookPairDialog> createState() => _NotebookPairDialogState();
 }
@@ -23,6 +27,12 @@ class _NotebookPairDialogState extends State<NotebookPairDialog> {
   String? error;
   Future<void> accept() async {
     if (busy) return;
+    if (widget.canRedeem?.call() == false) {
+      setState(
+        () => error = 'انتهت صلاحية الربط أو تغيّر المستخدم. جدّد الرمز.',
+      );
+      return;
+    }
     setState(() {
       busy = true;
       error = null;
@@ -32,6 +42,13 @@ class _NotebookPairDialogState extends State<NotebookPairDialog> {
       final token =
           await (widget.exchange?.call(widget.grant) ?? widget.grant.redeem());
       if (!mounted) return;
+      if (widget.canRedeem?.call() == false) {
+        setState(() {
+          busy = false;
+          error = 'انتهت صلاحية الربط أو تغيّر المستخدم. جدّد الرمز.';
+        });
+        return;
+      }
       await widget.sessions.connectPaired(
         widget.grant.address,
         token,
@@ -40,9 +57,13 @@ class _NotebookPairDialogState extends State<NotebookPairDialog> {
         remember: remember,
       );
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
             content: Text(
-                'تم الربط والتحقق خلال ${watch.elapsedMilliseconds} مللي ثانية')));
+              'تم الربط والتحقق خلال ${watch.elapsedMilliseconds} مللي ثانية',
+            ),
+          ),
+        );
         Navigator.of(context).pop(true);
       }
     } catch (_) {
@@ -72,6 +93,12 @@ class _NotebookPairDialogState extends State<NotebookPairDialog> {
                 textDirection: TextDirection.ltr,
               ),
               Text('المضيف: ${widget.grant.host}'),
+              if (widget.confirmProfile) ...[
+                Text('سيتم الربط بالمستخدم ${widget.sessions.owner.number}'),
+                const Text(
+                  'لو أردت مستخدمًا آخر، ألغِ الربط وبدّل الملف ثم جدّد الزر.',
+                ),
+              ],
               CheckboxListTile(
                 title: const Text('احفظ الاتصال في التخزين الآمن'),
                 value: remember,
