@@ -692,3 +692,30 @@
 - Specialized catalog immutable notebook snapshot 40ed5e85448bf544535cc2fcf9a2cb666324c98c
   with exact local tree 0a9cec8ef31ea45f91c7efd954dde66b035138cc; native launch
   revisions are pinned to it. No earlier security assertions weakened.
+
+## Phase 9.3 — project source generation
+- New scoped project-builder route, separate from specification approval.
+  Explicit start on an approved exact plan revision, epoch and private owner
+  project; one active generation, persisted revision/idempotent status, cancel,
+  explicit bounded retry, no automatic execution on reconnect. Private source
+  snapshot (actual temporary files, deterministic ZIP + exact per-file SHA256,
+  bounded artifact stored in SQLite). No writing to existing repository, no
+  shell execution, external dependency install, GitHub publishing or build.
+- The local model writes real Flutter source and proposed widget tests; trusted
+  pubspec and readme, only four allowlisted paths. Code fences, duplicate JSON,
+  unsupported imports, secret patterns, placeholders, shell/network/platform
+  imports, skipped or constant tests rejected. Safety screen is not semantic
+  verification or a sandbox. Tests see approved scope and public UI hints;
+  independent verification remains unseen by generation.
+- Targeted Python 8/8 (including signed API scope, replay/idempotence,
+  cancellation, plan revocation, retry, malicious output and context budget)
+  and Flutter 8/8 (explicit confirmation, false PASSED result rejected,
+  wrong session ignored, old planning UI regressions). Full exact gate and
+  actual local-model generation/independent acceptance evidence pending.
+- Actual 7B signed API source generation first valid source snapshot 154.17s;
+  independent counter acceptance passed (increment twice, reset, repeated reset
+  and increment), but generated test had three analyzer errors using nonexistent
+  find.text(key:) argument. Candidate NOT READY. Regression first failed, then
+  added exact signature guard and supported Flutter finder instructions; compact
+  test context uses public widget hints instead of entire implementation.
+  Actual re-generation pending. No generated source manually patched.
