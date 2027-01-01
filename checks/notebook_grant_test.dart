@@ -171,26 +171,90 @@ void main() {
       () async {
     final tmp = Directory.systemTemp.createTempSync('colab-pair-test-');
     addTearDown(() => tmp.deleteSync(recursive: true));
-    final config = File('${tmp.path}/openssl.cnf')
+    // A private test CA signs a distinct TLS server leaf. Apple trust
+    // evaluation requires serverAuth, SAN and CA/leaf constraints to agree.
+    final caConfig = File('${tmp.path}/ca.cnf')
       ..writeAsStringSync(
-          '[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=v3\n[dn]\nCN=127.0.0.1\n[v3]\nsubjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,digitalSignature,keyEncipherment,keyCertSign\n');
+        '[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=v3\n'
+        '[dn]\nCN=Colab Super test CA\n[v3]\n'
+        'basicConstraints=critical,CA:TRUE,pathlen:0\n'
+        'keyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n',
+      );
+    final leafConfig = File('${tmp.path}/leaf.cnf')
+      ..writeAsStringSync(
+        '[req]\nprompt=no\ndistinguished_name=dn\n'
+        '[dn]\nCN=127.0.0.1\n[v3]\n'
+        'basicConstraints=critical,CA:FALSE\n'
+        'keyUsage=critical,digitalSignature,keyEncipherment\n'
+        'extendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n'
+        'subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n',
+      );
+    final ca = '${tmp.path}/ca.pem', caKey = '${tmp.path}/ca.key';
     final cert = '${tmp.path}/cert.pem', key = '${tmp.path}/key.pem';
-    final generated = await Process.run('openssl', [
+    final csr = '${tmp.path}/leaf.csr';
+    Future<void> openssl(List<String> args, String stage) async {
+      final result = await Process.run('openssl', args);
+      expect(result.exitCode, 0, reason: stage);
+    }
+
+    await openssl([
       'req',
       '-x509',
       '-nodes',
       '-newkey',
       'rsa:2048',
+      '-sha256',
       '-days',
-      '1',
+      '2',
       '-config',
-      config.path,
+      caConfig.path,
+      '-keyout',
+      caKey,
+      '-out',
+      ca,
+    ], 'temporary test CA generation');
+    await openssl([
+      'req',
+      '-nodes',
+      '-newkey',
+      'rsa:2048',
+      '-sha256',
+      '-config',
+      leafConfig.path,
       '-keyout',
       key,
       '-out',
-      cert
-    ]);
-    expect(generated.exitCode, 0, reason: 'temporary TLS fixture generation');
+      csr,
+    ], 'temporary server CSR generation');
+    await openssl([
+      'x509',
+      '-req',
+      '-sha256',
+      '-days',
+      '1',
+      '-in',
+      csr,
+      '-CA',
+      ca,
+      '-CAkey',
+      caKey,
+      '-set_serial',
+      '1',
+      '-extfile',
+      leafConfig.path,
+      '-extensions',
+      'v3',
+      '-out',
+      cert,
+    ], 'temporary server TLS leaf signing');
+    await openssl([
+      'verify',
+      '-purpose',
+      'sslserver',
+      '-CAfile',
+      ca,
+      cert,
+    ], 'TLS test chain and server purpose validation');
     final proc = await Process.start(
         'python3', ['-m', 'backend.tests.notebook_grant_fixture'],
         environment: {'PAIR_TEST_CERT': cert, 'PAIR_TEST_KEY': key});
@@ -205,8 +269,20 @@ void main() {
             .transform(const LineSplitter())
             .first)
         .split(' ');
+    // A real connection must fail when the test CA has not been trusted.
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final untrusted = SessionApi(parts[1], parts[0]);
+      try {
+        await expectLater(
+          untrusted.handshake('pair-fixture'),
+          throwsA(isA<HandshakeException>()),
+        );
+      } finally {
+        untrusted.close();
+      }
+    }, TrustFixture(SecurityContext(withTrustedRoots: false)));
     final ctx = SecurityContext(withTrustedRoots: false)
-      ..setTrustedCertificates(cert);
+      ..setTrustedCertificates(ca);
     await HttpOverrides.runWithHttpOverrides(() async {
       final owner = SessionApi(parts[1], parts[0]);
       addTearDown(owner.close);
