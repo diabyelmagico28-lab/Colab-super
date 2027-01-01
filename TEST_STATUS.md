@@ -791,3 +791,11 @@
   Flutter 4/4 including previous verifier cases, analyze exit0 before final
   regeneration. Full exact gate, real artifact readback, and live app GitHub
   device/account path not yet proven. Physical device install requires signing.
+- Candidate 332a4f21a9984c68c779e28a0f7fac49e46a34f0: full exact ten gates
+  all exit0, Flutter260/260, Python360/360, pairing11/11. Immutable notebook
+  snapshot 6ba6216b7f357a2b549a536a1bd89460d7e3f303 exact tree
+  ba1072c4a6bfb737a52041326a2ecb158a09bd1d, native URLs repinned.
+- Initial actual GitHub run 53089986469: three jobs completed success,
+  actual analyzer zero, 1 original + 1 independent widget test successful.
+  Hardened run 53090428927 machine reports 1+1, skipped0, analyze no issues;
+  native builds running. Actual artifact bytes checked separately before PASS.
