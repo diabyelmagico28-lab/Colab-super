@@ -234,34 +234,8 @@ private final class ProfileBrowserFactory: NSObject, FlutterPlatformViewFactory 
         return
       }
       if call.method == "scanPairingQR" {
-        guard #available(iOS 16.0, *), DataScannerViewController.isSupported else {
-          reply(browserError("scanner_unavailable")); return
-        }
-        func presentScanner() {
-          guard #available(iOS 16.0, *), DataScannerViewController.isAvailable else {
-            reply(browserError("camera_unavailable")); return
-          }
-          let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .filter { $0.activationState == .foregroundActive }
-            .flatMap { $0.windows }.filter { $0.isKeyWindow }
-          guard windows.count == 1, let root = windows.first?.rootViewController,
-                root.presentedViewController == nil, root.viewIfLoaded?.window != nil else {
-            reply(browserError("busy")); return
-          }
-          let nav = UINavigationController(rootViewController: PairQRScannerController(completion: reply))
-          nav.modalPresentationStyle = .fullScreen
-          root.present(nav, animated: true)
-        }
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .authorized: presentScanner()
-        case .notDetermined:
-          AVCaptureDevice.requestAccess(for: .video) { allowed in
-            DispatchQueue.main.async {
-              if allowed { presentScanner() } else { reply(browserError("camera_unavailable")) }
-            }
-          }
-        default: reply(browserError("camera_unavailable"))
-        }
+        // VisionKit and presentation state must both be accessed on the main actor.
+        DispatchQueue.main.async { self.scanPairingQR(reply) }
         return
       }
       if call.method == "safari" {
@@ -311,6 +285,37 @@ private final class ProfileBrowserFactory: NSObject, FlutterPlatformViewFactory 
         }
       default: reply(FlutterMethodNotImplemented)
       }
+    }
+  }
+  @MainActor
+  private func scanPairingQR(_ reply: @escaping FlutterResult) {
+    guard #available(iOS 16.0, *), DataScannerViewController.isSupported else {
+      reply(browserError("scanner_unavailable")); return
+    }
+    @MainActor func presentScanner() {
+      guard #available(iOS 16.0, *), DataScannerViewController.isAvailable else {
+        reply(browserError("camera_unavailable")); return
+      }
+      let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .filter { $0.activationState == .foregroundActive }
+        .flatMap { $0.windows }.filter { $0.isKeyWindow }
+      guard windows.count == 1, let root = windows.first?.rootViewController,
+            root.presentedViewController == nil, root.viewIfLoaded?.window != nil else {
+        reply(browserError("busy")); return
+      }
+      let nav = UINavigationController(rootViewController: PairQRScannerController(completion: reply))
+      nav.modalPresentationStyle = .fullScreen
+      root.present(nav, animated: true)
+    }
+    switch AVCaptureDevice.authorizationStatus(for: .video) {
+    case .authorized: presentScanner()
+    case .notDetermined:
+      AVCaptureDevice.requestAccess(for: .video) { allowed in
+        DispatchQueue.main.async {
+          if allowed { presentScanner() } else { reply(browserError("camera_unavailable")) }
+        }
+      }
+    default: reply(browserError("camera_unavailable"))
     }
   }
   func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {

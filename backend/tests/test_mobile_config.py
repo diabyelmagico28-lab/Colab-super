@@ -30,3 +30,20 @@ class MobileConfig(unittest.TestCase):
             self.assertIn('NSMicrophoneUsageDescription',values); self.assertIn('NSSpeechRecognitionUsageDescription',values)
             self.assertNotIn('aps-environment',values)
             self.assertEqual((runner/'AppDelegate.swift').read_bytes(),(root/'native/AppDelegate.swift').read_bytes())
+    def test_ios_pairing_scanner_main_actor_dispatch(self):
+        # Source-level regression only; VisionKit type checking still requires Xcode.
+        source = Path('native/AppDelegate.swift').read_text()
+        handler = source.split('if call.method == "scanPairingQR" {', 1)[1].split(
+            'if call.method == "safari" {', 1)[0]
+        self.assertIn('DispatchQueue.main.async { self.scanPairingQR(reply) }', handler)
+        self.assertNotIn('DataScannerViewController.', handler)
+        scanner = source.split('@MainActor\n  private func scanPairingQR(', 1)[1].split(
+            'func createArgsCodec()', 1)[0]
+        self.assertIn('@MainActor func presentScanner()', scanner)
+        self.assertIn('DataScannerViewController.isSupported', scanner)
+        self.assertIn('DataScannerViewController.isAvailable', scanner)
+        self.assertIn('case .authorized: presentScanner()', scanner)
+        self.assertIn('AVCaptureDevice.requestAccess(for: .video)', scanner)
+        self.assertIn('DispatchQueue.main.async {\n          if allowed { presentScanner() }', scanner)
+        self.assertIn('default: reply(browserError("camera_unavailable"))', scanner)
+        self.assertIn('root.presentedViewController == nil', scanner)
