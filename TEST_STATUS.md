@@ -830,3 +830,77 @@
   remains bounded and is always released; ordinary model call default
   unchanged. Added regression tests for local/default and hard upper bound.
   Targeted planning/factory Python43/43. Actual same-idea retest pending.
+- Timeout-fix exact local c8562ec38cabe4e8aab1217793016da8e0003b04 ten gates
+  exit0, Flutter262/262, Python370/370, pairing11/11. Immutable snapshot
+  9c8bf1a96e517b452f2f8233fd72694a882d692a (tree bdfde16e5e0de2cb3f47a5772b4ce807025bb50c)
+  and native launchers repinned. Actual same-idea retest running in separate
+  clean clone of c8562ec. No backend changes from pin-only follow-up.
+- Timeout-fixed actual plan no longer timed out, but the model proposal was
+  rejected by the semantic gate. Independently reproduced a planner defect:
+  for an explicitly ephemeral state, `missing_setup("No persistent storage",
+  "Tap Toggle to Done then restart the app","The status resets to Pending")`
+  incorrectly returned True (demanding persistence). Also explicit Oxford
+  comma exclusions only captured the first term. Fixed scoped negative
+  persistence semantics and clear enumerated owner prohibitions without
+  broadening ambiguous prose; three new permanent tests, adaptive group20/20.
+  Positive persistence and existing review criteria remain unchanged.
+  Stopped previous invalid-plan retry with no connector request or publication.
+- Transparent observation of actual model turn on b866e56: eight valid-format
+  synthetic rows expanded incorrectly to eleven, because canonical no-account,
+  no-network and no-storage paraphrases were appended instead of replaced.
+  Explicit "At first" initial behavior was pruned; confirmed by replay of
+  the actual model response. Fixed paraphrase equivalence, preserved explicit
+  initial behavior, combined only adjacent bounded non-stateful absence
+  checks when necessary while keeping their concrete actions and results,
+  and explicitly guided preservation of owner labels/keys. Added permanent
+  actual-output regression, adaptive group21/21; no semantic critic weakened.
+  Prior trial stopped before any external publication; actual retest pending.
+- Real b553d6a two model turns filled all eight outline rows but omitted the
+  delete prohibition and a UI key on the first turn. The deterministic screen
+  exclusion could still inflate the plan and reject it before targeted repair.
+  Fixed bounded same-action initial observation grouping, temporary supplemental
+  capacity <=10 before regrouping to eight, exact owner widget key guard, and
+  concrete primary action for explicit network/account/screen/ephemeral tests.
+  Actual-output replay now preserves named task, Pending state, both toggle
+  directions, all six prohibitions and both keys with independent critic call.
+  Added permanent exact-output regression; related targeted Python40/40.
+  Actual fresh same-idea retry pending, no external writes in failed runs.
+- Actual 7299d47 plan reached targeted supplement for explicit "No delete";
+  real 7B reply incorrectly tested creating a new task and expected success.
+  The semantic guard correctly rejected it. Added a narrowly grounded fallback
+  for explicitly prohibited add/delete operations only: retain a valid model
+  test, otherwise exercise the real requested operation and inspect absence
+  of the prohibited control, still subject to the complete independent critic.
+  Supplemental prompt includes owner scope and actual primary workflow.
+  Permanent regression uses the real inverted proposal, plus valid/other-scope
+  cases; related targeted Python41/41. No external writes in stopped trial.
+- Actual 6270073 second outline had three static "Open the app" observations
+  (initial Pending, task name, Toggle key) and two omitted operation exclusions.
+  Replay exposed the remaining row-budget issue: shared core action/expected
+  repeated in two absence rows exceeded the length limit. Group only identical
+  static-open actions, preserve every separate expected outcome, deduplicate
+  byte-identical shared clauses, choose actual interactive operation for
+  policy tests. Also actual clarification proposed positive persistence
+  contrary to explicit no-storage; remove only a pure model-invented
+  retention clause when owner did not request retention, leave contradictory
+  owner instructions for review. Permanent tests cover both actual shapes.
+  Related targeted Python43/43. Prior real trial fully failed safely, no
+  publication. Actual new retest required.
+- Real resumed-outline dc31528: actual earlier 7B outline checkpoint, real
+  supplemental inference and focused critic accepted eight complete criteria;
+  generated actual source, visible test and independent test. Found source
+  used prefixes "Task: Read a book" and "Status: Pending", visible test
+  copied implementation while independent expected exact owner labels.
+  Stopped at preview/submit before any external write (only read-only identity
+  GETs). Actual isolated Flutter sandbox on immutable bundle:
+  analyzeExit=0, visibleExit=0 (1), independentExit=1 (1), skipped=0,
+  source SHA69c9bbc7bebc7fcd49678ed899ffd73170308560244f68d6ad5f1262d14519da,
+  independent SHA a939ec2c4a2d1e4cec8d1c4be8248eb8422a93deb005c6851672afcb1bac01de.
+- Fix: exact approved visible literal/key contract carried into source/test
+  prompts, reject obvious prefixed named text and keyed dynamic prefix/suffix
+  contradictions; filter non-owner implementation Text hints, visible tests
+  cannot replace owner's exact label with implementation variant, same guard
+  on bounded source repair. Conservative screen, not a Dart parser or proof of
+  correctness; real independent execution still required. Targeted builder,
+  verifier and flow Python30/30 including actual prefix regressions. Existing
+  protected tests untouched. Fresh end-to-end retest pending.

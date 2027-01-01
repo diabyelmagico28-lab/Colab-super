@@ -226,3 +226,153 @@ class LocalPlanningDeadline(unittest.IsolatedAsyncioTestCase):
         from backend.agent_planner import _complete
         with self.assertRaises(ValueError):
             await _complete(None,None,"prompt","system",timeout_seconds=301)
+
+class ExplicitNegativeScope(unittest.TestCase):
+    def test_ephemeral_state_is_not_positive_persistence(self):
+        requirement="No persistent storage"
+        a="Tap Toggle to Done then restart the app"
+        e="The status resets to Pending"
+        self.assertFalse(missing_setup(requirement,a,e))
+        self.assertTrue(criterion_relevant(requirement,[],a,e))
+        self.assertTrue(missing_setup(requirement,a,"The status remains Done"))
+        self.assertTrue(missing_setup(requirement,"Inspect the UI",e))
+        self.assertEqual(normalize_preconditions(requirement,a,e),(a,e))
+        self.assertTrue(missing_setup("Persist status across restart",a,e))
+    def test_explicit_oxford_comma_scope_covers_each_term(self):
+        from backend.adaptive_planning import explicit_prohibitions
+        idea="No accounts, network, persistent storage, add, delete, or other screens."
+        self.assertEqual(set(explicit_prohibitions(idea)),
+            {"No accounts","No network","No persistent storage","No add","No delete","No other screens"})
+        self.assertEqual(list(uncovered_prohibitions(idea,["No accounts","No network","No persistent storage","No add or delete","No other screens"])),[])
+        self.assertIn("No delete",list(uncovered_prohibitions(idea,["No accounts","No network","No persistent storage","No add","No other screens"])))
+        self.assertEqual(explicit_prohibitions("No account, then show the user's task."),["No account"])
+    def test_owner_ephemeral_policy_uses_actual_operation_and_restart(self):
+        items=[{"requirement":"Toggle a task","action":"Tap Toggle","expected":"Status changes"},
+               {"requirement":"No persistent storage","action":"Tap Toggle then restart","expected":"Status remains changed"}]
+        revised=apply_owner_policies("Toggle a task. No persistent storage.",items)
+        req=next(x for x in revised if x["requirement"]=="No persistent storage")
+        self.assertIn("restart",req["action"]);self.assertIn("not retained",req["expected"])
+        self.assertFalse(missing_setup(req["requirement"],req["action"],req["expected"]))
+
+class ActualPolicyExpansionRegression(unittest.TestCase):
+    def test_initial_at_first_and_duplicate_negative_phrasing_preserved(self):
+        # Reproduced from the real Qwen planning output (synthetic task app).
+        idea=("Build a simple offline task status app. One screen with a task named Read a book. "
+              "At first show Pending in a text widget with ValueKey task-status. "
+              "A Toggle button with ValueKey task-toggle switches Pending to Done. "
+              "Tapping the same Toggle button again switches Done to Pending. "
+              "No accounts, network, persistent storage, add, delete, or other screens.")
+        raw=[
+            ("Initial value of the task status is 'Pending'","Open the app and check the status","The text widget displays Pending"),
+            ("The task status can be toggled between Pending and Done","Tap Toggle","Status changes from Pending to Done"),
+            ("The task status can be toggled back from Done to Pending","Tap Toggle again","Status changes from Done to Pending"),
+            ("No accounts are used","Try to log in","No login screens are available"),
+            ("No network is used","Connect to a network","Status stays unchanged"),
+            ("No persistent storage is used","Restart the app","Status stays Pending"),
+            ("No add functionality is available","Try to add a new task","No add task functionality is available"),
+            ("No delete functionality is available","Try to delete the task","No delete task functionality is available")]
+        rows=apply_owner_policies(idea,[dict(requirement=r,action=a,expected=e) for r,a,e in raw])
+        self.assertEqual(len(rows),8)
+        self.assertTrue(any("Initial value" in x["requirement"] for x in rows))
+        self.assertEqual(sum("account" in x["requirement"].lower() for x in rows),1)
+        self.assertEqual(sum("network" in x["requirement"].lower() for x in rows),1)
+        self.assertEqual(sum("persistent storage" in x["requirement"].lower() for x in rows),1)
+        self.assertTrue(any("add" in x["requirement"] and "delete" in x["requirement"] and
+                            "add" in x["action"] and "delete" in x["action"] and
+                            "add" in x["expected"] and "delete" in x["expected"] for x in rows))
+        self.assertEqual(list(uncovered_prohibitions(idea,[x["requirement"] for x in rows])),[])
+
+class ExhaustedOutlineRegression(unittest.IsolatedAsyncioTestCase):
+    async def test_actual_full_outline_keeps_initial_and_missing_owner_constraint(self):
+        from backend.adaptive_planning import owner_widget_keys,merge_same_initial_observation
+        idea=("Build a simple offline task status app. One screen with a task named Read a book. "
+              "At first show Pending in a text widget with ValueKey task-status. "
+              "A Toggle button with ValueKey task-toggle switches Pending to Done. "
+              "Tapping the same Toggle button again switches Done to Pending. "
+              "No accounts, network, persistent storage, add, delete, or other screens.")
+        raw=[
+            ("Show a task named Read a book initially.","Open the app.","The screen displays a task named Read a book."),
+            ("Show the status Pending initially.","Open the app.","The status Pending is displayed in a text widget with ValueKey task-status."),
+            ("Switch the status from Pending to Done by toggling the button.","Open the app and tap the Toggle button with ValueKey task-toggle.","The status changes to Done in the text widget with ValueKey task-status."),
+            ("Switch the status from Done back to Pending by toggling the button again.","Tap the Toggle button with ValueKey task-toggle again.","The status changes back to Pending in the text widget with ValueKey task-status."),
+            ("No accounts are used.","Open the app.","No account-related screens or prompts are displayed."),
+            ("No network is used.","Open the app.","No network-related screens or prompts are displayed."),
+            ("No persistent storage is used.","Open the app, toggle the status, then restart the app.","The status remains unchanged after restarting the app."),
+            ("No add functionality is provided.","Open the app.","No option to add new tasks is available.")]
+        obj=dict(title="Task Status App",questions=[],items=[dict(requirement=r,action=a,expected=e) for r,a,e in raw])
+        provider=Provider("llama","","fixture-model");provider.verified=True;provider.context=4096
+        jobs=SimpleNamespace(providers={"llama":provider},locks={"llama":asyncio.Lock()})
+        supplement={"check_1":{"action":"Inspect task controls and try to delete the existing task","expected":"No delete control; the named task remains present"}}
+        model=AsyncMock(side_effect=[(json.dumps(obj),"fixture-model"),(json.dumps(supplement),"fixture-model"),
+                                     ('{"adequate":true,"issues":[]}',"fixture-model")])
+        with patch("backend.adaptive_planning._complete",model):
+            p,_=await compact_plan(jobs,None,idea,[],text_check=_text,validate=validate_proposal)
+        self.assertEqual(len(p["requirements"]),8)
+        self.assertEqual(owner_widget_keys(idea),["task-status","task-toggle"])
+        self.assertTrue(any("Read a book" in r and "Pending" in r for r in p["requirements"]))
+        self.assertTrue(any("add" in r and "delete" in r for r in p["requirements"]))
+        self.assertEqual(list(uncovered_prohibitions(idea,p["requirements"])),[])
+        self.assertEqual(model.await_count,3)
+
+class NegationInversionRegression(unittest.TestCase):
+    def test_actual_model_cannot_convert_no_delete_into_creation(self):
+        from backend.adaptive_planning import preserve_missing_operation_absence
+        original={"requirement":"No delete","action":"Create a new task with the title 'Test Task'",
+                  "expected":"A new task titled 'Test Task' is added to the task list."}
+        core={"requirement":"Toggle existing status","action":"Tap Toggle","expected":"Status changes to Done"}
+        fixed=preserve_missing_operation_absence("No delete",original,core)
+        self.assertEqual(fixed["requirement"],"No delete")
+        self.assertIn("Tap Toggle",fixed["action"])
+        self.assertIn("deleting",fixed["action"])
+        self.assertIn("no delete control",fixed["expected"])
+        self.assertNotIn("Test Task",str(fixed))
+        valid={"requirement":"No delete","action":"Inspect delete control","expected":"No delete control is available"}
+        self.assertIs(preserve_missing_operation_absence("No delete",valid,core),valid)
+        self.assertIs(preserve_missing_operation_absence("Delete old tasks",original,core),original)
+        self.assertIs(preserve_missing_operation_absence("No automatic export",original,core),original)
+
+class StaticOpeningRegression(unittest.IsolatedAsyncioTestCase):
+    async def test_actual_three_open_observations_two_missing_absences(self):
+        from backend.adaptive_planning import chosen_primary_operation
+        idea=("Build a simple offline task status app. One screen with a task named Read a book. "
+              "At first show Pending in a text widget with ValueKey task-status. "
+              "A Toggle button with ValueKey task-toggle switches Pending to Done. "
+              "Tapping the same Toggle button again switches Done to Pending. "
+              "No accounts, network, persistent storage, add, delete, or other screens.")
+        raw=[
+            ("Initial value of the task status is Pending","Open the app","Text widget with ValueKey task-status displays Pending"),
+            ("The task is named Read a book","Open the app","The app displays a task named Read a book"),
+            ("A Toggle button with ValueKey task-toggle is present","Open the app","The app displays a Toggle button with ValueKey task-toggle"),
+            ("Tapping the Toggle button switches the task status from Pending to Done","Open the app and tap the Toggle button","Text widget with ValueKey task-status displays Done"),
+            ("Tapping Toggle again switches Done to Pending","Open the app, tap Toggle, and tap it again","Text widget with ValueKey task-status displays Pending"),
+            ("No accounts are used","Open the app","No account prompts"),
+            ("No network is used","Open the app","No network information"),
+            ("No persistent storage is used","Change status and restart","Status is Pending")]
+        obj=dict(title="Task Status App",questions=[],items=[dict(requirement=r,action=a,expected=e) for r,a,e in raw])
+        core=chosen_primary_operation(obj["items"])
+        self.assertIn("tap the Toggle",core["action"])
+        provider=Provider("llama","","fixture-model");provider.verified=True;provider.context=4096
+        jobs=SimpleNamespace(providers={"llama":provider},locks={"llama":asyncio.Lock()})
+        # Both intentionally wrong generated absence checks: deterministic scope
+        # fallback may correct only owner's explicit no-add/no-delete.
+        fixes={k:{"action":"Create a new task","expected":"New task is added"} for k in ("check_1","check_2")}
+        mocked=AsyncMock(side_effect=[(json.dumps(obj),"fixture-model"),(json.dumps(fixes),"fixture-model"),
+                                      ('{"adequate":true,"issues":[]}',"fixture-model")])
+        with patch("backend.adaptive_planning._complete",mocked):
+            p,_=await compact_plan(jobs,None,idea,[],text_check=_text,validate=validate_proposal)
+        self.assertLessEqual(len(p["requirements"]),8)
+        self.assertTrue(any("Read a book" in r and "Pending" in r and "task-toggle" in r for r in p["requirements"]))
+        self.assertEqual(list(uncovered_prohibitions(idea,p["requirements"])),[])
+        self.assertNotIn("New task is added",str(p))
+        self.assertTrue(any("no add control" in c and "no delete control" in c for c in p["acceptance"]))
+
+class ContradictoryModelRetentionRegression(unittest.TestCase):
+    def test_invented_positive_persistence_does_not_override_explicit_no_storage(self):
+        core={"requirement":"Toggle status","action":"Tap Toggle","expected":"Status changes to Done"}
+        invented={"requirement":"Persistence: State remains unchanged after closing and reopening",
+                  "action":"Toggle and restart","expected":"Status remains Done"}
+        rows=apply_owner_policies("Toggle status. No persistent storage.",[core,invented])
+        self.assertNotIn(invented,rows)
+        self.assertTrue(any(x["requirement"]=="No persistent storage" and "not retained" in x["expected"] for x in rows))
+        conflicting=apply_owner_policies("Toggle status. State remains unchanged after reopening. No persistent storage.",[core,invented])
+        self.assertIn(invented,conflicting)

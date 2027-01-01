@@ -17,7 +17,7 @@ import zipfile
 from aiohttp import web
 from .app_plans import _ID
 from .github_installation import check
-from .project_builder import _NAME, _source, seal
+from .project_builder import _NAME, _source, seal, exact_owner_source
 from .project_verifier import unpack, verify_archive, propose_repair, digest, _TEST_FILE
 
 TERMINAL={"complete","blocked","paused"}
@@ -152,6 +152,7 @@ class FactoryFlow:
         # Only implementation and typed failure category reach the model.
         proposed=await self.repair(self.agent.jobs,client,j["name"],before["lib/main.dart"],j["diagnostic"],spec=plan["proposal"])
         code=_source(json.dumps({"source":proposed}),"app",j["name"])
+        exact_owner_source(code,plan["proposal"],"app")
         check(code!=before["lib/main.dart"] and
               sum(1 for x in difflib.ndiff(first["lib/main.dart"].splitlines(),code.splitlines()) if x.startswith(("+ ","- ")))<=150)
         artifact=seal({**before,"lib/main.dart":code})

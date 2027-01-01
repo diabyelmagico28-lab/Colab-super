@@ -176,3 +176,37 @@ class SmallModelPrompt(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("internal_implementation_marker",json.dumps(payload))
             self.assertIn({"kind":"Text","value":"Counter"},payload["publicWidgetHints"])
             self.assertEqual(code,TEST)
+
+class ExplicitVisibleContractRegression(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.spec={"title":"Task status","requirements":["Named task","Exact status"],"acceptance":[
+            "Open app => The app displays a task named 'Read a book'; the text widget with ValueKey 'task-status' displays 'Pending'",
+            "Tap Toggle => The text widget with ValueKey 'task-status' displays 'Done'"],"questions":[]}
+    def test_real_prefixed_app_and_visible_test_contradictions_blocked(self):
+        from backend.project_builder import exact_owner_source,owner_visible_contract
+        c=owner_visible_contract(self.spec)
+        self.assertEqual(c["keyed"],{"task-status":["Pending","Done"]})
+        for bad in ["Text('Task: Read a book')","Text('Status: $_taskStatus', key: ValueKey('task-status'))"]:
+            with self.assertRaises(web.HTTPUnprocessableEntity):exact_owner_source(bad,self.spec,"app")
+        for bad in ["expect(find.text('Task: Read a book'), findsOneWidget);","expect(find.text('Status: Pending'), findsOneWidget);"]:
+            with self.assertRaises(web.HTTPUnprocessableEntity):exact_owner_source(bad,self.spec,"test")
+        exact_owner_source("Text('Read a book'); Text(_taskStatus, key: ValueKey('task-status'));",self.spec,"app")
+        exact_owner_source("Text('$_taskStatus', key: ValueKey('task-status'));",self.spec,"app")
+        exact_owner_source("expect(find.text('Pending'), findsOneWidget);",self.spec,"test")
+    async def test_source_generator_retries_known_contradiction_without_hiding_tests(self):
+        from backend.project_builder import propose_source
+        from unittest.mock import patch,AsyncMock
+        bad=APP.replace("Text('Counter')","Text('Task: Read a book')")
+        good=APP.replace("Text('Counter')","Text('Read a book')")
+        # Fixture code formatting varies; ensure this is a real replacement.
+        if bad==APP:
+            bad=APP.replace("'Counter'","'Task: Read a book'")
+            good=APP.replace("'Counter'","'Read a book'")
+        self.assertNotEqual(bad,good)
+        mocked=AsyncMock(side_effect=[(json.dumps({"source":bad}),"local"),(json.dumps({"source":good}),"local")])
+        with patch("backend.project_builder._complete",mocked):
+            result,_=await propose_source(None,None,self.spec,"fixture_app","app")
+        self.assertIn("Read a book",result);self.assertNotIn("Task: Read a book",result)
+        self.assertEqual(mocked.await_count,2)
+        data=json.loads(mocked.await_args.args[2])
+        self.assertIn("exactVisibleContract",data)
