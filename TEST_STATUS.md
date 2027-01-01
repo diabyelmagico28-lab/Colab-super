@@ -553,3 +553,23 @@
 - Planning fixture tests do not prove successful model generation, and 9.1
   does not execute or publish application code. Final stage readiness and
   exact new commit evidence are in the external phase 9.1 audit.
+
+## 2027-01-01 — Phase 9.1 verified local-model planning repair
+
+- Actual authenticated loopback inference using official Qwen2.5-Coder-7B-Instruct
+  Q4_K_M (SHA256 509287f78cb4d4cf6b3843734733b914b2c158e43e22a7f4bf5e963800894d3c)
+  and checksum-verified llama.cpp b13876 on CPU: two independent synthetic
+  app planning scenarios PASSED (2/2; 12/12 behavioral checks; process exit 0).
+  Counter: 89.44 s; offline task list: 92.13 s. Explicit plan approval did not
+  enable execution or grant external-write approval. These are planned
+  acceptance criteria, not proof that either application was built or run.
+- Earlier 0.5B and 1.5B inference and incomplete 7B drafts were rejected;
+  no claim of equivalence to a larger model or GPU performance. The controller
+  preserves explicit owner exclusion rules and model-proposed app operations,
+  uses bounded structured generation, and checks specific reviewer objections
+  without accepting confirmed or ambiguous failures. The actual independent
+  behavioral checks were unchanged across attempts.
+- Targeted Python planning, integration and agent regression checks: 36/36,
+  exit 0, on the tested source. Full exact-commit evidence is produced separately.
+- Live GPU on Colab/Kaggle, physical-device tests, and downstream application
+  creation/build remain unverified here. No change to ordinary chat generation.

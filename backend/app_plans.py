@@ -98,6 +98,14 @@ def validate_proposal(text):
 
 
 async def propose_application(jobs, client, idea, answers):
+    from .adaptive_planning import local_profile, compact_plan, staged_plan
+    profile = local_profile(jobs)
+    if profile is not None:
+        if profile["strategy"] == "staged_quality":
+            return await staged_plan(jobs, client, idea, answers, [],
+                                     text_check=_text, validate=validate_proposal)
+        return await compact_plan(jobs, client, idea, answers,
+                                  text_check=_text, validate=validate_proposal)
     prompt = json.dumps({"idea": idea, "clarifications": answers}, ensure_ascii=False)
     for attempt in range(2):
         instruction = _SYSTEM if not attempt else (

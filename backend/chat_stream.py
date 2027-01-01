@@ -13,8 +13,10 @@ SYSTEM = (
 )
 
 
-def upstream(provider, messages, *, system=SYSTEM, schema=None):
+def upstream(provider, messages, *, system=SYSTEM, schema=None, output_limit=None):
     if schema is not None and provider.kind not in ("llama", "ollama"):
+        raise ProviderError()
+    if output_limit is not None and (schema is None or type(output_limit) is not int or not 32 <= output_limit <= 2048):
         raise ProviderError()
     if provider.kind == "gemini":
         return ":streamGenerateContent?alt=sse", {
@@ -30,12 +32,16 @@ def upstream(provider, messages, *, system=SYSTEM, schema=None):
         if schema is not None:
             payload["format"] = schema
             payload["options"]["temperature"] = 0
+            if output_limit is not None:
+                payload["options"]["num_predict"] = output_limit
         return "/chat", payload
     if provider.kind == "llama":
         payload = dict(common, max_tokens=min(2048,provider.context//3))
         if schema is not None:
             payload["response_format"] = {"type": "json_object", "schema": schema}
             payload["temperature"] = 0
+            if output_limit is not None:
+                payload["max_tokens"] = min(payload["max_tokens"], output_limit)
         return "/chat/completions", payload
     return "/chat/completions", dict(common, max_tokens=2048,
                                      provider={"allow_fallbacks": False})
@@ -77,9 +83,9 @@ def unpack(kind, data):
     return text, reason
 
 
-async def stream_text(provider, client, messages, *, system=SYSTEM, schema=None):
+async def stream_text(provider, client, messages, *, system=SYSTEM, schema=None, output_limit=None):
     """SSE is confined to the upstream hop. Ollama streams NDJSON."""
-    path, payload = upstream(provider, messages, system=system, schema=schema)
+    path, payload = upstream(provider, messages, system=system, schema=schema, output_limit=output_limit)
     async with client.post(provider.base + path, json=payload, headers=provider.headers,
                            allow_redirects=False, read_bufsize=262144,
                            timeout=aiohttp.ClientTimeout(total=180, sock_read=60)) as response:

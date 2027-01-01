@@ -40,11 +40,11 @@ async def propose_bundle(jobs, client, files, tests, diagnosis):
         from .isolated_repair import Blocked
         raise Blocked("invalid_model_response") from None
 
-async def _complete(jobs, client, prompt, system, *, schema=None):
+async def _complete(jobs, client, prompt, system, *, schema=None, output_limit=None, required_model=None):
     pool = jobs.pool
     for name in ("llama", "ollama"):
         provider = jobs.providers.get(name)
-        if not provider or not provider.verified or jobs.locks[name].locked():
+        if not provider or not provider.verified or jobs.locks[name].locked() or (required_model is not None and provider.model != required_model):
             continue
         if provider.context and len(prompt.encode()) + 512 > provider.context:
             continue
@@ -61,7 +61,8 @@ async def _complete(jobs, client, prompt, system, *, schema=None):
                 async with asyncio.timeout(175):
                     async for part in stream_text(
                         provider, client, [dict(role="user", content=prompt)], system=system,
-                        **({"schema": schema} if schema is not None else {})
+                        **({"schema": schema} if schema is not None else {}),
+                        **({"output_limit": output_limit} if output_limit is not None else {})
                     ):
                         if not provider.verified or (lease and lease not in pool.claims):
                             raise web.HTTPConflict()
