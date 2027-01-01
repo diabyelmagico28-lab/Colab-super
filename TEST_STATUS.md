@@ -573,3 +573,4 @@
   exit 0, on the tested source. Full exact-commit evidence is produced separately.
 - Live GPU on Colab/Kaggle, physical-device tests, and downstream application
   creation/build remain unverified here. No change to ordinary chat generation.
+- Matching immutable public notebook source snapshot: 699307a7cdf51066d9c03420ec6a70c620f8388a, tree 7aa2f97d7b54790fc04e0887284be83df9d4f846, equal to local source commit 77c0d48530cea646e1be1e8e8d681bbe071e56c3. Native notebook pointers and the exact-version pairing assertion now reference this snapshot; no assertion conditions were weakened. No automatic build was dispatched.

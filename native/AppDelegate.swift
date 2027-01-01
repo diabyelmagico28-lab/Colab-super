@@ -140,8 +140,8 @@ private final class ProfileBrowserFactory: NSObject, FlutterPlatformViewFactory 
       guard let self = self else { reply(browserError("closed")); return }
       if call.method == "safari" {
         let sites = ["colab": "https://colab.research.google.com/",
-                     "colab-notebook": "https://colab.research.google.com/github/diabyelmagico28-lab/Colab-super/blob/49184615ec23aa84318e1274811830ffdd9f5647/notebooks/ColabSuper_Launcher.ipynb",
-                     "kaggle-notebook": "https://github.com/diabyelmagico28-lab/Colab-super/blob/49184615ec23aa84318e1274811830ffdd9f5647/notebooks/KaggleSuper_Launcher.ipynb",
+                     "colab-notebook": "https://colab.research.google.com/github/diabyelmagico28-lab/Colab-super/blob/699307a7cdf51066d9c03420ec6a70c620f8388a/notebooks/ColabSuper_Launcher.ipynb",
+                     "kaggle-notebook": "https://github.com/diabyelmagico28-lab/Colab-super/blob/699307a7cdf51066d9c03420ec6a70c620f8388a/notebooks/KaggleSuper_Launcher.ipynb",
                      "kaggle": "https://www.kaggle.com/code",
                      "kaggle-api-settings": "https://www.kaggle.com/settings/api",
                      "chat": "https://www.google.com/"]
