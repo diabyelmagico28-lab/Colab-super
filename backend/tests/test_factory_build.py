@@ -175,3 +175,18 @@ class FactoryHTTP(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(valid.status,200);self.assertEqual((await valid.json())["rows"],[])
                 self.assertEqual((await api.post(route,json=dict(body,project="other"),headers=auth)).status,403)
                 self.assertEqual((await api.post(route,json=dict(body,op="verified",built=True),headers=auth)).status,400)
+
+class GeneratedRefRecovery(unittest.IsolatedAsyncioTestCase):
+    async def test_literal_scoped_ref_readback_after_uncertain_write(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        branch="factory/run-"+"a"*32
+        t=SimpleNamespace(request=AsyncMock(return_value={"ref":"refs/heads/"+branch,"object":{"sha":COMMIT}}))
+        controller=SimpleNamespace(save=lambda j,s,r=None:j.update(status=s,reason=r))
+        job=dict(branch=branch,commit=COMMIT,status="ref_uncertain")
+        await FactoryBuild.reconcile(controller,job,t,None)
+        t.request.assert_awaited_once_with(None,"/git/ref/heads/"+branch)
+        self.assertTrue(job["published"]);self.assertEqual(job["status"],"waiting")
+        for bad in ("main","factory/run-../../main","factory/run-%2fmain"):
+            with self.assertRaises(web.HTTPConflict):
+                await FactoryBuild.reconcile(controller,dict(branch=bad,commit=COMMIT),t,None)

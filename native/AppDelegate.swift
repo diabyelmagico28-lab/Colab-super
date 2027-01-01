@@ -151,8 +151,8 @@ private final class ProfileBrowserFactory: NSObject, FlutterPlatformViewFactory 
       }
       if call.method == "safari" {
         let sites = ["colab": "https://colab.research.google.com/",
-                     "colab-notebook": "https://colab.research.google.com/github/diabyelmagico28-lab/Colab-super/blob/9c8bf1a96e517b452f2f8233fd72694a882d692a/notebooks/ColabSuper_Launcher.ipynb",
-                     "kaggle-notebook": "https://github.com/diabyelmagico28-lab/Colab-super/blob/9c8bf1a96e517b452f2f8233fd72694a882d692a/notebooks/KaggleSuper_Launcher.ipynb",
+                     "colab-notebook": "https://colab.research.google.com/github/diabyelmagico28-lab/Colab-super/blob/f7997768f2b9d1f203d47755fe1c7f31ea86c151/notebooks/ColabSuper_Launcher.ipynb",
+                     "kaggle-notebook": "https://github.com/diabyelmagico28-lab/Colab-super/blob/f7997768f2b9d1f203d47755fe1c7f31ea86c151/notebooks/KaggleSuper_Launcher.ipynb",
                      "kaggle": "https://www.kaggle.com/code",
                      "kaggle-api-settings": "https://www.kaggle.com/settings/api",
                      "chat": "https://www.google.com/"]

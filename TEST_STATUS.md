@@ -904,3 +904,25 @@
   correctness; real independent execution still required. Targeted builder,
   verifier and flow Python30/30 including actual prefix regressions. Existing
   protected tests untouched. Fresh end-to-end retest pending.
+- Exact latest local 58d9e651481177a2956f1ec1d0e57b483b55798c ten gates
+  exit0: Flutter262/262, Python380/380, pairing11/11. Real prior conflicting
+  source and original test were both rejected by exact-owner guard on this
+  revision. Notebook compressed content inspected independently against 45
+  Git-tracked backend .py/.txt files, decompressed Gitleaks exit0 and contract/
+  notebook/secret checks clean. Immutable snapshot f7997768f2b9d1f203d47755fe1c7f31ea86c151
+  exact tree 6c43f13a3bfa021c7d4699513d29f2436952f88d; native URLs repinned.
+- Fresh actual model from original idea, no checkpoint replay, ongoing in
+  clean clone of exact 58d9e65. Actual first and second planning turns plus
+  actual targeted supplement obtained. No premature pass or external write.
+- Fresh actual 7B complete idea-to-plan, no replay, SHA256
+  baf65594a1d7422c9338b5bdc58e52cb8bd73a92f2fcc158fe27928b488e7e03; actual source and both test generations. Independent owner
+  acceptance authored before code ran in real isolation: analyze0, visible0,
+  extra owner test0, 1+1 tests skipped0; source
+  3b81be662ac1342b1f27d2b4f2a7dc67b04aa758060b039c54f7f73080b24e43.
+  Real controller created exactly one authorized synthetic public lab ref
+  factory/run-f2c7e654383a0bd4c4daed413e4752fe, real commit
+  669ce64bdbd207d086b0727c98309c779f12324e and run 53096976975.
+  The connector bridge rejected percent-encoded branch slash on readback;
+  actual literal ref GET confirmed the exact existing ref, no duplicate push.
+  Recovery uses the validated controller-owned literal branch path, new
+  regression plus previous tests17/17. Actual delivery recovery pending.
