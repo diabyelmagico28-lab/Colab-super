@@ -40,6 +40,6 @@ regexes = ['''^e6a3291fbc6420d6c55f6b4297244ca7140336b6a1a40fd79db57b64eb88fb13$
 description = "Exact specialized catalog hub_api.py source digest in generated manifests"
 condition = "AND"
 targetRules = ["generic-api-key"]
-paths = ['^notebooks/(Colab|Kaggle)Super_(Launcher|Offline)\.ipynb$']
+paths = ['^notebooks/(Colab|Kaggle)Super_(Launcher|Offline)\.ipynb$', '^notebooks/SelfHosted_QuickConnect\.ipynb$']
 regexTarget = "secret"
 regexes = ['''^444d42cf8f572552bc36e6fc686e318fdbda8d45063b74fb3fdc834b25c0c112$''']

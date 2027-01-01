@@ -1,6 +1,6 @@
 def stop():
     proc=S['process']
-    S.update(public=None,epoch=None)
+    S.update(public=None,epoch=None,private_confirmed=False)
     if proc and proc.poll() is None:
         proc.terminate()
         try:proc.wait(timeout=8)
@@ -119,7 +119,7 @@ async def launch():
         require(S['epoch'] is not None,'Startup pending')
         await check(local,S['token'],S['epoch'])
         return
-    S.update(epoch=None,public=None)
+    S.update(epoch=None,public=None,private_confirmed=False)
     with socket.socket() as sock:
         sock.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
         sock.bind(('127.0.0.1',port))

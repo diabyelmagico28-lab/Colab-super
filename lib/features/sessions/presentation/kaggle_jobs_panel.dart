@@ -23,14 +23,14 @@ class KaggleJobVault {
 class OfficialNotebookPanel extends StatelessWidget {
   const OfficialNotebookPanel({super.key});
 
-  Future<void> _openColab(BuildContext context) async {
+  Future<void> _openEditor(BuildContext context, String site) async {
     try {
-      await BrowserBridge.call('safari', 'colab');
+      await BrowserBridge.call('safari', site);
     } catch (_) {
       if (context.mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text('تعذر فتح Colab.')));
+        ).showSnackBar(const SnackBar(content: Text('تعذر فتح الدفتر الرسمي.')));
       }
     }
   }
@@ -53,9 +53,19 @@ class OfficialNotebookPanel extends StatelessWidget {
             label: const Text('Kaggle · تشغيل مهمة'),
           ),
           OutlinedButton.icon(
-            onPressed: () => _openColab(context),
+            onPressed: () => _openEditor(context, 'colab'),
             icon: const Icon(Icons.open_in_browser),
             label: const Text('فتح Colab المجاني'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => _openEditor(context, 'kaggle'),
+            icon: const Icon(Icons.edit_note),
+            label: const Text('Kaggle · محرر الدفتر'),
+          ),
+          const Text(
+            'من محرر Kaggle يمكنك اختيار GPU وتشغيل الدفتر. '
+            'للمحررات الخارجية افتح Run ثم Kaggle Jupyter Server. '
+            'هذا المسار الرسمي للمحرر ولا يربط جلسة GPU حية داخل التطبيق.',
           ),
           const Text(
             'Kaggle: مهام دفعة خاصة لها بداية ونهاية، لا شات حي. '

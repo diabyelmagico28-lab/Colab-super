@@ -314,8 +314,20 @@ class _ConnectState extends State<_ConnectDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text(
-                '١. افتح الدفتر الرسمي، اختر الكارت، ثم شغّل خلية التشغيل الواحدة.',
+                'الربط المباشر يحتاج سيرفرًا خاصًا أو بيئة تسمح ببوابة HTTPS. تشغيل GPU داخل الدفتر وحده لا يعني اتصال الهاتف.',
               ),
+              FilledButton.icon(
+                icon: const Icon(Icons.play_circle_outline),
+                label: const Text('استخدام الدفاتر المجانية بدون نفق'),
+                onPressed: busy ? null : () => showDialog<void>(
+                  context: context,
+                  builder: (_) => const AlertDialog(
+                    scrollable: true,
+                    content: OfficialNotebookPanel(),
+                  ),
+                ),
+              ),
+              const Text('للسيرفر المسموح بالربط المباشر فقط:'),
               Wrap(
                 children: [
                   TextButton.icon(
@@ -337,7 +349,7 @@ class _ConnectState extends State<_ConnectDialog> {
                 ],
               ),
               const Text(
-                '٢. إن كانت لديك بوابة HTTPS موثوقة ومسموح بها، أكّدها مرة واحدة في الدفتر. بعد التشغيل يظهر زر اتصل بالتطبيق. لا ينشئ الدفتر نفقًا تلقائيًا.',
+                'بعد التشغيل المحلي، شغّل خلية الربط الاختيارية إذا كنت تملك بوابة HTTPS مسموحًا بها. زر اتصل بالتطبيق يظهر بعد التحقق فقط. لا ينشئ الدفتر نفقًا تلقائيًا.',
               ),
               OutlinedButton.icon(
                 icon: const Icon(Icons.content_paste),
@@ -345,7 +357,7 @@ class _ConnectState extends State<_ConnectDialog> {
                 label: const Text('لصق رمز الربط'),
               ),
               const Text(
-                '٣. زر الدفتر يفتح تأكيد الربط الآمن. اللصق أو إدخال الرابط والرمز يدويًا يظلان احتياطيين.',
+                'زر الدفتر يفتح تأكيد الربط الآمن. لا تضع عنوان Colab أو Kaggle العادي في خانة السيرفر.',
               ),
               CheckboxListTile(
                 title: const Text('حفظ الاتصال في Keychain واستعادته تلقائيًا'),

@@ -37,7 +37,7 @@ for p in ["Colab", "Kaggle"]:
 
 الدفتر يثبت نسخة السيرفر ببصمة {source} مبنية على [المصدر الأساسي {commit}](https://github.com/diabyelmagico28-lab/Colab-super/tree/{commit}/backend). يتحقق من SHA256 لكل ملف قبل التنفيذ. لا يعني الاتصال توفر نموذج للشات أو تنفيذ تقسيم. أرقام CUDA مؤشرات حسب nvidia-smi.
 
-الربط المباشر يتطلب بوابة HTTPS موثوقة تملكها ومسموحًا بها على بيئة التشغيل. يمكنك إعداد COLAB_PUBLIC_HTTPS_ORIGIN مرة واحدة وتفعيل COLAB_PAIRING_PRIVATE=1 فقط في دفتر خاص تملكه لتجنب إدخال البيانات مجددًا. لا ينشئ الدفتر نفقًا أو خدمة مدفوعة أو يتجاوز واجهة الدفتر الرسمية. إذا لم تتوفر بوابة مسموح بها فاستخدم مسار الدفاتر الرسمي أو التشغيل المحلي. لا تشارك رموز الربط أو تحفظ المخرجات.
+وضع الدفتر الافتراضي محلي ولا ينتظر أي عنوان أو رمز. Colab المجاني للاستخدام التفاعلي داخل الدفتر؛ لا تستخدم نفقًا لتجاوز قيوده. الربط المباشر اختياري لبيئة تشغيل تسمح به ويتطلب بوابة HTTPS موثوقة تملكها. يمكنك إعداد COLAB_PUBLIC_HTTPS_ORIGIN مرة واحدة وتفعيل COLAB_PAIRING_PRIVATE=1 فقط في دفتر خاص تملكه لتجنب إدخال البيانات مجددًا. لا ينشئ الدفتر نفقًا أو خدمة مدفوعة أو يتجاوز واجهة الدفتر الرسمية. إذا لم تتوفر بوابة مسموح بها فاستخدم مسار الدفاتر الرسمي أو التشغيل المحلي. لا تشارك رموز الربط أو تحفظ المخرجات.
 """
     common=f"PLATFORM={p!r}\ncommit={commit!r}\nsource={source!r}\nhashes={hashes!r}\n"
     for embedded in (False,True):
@@ -50,7 +50,7 @@ for p in ["Colab", "Kaggle"]:
             add(common+f"bundle={bundle!r}\n"+(templates/"launcher.py.txt").read_text(),True)
             add("## تشغيل محلي وفحص الكروت\nالاستماع محليًا على 127.0.0.1:8787. تكرار الخلية يفحص العملية الحالية.")
             add((templates/"run.py.txt").read_text(),True)
-            add("## ربط HTTPS الموثوق\nأكّد النطاق؛ يظهر زر الربط المؤقت بعد التحقق.")
+            add("## حالة الربط\nالتشغيل المحلي لا يعني اتصال الهاتف. الربط المباشر اختياري في البيئة المسموح بها.")
             add((templates/"public.py.txt").read_text(),True)
             add("## رمز الربط اليدوي الاحتياطي\nلا تعرضه إلا في جلسة خاصة؛ يعادل كلمة مرور ولا يُحفظ.")
             add("await show_pairing()",True)
@@ -61,13 +61,16 @@ for p in ["Colab", "Kaggle"]:
             add(header+f"\n**دفتر تشغيل خفيف:** بعد اختيار الكارت اضغط Run على الخلية التالية مرة واحدة. تُحمّل حزمة المصدر المثبتة من GitHub وتتحقق من SHA256 قبل التشغيل. إذا تعذر التحميل استخدم النسخة المحمولة {p}Super_Offline.ipynb من مجلد notebooks نفسه.\n")
             add(common+f"blob_sha={blob_sha!r}\nbundle_sha={bundle_sha!r}\nbundle_size={len(packed)}\n"+
                 (templates/"launcher.py.txt").read_text()+"\n"+(templates/"run.py.txt").read_text()+"\n"+(templates/"public.py.txt").read_text(),True)
-            add("## إعادة زر الاتصال (اختياري)\nإذا انتهت صلاحية الزر أعد تشغيل هذه الخلية. لا تحفظ المخرجات.")
-            add("await show_quick_pairing()",True)
+            add("## الربط المباشر الاختياري (بيئة تسمح به فقط)\nشغّل هذه الخلية إذا كنت تملك بوابة HTTPS مسموحًا بها؛ أو لإعادة إصدار زر الاتصال المنتهي. لا تحفظ المخرجات.")
+            add("await setup_public(interactive=True)",True)
             add("## رمز يدوي احتياطي\nإذا لم يستجب الهاتف للزر، اعرض الرمز القديم في جلسة خاصة والصقه يدويًا.")
             add("await show_pairing()",True)
             add("## إيقاف يدوي\nانتظر انتهاء المهام. تُغلق العملية وتحرر الحجوزات؛ أي بوابة خارجية تحت إدارتك.")
             add("stop()\nprint('تم إيقاف الخادم المحلي')",True)
             dest=out/(p+"Super_Launcher.ipynb")
+        if embedded:
+            add("## الربط المباشر الاختياري (بيئة تسمح به فقط)\nشغّل هذه الخلية فقط إذا كانت لديك بوابة HTTPS مسموح بها.",False)
+            add("await setup_public(interactive=True)",True)
         add("## تجهيز محرك النماذج (اختياري)\nلا يلزم للرندر أو فتح الدفتر. أوقف الخادم بعد انتهاء المهام، ثم شغّل هذه الخلية وأكّد تنزيل محرك CUDA المثبت. لا تُنزّل أوزانًا. بعدها شغّل الخادم كالعادة.")
         add("await prepare_model_engine()",True)
         doc=v.new_notebook(cells=cells,metadata={"kernelspec":dict(name="python3",display_name="Python 3",language="python")})
@@ -87,3 +90,41 @@ for p in ["Colab", "Kaggle"]:
             saved.cells[1].source=code.replace(declared,f"bundle={bundle!r}",1)
         if saved!=doc:
             raise SystemExit(f"{p} notebook differs from verified local backend: {dest}")
+
+# Separate, explicitly owner-operated notebook. Never add automatic tunneling
+# to the Colab/Kaggle managed-runtime launchers.
+p = "OwnedServer"
+cells = []
+def add(txt,code=False):
+    cell=(v.new_code_cell if code else v.new_markdown_cell)(txt)
+    cell.id="owned-"+str(len(cells));cells.append(cell)
+add("""# Colab Super · سيرفر تملكه
+**ليس لـ Colab/Kaggle المجانيين.** هذا دفتر تطوير مؤقت لسيرفر Linux amd64 مستقل تملكه ويسمح مزوده بالربط الخارجي. مرة واحدة فقط: ثبت إصدار cloudflared 2026.12.2 الرسمي المطابق للبصمة، واضبط على السيرفر COLAB_CLOUDFLARED_BIN (مساره المطلق) وCOLAB_OWNED_TUNNEL_ALLOWED=1 وCOLAB_PAIRING_PRIVATE=1 في جلسة خاصة. لا تضع أي مفاتيح داخل الدفتر. شغّل الخلية التالية: تُشغّل الخادم ثم تنشئ عنوان HTTPS مؤقتًا تلقائيًا وتعرض زر الربط بعد المصادقة والتحقق. النفق العام المؤقت للتطوير فقط؛ لا ضمان للاستمرارية. لا تحفظ المخرجات أو تشارك الرابط. استخدم خلية الإيقاف عند الانتهاء.
+""")
+common=f"PLATFORM={p!r}\ncommit={commit!r}\nsource={source!r}\nhashes={hashes!r}\n"
+# Reuse the exact content-addressed bundle; no arbitrary dependency source.
+guard="""import os
+from pathlib import Path
+if (os.getenv('COLAB_OWNED_TUNNEL_ALLOWED')!='1'
+    or any(os.getenv(k) for k in ('COLAB_RELEASE_TAG','COLAB_BACKEND_VERSION','COLAB_GPU',
+        'KAGGLE_KERNEL_RUN_TYPE','KAGGLE_URL_BASE','KAGGLE_KERNEL_INTEGRATIONS'))
+    or Path('/kaggle/input').exists()):
+    raise RuntimeError('هذا الدفتر لسيرفر مملوك يسمح بالنفق فقط، وليس لبيئة Colab/Kaggle المستضافة')
+"""
+public=(templates/"public.py.txt").read_text()
+assert public.endswith("await setup_public()\n")
+add(guard+common+f"blob_sha={blob_sha!r}\nbundle_sha={bundle_sha!r}\nbundle_size={len(packed)}\n"+(templates/"launcher.py.txt").read_text()+"\n"+
+    (templates/"run.py.txt").read_text()+"\n"+public.removesuffix("await setup_public()\n")+
+    (templates/"owned_tunnel.py.txt").read_text()+"\nawait start_owned_tunnel()",True)
+add("## إعادة إصدار زر الربط المؤقت\nأعد تشغيل هذه الخلية فقط إذا انتهت صلاحية الزر.")
+add("await start_owned_tunnel()",True)
+add("## إيقاف النفق والسيرفر\nانتظر انتهاء المهام أولاً.")
+add("await stop_owned_tunnel()\nstop()",True)
+doc=v.new_notebook(cells=cells,metadata={"kernelspec":dict(name="python3",display_name="Python 3",language="python")})
+nb.validate(doc)
+dest=out/"SelfHosted_QuickConnect.ipynb"
+if "--check" in sys.argv:
+    saved=nb.read(dest,as_version=4);nb.validate(saved)
+    if saved!=doc:raise SystemExit("Owned-server notebook differs from verified local source")
+else:
+    nb.write(doc,dest)

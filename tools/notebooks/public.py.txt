@@ -74,15 +74,39 @@ async def show_quick_pairing():
     asyncio.create_task(expire())
     print('Pairing setup seconds',round(time.monotonic()-t0,2))
 
-async def setup_public():
-    # A known user-owned gateway is permitted only on compute whose provider allows it.
+def pairing_status(message):
+    # Keep the status readable on narrow phone screens without displaying a token.
+    from html import escape
+    from IPython.display import display, HTML
+    display(HTML('<div dir="rtl" style="white-space:normal;overflow-wrap:anywhere;'
+        'border:1px solid #78909c;border-radius:10px;padding:12px;max-width:100%">'
+        +escape(message)+'</div>'))
+
+async def setup_public(*, interactive=False):
+    # No prompt or indefinite wait on the default free-notebook path.
+    # Only an explicitly configured, user-owned gateway may be used, and only
+    # on a runtime where the provider permits direct external connections.
     configured=os.getenv('COLAB_PUBLIC_HTTPS_ORIGIN','').strip()
-    address=S.get('public') or configured or input('عنوان HTTPS موثوق ومسموح به، أو اتركه فارغًا ').strip()
+    address=S.get('public') or configured
+    if not address and not interactive:
+        pairing_status('نجح التشغيل المحلي. الهاتف غير متصل. للدفاتر المجانية استخدم واجهة الدفتر أو مهام Kaggle الرسمية؛ لا توجد بوابة HTTPS للربط المباشر.')
+        return False
     if not address:
-        print('الاتصال محلي فقط. استخدم الدفاتر الرسمية عند عدم توفر بوابة مسموح بها.');return
-    if S.get('public')!=address and not configured and input('أكّد اسم النطاق الموثوق '+address+' ')!=urlsplit(address).hostname:
-        print('لم يتم تفعيل الربط');return
+        address=input('عنوان بوابة HTTPS تملكها ومسموح بها، أو اتركه فارغًا: ').strip()
+    if not address:
+        pairing_status('لم يتم الربط؛ السيرفر المحلي مستمر دون بوابة خارجية.')
+        return False
+    if S.get('public')!=address and not configured:
+        candidate=urlsplit(address)
+        require(candidate.scheme=='https' and candidate.hostname and not candidate.username and not candidate.password and candidate.path in ('','/') and not candidate.query and not candidate.fragment,'استخدم عنوان HTTPS فقط بلا بيانات سرية')
+        if input('أكّد اسم النطاق الموثوق '+candidate.hostname+' ')!=candidate.hostname:
+            pairing_status('لم يتم تفعيل الربط.')
+            return False
+    if not interactive and not S.get('private_confirmed') and os.getenv('COLAB_PAIRING_PRIVATE')!='1':
+        pairing_status('تم تجهيز السيرفر محليًا. لإصدار زر اتصال خاص شغّل خلية الربط الاختيارية.')
+        return False
     await link(address)
     await show_quick_pairing()
+    return bool(S.get('private_confirmed'))
 
 await setup_public()

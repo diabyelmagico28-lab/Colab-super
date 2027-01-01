@@ -273,6 +273,18 @@ void main() {
     expect(calls.single.method, 'safari');
     expect(calls.single.arguments, 'colab');
   });
+  testWidgets('Kaggle notebook editor opens only the fixed official site', (tester) async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    const channel = MethodChannel('colab_super/browser');
+    messenger.setMockMethodCallHandler(channel, (call) async { calls.add(call); return true; });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: OfficialNotebookPanel())));
+    await tester.tap(find.text('Kaggle · محرر الدفتر'));
+    await tester.pumpAndSettle();
+    expect(calls.single.method, 'safari');
+    expect(calls.single.arguments, 'kaggle');
+  });
   testWidgets(
       'official notebooks reachable at the actual GPU screen on a phone',
       (tester) async {

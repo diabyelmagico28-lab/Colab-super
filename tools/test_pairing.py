@@ -98,6 +98,103 @@ class NotebookPairingTests(unittest.IsolatedAsyncioTestCase):
         display.assert_not_called();self.ns["quick_grant"].assert_not_awaited();self.check.assert_not_awaited()
 
 
+    async def test_default_without_gateway_never_waits_or_connects(self):
+        self.state["public"]=None
+        self.ns["link"]=AsyncMock()
+        self.ns["show_quick_pairing"]=AsyncMock()
+        self.ns["pairing_status"]=MagicMock()
+        with patch.dict(os.environ,{},clear=True), patch("builtins.input",side_effect=AssertionError("Unexpected input")):
+            self.assertFalse(await self.ns["setup_public"]())
+        self.ns["link"].assert_not_awaited()
+        self.ns["show_quick_pairing"].assert_not_awaited()
+        self.ns["pairing_status"].assert_called_once()
+        self.assertIn("الهاتف غير متصل",self.ns["pairing_status"].call_args.args[0])
+
+    async def test_configured_gateway_without_private_consent_does_not_prompt(self):
+        self.state["public"]=None
+        self.ns["link"]=AsyncMock()
+        self.ns["show_quick_pairing"]=AsyncMock()
+        self.ns["pairing_status"]=MagicMock()
+        with patch.dict(os.environ,{"COLAB_PUBLIC_HTTPS_ORIGIN":"https://fixture.invalid"},clear=True), patch("builtins.input",side_effect=AssertionError("Unexpected input")):
+            self.assertFalse(await self.ns["setup_public"]())
+        self.ns["link"].assert_not_awaited()
+        self.ns["show_quick_pairing"].assert_not_awaited()
+
+    async def test_configured_and_private_gateway_no_manual_inputs(self):
+        self.state["public"]=None
+        async def issue():
+            self.state["private_confirmed"]=True
+        self.ns["link"]=AsyncMock()
+        self.ns["show_quick_pairing"]=AsyncMock(side_effect=issue)
+        with patch.dict(os.environ,{"COLAB_PUBLIC_HTTPS_ORIGIN":"https://fixture.invalid","COLAB_PAIRING_PRIVATE":"1"},clear=True), patch("builtins.input",side_effect=AssertionError("Unexpected input")):
+            self.assertTrue(await self.ns["setup_public"]())
+        self.ns["link"].assert_awaited_once_with("https://fixture.invalid")
+        self.ns["show_quick_pairing"].assert_awaited_once()
+
+    async def test_manual_decline_never_contacts_gateway(self):
+        self.state["public"]=None
+        self.ns["link"]=AsyncMock()
+        self.ns["show_quick_pairing"]=AsyncMock()
+        self.ns["pairing_status"]=MagicMock()
+        with patch.dict(os.environ,{},clear=True), patch("builtins.input",side_effect=["https://fixture.invalid","wrong"]):
+            self.assertFalse(await self.ns["setup_public"](interactive=True))
+        self.ns["link"].assert_not_awaited()
+        self.ns["show_quick_pairing"].assert_not_awaited()
+
+
+class OwnedTunnelTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tree=ast.parse(Path("tools/notebooks/owned_tunnel.py.txt").read_text())
+        self.state={}
+        self.ns={"PLATFORM":"OwnedServer","S":self.state,"os":os,"Path":Path,
+                 "asyncio":asyncio,"require":NotebookPairingTests.require}
+        exec(compile(tree,"owned_tunnel.py.txt","exec"),self.ns)
+
+    async def test_managed_notebooks_fail_closed_before_any_process(self):
+        for platform in ("Colab","Kaggle"):
+            self.ns["PLATFORM"]=platform
+            with patch.dict(os.environ,{"COLAB_OWNED_TUNNEL_ALLOWED":"1"},clear=True):
+                self.assertFalse(self.ns["owned_runtime_allowed"]())
+                with self.assertRaises(RuntimeError):
+                    await self.ns["start_owned_tunnel"]()
+        self.ns["PLATFORM"]="OwnedServer"
+        with patch.dict(os.environ,{"COLAB_OWNED_TUNNEL_ALLOWED":"1","COLAB_RELEASE_TAG":"managed"},clear=True):
+            self.assertFalse(self.ns["owned_runtime_allowed"]())
+
+    async def test_requires_authorization_and_private_session(self):
+        with patch.dict(os.environ,{},clear=True):
+            self.assertFalse(self.ns["owned_runtime_allowed"]())
+            with self.assertRaises(RuntimeError):
+                await self.ns["start_owned_tunnel"]()
+        with patch.dict(os.environ,{"COLAB_OWNED_TUNNEL_ALLOWED":"1"},clear=True):
+            with self.assertRaisesRegex(RuntimeError,"خاصة"):
+                await self.ns["start_owned_tunnel"]()
+
+    async def test_dns_delay_retried_but_authentication_error_not_retried(self):
+        import aiohttp
+        self.ns["aiohttp"]=aiohttp
+        self.ns["link"]=AsyncMock(side_effect=[aiohttp.ClientConnectionError("DNS"),None])
+        with patch("asyncio.sleep",new_callable=AsyncMock) as sleep:
+            await self.ns["wait_owned_gateway"]("https://fixture.invalid")
+            self.assertEqual(self.ns["link"].await_count,2)
+            self.assertEqual(sleep.await_count,2)
+        self.ns["link"]=AsyncMock(side_effect=RuntimeError("HTTP 401"))
+        with patch("asyncio.sleep",new_callable=AsyncMock):
+            with self.assertRaisesRegex(RuntimeError,"HTTP 401"):
+                await self.ns["wait_owned_gateway"]("https://fixture.invalid")
+            self.ns["link"].assert_awaited_once()
+
+    async def test_stop_clears_url_and_terminates_process(self):
+        proc=MagicMock(returncode=None)
+        proc.wait=AsyncMock(return_value=0)
+        self.state.update(owned_tunnel=proc,public="https://fixture.invalid")
+        await self.ns["stop_owned_tunnel"]()
+        proc.terminate.assert_called_once()
+        proc.wait.assert_awaited_once()
+        self.assertIsNone(self.state["public"])
+        self.assertNotIn("owned_tunnel",self.state)
+
+
 class NativePairingConfiguration(unittest.TestCase):
     def test_ios_config_preserves_other_settings_and_registers_exact_scheme(self):
         import tempfile,plistlib,shutil

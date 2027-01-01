@@ -1,0 +1,94 @@
+# Dedicated owner-operated development runtime only. Never run this cell on
+# managed free Colab/Kaggle. A temporary URL is public; the backend still
+# requires its normal signed identity and one-use grant.
+async def stop_owned_tunnel():
+    proc=S.pop('owned_tunnel',None)
+    S['public']=None
+    if proc and proc.returncode is None:
+        proc.terminate()
+        try: await asyncio.wait_for(proc.wait(),5)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+
+def owned_runtime_allowed():
+    # Fail closed for known hosted notebook runtimes; explicit authorization
+    # is required on any other host. No automatic workaround for providers.
+    return (PLATFORM=='OwnedServer' and os.getenv('COLAB_OWNED_TUNNEL_ALLOWED')=='1'
+        and not any(os.getenv(k) for k in ('COLAB_RELEASE_TAG','COLAB_BACKEND_VERSION','COLAB_GPU',
+            'KAGGLE_KERNEL_RUN_TYPE','KAGGLE_URL_BASE','KAGGLE_KERNEL_INTEGRATIONS'))
+        and not Path('/kaggle/input').exists())
+
+def owned_binary():
+    # An operator installs the official pinned binary once; never auto-download
+    # or execute arbitrary binaries in a notebook on a managed provider.
+    require(owned_runtime_allowed(),'يجب استخدام سيرفر تملكه ويسمح بالنفق')
+    candidate=os.getenv('COLAB_CLOUDFLARED_BIN','').strip()
+    require(bool(candidate),'ثبت cloudflared الرسمي على السيرفر المملوك أولًا')
+    path=Path(candidate)
+    require(path.is_absolute() and path.is_file() and os.access(path,os.X_OK),'مسار cloudflared غير صالح')
+    require(hashlib.sha256(path.read_bytes()).hexdigest()=='758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2',
+        'بصمة cloudflared غير مطابقة لإصدار Linux amd64 المختبر')
+    return str(path.resolve())
+
+async def wait_owned_gateway(origin):
+    # Quick Tunnel prints a hostname before the edge/DNS is usable. Permit
+    # bounded connection retries, never retry an identity/auth mismatch.
+    async with asyncio.timeout(45):
+        await asyncio.sleep(5)
+        for attempt in range(6):
+            try:
+                await link(origin)
+                return
+            except (aiohttp.ClientConnectionError,TimeoutError):
+                if attempt==5:raise
+            except RuntimeError as error:
+                if str(error) not in ('HTTP 502','HTTP 503','HTTP 504') or attempt==5:raise
+            await asyncio.sleep(min(6,2**attempt))
+
+async def start_owned_tunnel():
+    require(owned_runtime_allowed(),'النفق التجريبي متاح على سيرفر تملكه ويسمح به فقط')
+    require(os.getenv('COLAB_PAIRING_PRIVATE')=='1','يجب أن تكون جلسة الربط خاصة')
+    require(S['process'] is not None and S['process'].poll() is None and S['epoch'],'شغّل السيرفر المحلي أولًا')
+    old=S.get('owned_tunnel')
+    if old is not None and old.returncode is None and S.get('public'):
+        try:
+            await show_quick_pairing()
+        except BaseException:
+            await stop_owned_tunnel()
+            raise
+        return
+    await stop_owned_tunnel()
+    executable=owned_binary()
+    # Isolate cloudflared from any unrelated account configuration and secrets.
+    tunnel_home=Path(tempfile.mkdtemp(prefix='cs-tunnel-',dir=root))
+    env={k:os.environ[k] for k in ('PATH','LANG') if k in os.environ}
+    env['HOME']=str(tunnel_home)
+    try:
+        proc=await asyncio.create_subprocess_exec(executable,'tunnel','--url',local,'--no-autoupdate',
+            stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.STDOUT,env=env,cwd=tunnel_home)
+    except BaseException:
+        shutil.rmtree(tunnel_home,ignore_errors=True)
+        raise
+    S['owned_tunnel']=proc
+    seen=asyncio.get_running_loop().create_future()
+    async def consume():
+        while line:=await proc.stdout.readline():
+            # Do not log hostnames, credentials, IP addresses or raw error logs.
+            match=re.search(rb'https://[a-z0-9-]+\.trycloudflare\.com(?=\s|\||$)',line)
+            if match and not seen.done():seen.set_result(match.group().decode('ascii'))
+        if not seen.done():seen.set_exception(RuntimeError('تعذر الحصول على رابط مؤقت'))
+    reader=asyncio.create_task(consume())
+    reader.add_done_callback(lambda _:shutil.rmtree(tunnel_home,ignore_errors=True))
+    try:
+        origin=await asyncio.wait_for(seen,50)
+        # Allow temporary DNS/edge startup only; never ignore a failed check
+        # or expose a pairing grant before the signed HTTPS+WSS check succeeds.
+        await wait_owned_gateway(origin)
+        if proc.returncode is not None:raise RuntimeError('النفق توقف قبل الربط')
+        S['private_confirmed']=True
+        await show_quick_pairing()
+        pairing_status('هذا نفق تجريبي مؤقت على سيرفرك المملوك؛ لا تعتمد عليه للإنتاج. أغلقه بعد انتهاء العمل.')
+    except BaseException:
+        await stop_owned_tunnel()
+        raise
