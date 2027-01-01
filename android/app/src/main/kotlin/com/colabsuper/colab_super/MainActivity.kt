@@ -59,8 +59,8 @@ class MainActivity : FlutterActivity() {
                 "safari" -> {
                     val address = when (call.arguments as? String) {
                         "colab" -> "https://colab.research.google.com/"
-                        "colab-notebook" -> "https://colab.research.google.com/github/diabyelmagico28-lab/Colab-super/blob/216ce22e4cfd05ddc6cb45311c470d3109205c2e/notebooks/ColabSuper_Launcher.ipynb"
-                        "kaggle-notebook" -> "https://github.com/diabyelmagico28-lab/Colab-super/blob/216ce22e4cfd05ddc6cb45311c470d3109205c2e/notebooks/KaggleSuper_Launcher.ipynb"
+                        "colab-notebook" -> "https://colab.research.google.com/github/diabyelmagico28-lab/Colab-super/blob/5a381228c04cb044e7013fed3af5372e41a23591/notebooks/ColabSuper_Launcher.ipynb"
+                        "kaggle-notebook" -> "https://github.com/diabyelmagico28-lab/Colab-super/blob/5a381228c04cb044e7013fed3af5372e41a23591/notebooks/KaggleSuper_Launcher.ipynb"
                         "kaggle" -> "https://www.kaggle.com/code"
                         "kaggle-api-settings" -> "https://www.kaggle.com/settings/api"
                         "chat" -> "https://www.google.com/"

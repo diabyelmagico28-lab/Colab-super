@@ -621,3 +621,4 @@
 - Final exact-commit comparison with a newly randomized symbol, and the older
   9.1 actual planning regression, are recorded separately. No claim that source
   calls or apps have been executed: these are verified planning outputs only.
+- Scope-guard immutable notebook snapshot 5a381228c04cb044e7013fed3af5372e41a23591 matches local source tree 8b3771c7fc2138a13d7fb3b50b07f43677dcfda3, local source aec0d4778c19533a7d4009aa63e9d72db3ff6fff. Native URL revision pairs and exact test literal updated, conditions unchanged.
