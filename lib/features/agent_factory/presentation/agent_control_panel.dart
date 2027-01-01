@@ -1,5 +1,6 @@
 import 'factory_panel.dart';
 import 'agent_tasks.dart';
+import 'application_plan_panel.dart';
 import 'package:flutter/material.dart';
 
 import 'project_review.dart';
@@ -134,6 +135,11 @@ class AgentControlPanel extends StatelessWidget {
                       .lastOrNull
                       ?.text,
                   key: ValueKey(coordinator.activeProjectId)),
+            if (isExecute)
+              ApplicationPlanPanel(
+                  coordinator.sessions, coordinator.activeProjectId,
+                  note: coordinator.agentMessages.where((m) => m.isUser).lastOrNull?.text,
+                  key: ValueKey(('application-plan', coordinator.activeProjectId))),
             if (isExecute)
               FactoryPanel(coordinator,
                   key: ValueKey(

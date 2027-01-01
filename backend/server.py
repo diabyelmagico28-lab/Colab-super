@@ -12,6 +12,7 @@ from aiohttp import ClientSession, web
 
 from .agent_review import ProjectReview
 from .agent_tasks import AgentTasks
+from .app_plans import ApplicationPlans
 from .factory import Factory
 from .browser_agent import decide
 from .remote_reader import RemoteReader
@@ -115,6 +116,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
     async def shutdown(_):
         factory.accounts.prune(close=True)
         await reader.close()
+        await plans.close()
         await agent.close()
         await jobs.close()
         await manager.close()
@@ -298,6 +300,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
     review = ProjectReview()
     agent = AgentTasks(review, jobs, notify=notices.enqueue)
     factory = Factory(agent)
+    plans = ApplicationPlans(agent)
 
     async def factory_request(request):
         try:
@@ -316,6 +319,14 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
             raise web.HTTPGatewayTimeout()
 
     app.router.add_post("/v1/agent/task", agent_task)
+
+    async def application_plan(request):
+        try:
+            return reply(**await plans.handle(await body(request), client))
+        except TimeoutError:
+            raise web.HTTPGatewayTimeout() from None
+
+    app.router.add_post("/v1/agent/application-plan", application_plan)
     async def browser_step(request):
         return reply(**decide(await body(request), pool.epoch))
 
