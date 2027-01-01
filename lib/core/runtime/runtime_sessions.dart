@@ -607,6 +607,17 @@ class RuntimeSessions {
         changed();
       },
       config: config,
+      onUnauthorized: () {
+        final host = e.snapshot.hostGroupId;
+        // A stale stream must never invalidate a freshly connected host.
+        if (_disposed || e.paused || _servers[host] != e.api ||
+            _endpoints[e.node.id] != e) return;
+        warning = 'انتهت صلاحية اتصال $host. أعد الربط لتأكيد هوية السيرفر.';
+        onDiagnostic?.call(DiagnosticCode.authRequired);
+        // Stop retrying the rejected credential until explicit re-pairing.
+        // Other hosts, saved project data and pending task records are untouched.
+        disconnect(host);
+      },
       onInventory: (cards, revision) => _inventory(e, cards, revision),
       onNotices: (value, epoch) {
         if (_endpoints[e.node.id] == e && !e.paused) {

@@ -5,6 +5,8 @@ import 'package:colab_super/core/models/model_sharding.dart';
 import 'package:colab_super/core/models/runtime_connection.dart';
 import 'package:colab_super/core/models/transport_contract.dart';
 import 'package:colab_super/core/runtime/session_transport.dart';
+import 'package:colab_super/core/runtime/diagnostics.dart';
+import 'package:colab_super/core/runtime/runtime_sessions.dart';
 import 'package:colab_super/core/state/workspace_coordinator.dart';
 import 'package:colab_super/core/storage/workspace_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +20,48 @@ Future<void> until(bool Function() ready, String label) async {
 }
 
 void main() {
+  test('revoked host session reports auth required and leaves peer usable',
+      () async {
+    final dir = Directory.systemTemp.createTempSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final marker = File('${dir.path}/revoked');
+    final process = await Process.start('python3', ['-m', 'backend.tests.fixture'],
+        environment: {'AUTH_REVOKE_TEST': marker.path});
+    addTearDown(() async {
+      process.kill();
+      await process.exitCode;
+    });
+    final parts = (await process.stdout.transform(utf8.decoder)
+        .transform(const LineSplitter()).first).split(' ');
+    final diagnostics = <DiagnosticCode>[];
+    final sessions = RuntimeSessions(() {},
+        const ResilientTransportConfig(
+            pollInterval: Duration(milliseconds: 40),
+            heartbeatTimeout: Duration(seconds: 2)),
+        onDiagnostic: diagnostics.add);
+    addTearDown(sessions.dispose);
+    await sessions.connect(parts[1], parts.first);
+    await sessions.connect(parts[2], parts.first);
+    await until(() => sessions.mode('dual:gpu-0') == TransportMode.webSocket &&
+        sessions.mode('remote:gpu-0') == TransportMode.webSocket, 'initial sockets');
+    marker.createSync();
+    // Force a reconnect for only one stream; HTTP 401 must invalidate the
+    // affected host's credentials, not restart a generation or other host.
+    sessions.toggle('dual:gpu-0');
+    sessions.toggle('dual:gpu-0');
+    await until(() => diagnostics.contains(DiagnosticCode.authRequired),
+        'explicit reauthentication required');
+    expect(sessions.lookup('dual'), isNull);
+    expect(sessions.lookup('remote'), isNotNull);
+    expect(sessions.mode('remote:gpu-0'), TransportMode.webSocket);
+    expect(sessions.warning, contains('الربط'));
+    expect(diagnostics.where((x) => x == DiagnosticCode.authRequired), hasLength(1));
+    marker.deleteSync();
+    await sessions.connect(parts[1], parts.first);
+    expect(sessions.lookup('dual'), isNotNull);
+    expect(sessions.lookup('remote'), isNotNull);
+  });
+
   test('live inventory requires trust, returns and detects replacement',
       () async {
     final dir = Directory.systemTemp.createTempSync();

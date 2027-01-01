@@ -28,6 +28,17 @@ async def main():
         app = create_app(host, token, probe=probe, providers={})
         if host == "dual":
             dropped = set()
+            marker = os.getenv("AUTH_REVOKE_TEST")
+
+            @web.middleware
+            async def simulated_revocation(request, handler):
+                # Simulates a provider-side session rejection without changing
+                # production middleware or the other host.
+                if marker and Path(marker).is_file() and request.path != "/v1/hello":
+                    return web.Response(status=401)
+                return await handler(request)
+
+            app.middlewares.append(simulated_revocation)
 
             @web.middleware
             async def lost_reply(request, handler):
