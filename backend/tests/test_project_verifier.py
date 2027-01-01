@@ -73,6 +73,28 @@ class VerificationGuard(unittest.IsolatedAsyncioTestCase):
         bad=await repair_source(BASE,INDEPENDENT,"fixture_app",AsyncMock(side_effect=lambda b:evidence(b,False)),AsyncMock(return_value=APP))
         self.assertEqual(bad["status"],"blocked");self.assertEqual(bad["artifact"],BASE)
 
+    async def test_source_repair_receives_only_structured_analyzer_location(self):
+        # Real model returned the identical app source after receiving only
+        # exit codes, despite an undefined Flutter TextTheme getter at line 51.
+        calls=[]
+        async def runner(b):
+            calls.append(b)
+            if len(calls)==1:
+                return dict(evidence(b,False),analyzeExit=1,visibleExit=1,
+                    analysisIssues=[{"path":"lib/main.dart","line":51,"column":46,"code":"undefined_getter"},
+                                    {"path":"test/independent_acceptance_test.dart","line":2,"column":3,"code":"secret_fixture"},
+                                    {"path":"lib/main.dart","line":1,"column":2,"code":"not real; secret"}],
+                    hiddenLog="NEVER FORWARD THIS")
+            return evidence(b)
+        propose=AsyncMock(return_value=APP.replace("'Counter'","'Counter fixed'"))
+        result=await repair_source(BASE,INDEPENDENT,"fixture_app",runner,propose)
+        self.assertEqual(result["status"],"verified")
+        self.assertEqual(propose.await_args.args[1]["analysisIssues"],
+            [{"path":"lib/main.dart","line":51,"column":46,"code":"undefined_getter"}])
+        self.assertNotIn("NEVER FORWARD THIS",str(propose.await_args))
+        self.assertNotIn("secret_fixture",str(propose.await_args))
+        self.assertEqual(calls[0]["independentSha"],calls[1]["independentSha"])
+
     async def test_empty_success_never_calls_repair_or_passes(self):
         async def runner(b):return dict(evidence(b),independentTests=0)
         propose=AsyncMock()
@@ -158,6 +180,15 @@ class ExternalRunnerGuard(unittest.TestCase):
         good=[{"type":"testDone","hidden":False,"skipped":False,"result":"success"},{"type":"done","success":True}]
         self.assertTrue(machine_success("\n".join(json.dumps(x) for x in good)))
         self.assertFalse(machine_success(json.dumps({"type":"done","success":True})))
+
+    def test_extract_only_source_analyzer_issue_locations(self):
+        from tools.flutter_verify_runner import source_analyzer_issues
+        raw=("  error • The getter headline4 isn't defined • lib/main.dart:51:46 • undefined_getter\n"
+             "  error • NEVER FORWARD • test/independent_acceptance_test.dart:2:3 • undefined_getter\n"
+             "  warning • fake • ../../secret:2:3 • undefined_getter\n"
+             "  error • injection • lib/main.dart:2:3 • not valid; secret\n")
+        self.assertEqual(source_analyzer_issues(raw),
+            [{"path":"lib/main.dart","line":51,"column":46,"code":"undefined_getter"}])
 
     def test_refuses_changed_source_or_non_matching_bundle(self):
         import tempfile,pathlib

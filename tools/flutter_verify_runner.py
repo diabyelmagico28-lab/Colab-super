@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -17,7 +18,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from backend.project_verifier import digest, _BASE_FILES, _TEST_FILE
+from backend.project_verifier import digest, _BASE_FILES, _TEST_FILE, safe_analysis_issues
 
 # Runs before inner bwrap solely inside a NEW user/network namespace; the
 # only interface set UP is lo for Flutter's harness. No host configuration,
@@ -72,6 +73,16 @@ def machine_success(log):
         if row.get("type")=="testDone" and not row.get("hidden",False):
             results.append(row.get("result")=="success" and row.get("skipped") is False)
     return done==[True] and bool(results) and all(results)
+
+
+def source_analyzer_issues(log):
+    """Extract bounded source-only diagnostic codes, never message text."""
+    rows=[]
+    for line in log.splitlines()[:2000]:
+        m=re.search(r"^\s*(?:error|warning|info)\s+•[^\n]*•\s+lib/main\.dart:(\d{1,5}):(\d{1,5})\s+•\s+([a-z_]{1,80})\s*$",line)
+        if m:rows.append({"path":"lib/main.dart","line":int(m[1]),"column":int(m[2]),"code":m[3]})
+        if len(rows)==32:break
+    return safe_analysis_issues(rows)
 
 
 def _extract(bundle,work):
@@ -197,5 +208,8 @@ def run_bundle(bundle, sdk, pub, evidence, *, timeout=90):
         result=dict(runner="isolated_lab",sourceSha=bundle["sourceSha"],independentSha=bundle["independentSha"],
                       analyzeExit=exits["analyze"],visibleExit=exits["visible"],independentExit=exits["independent"],
                       visibleTests=v,independentTests=h,skipped=vs+hs)
+        if exits["analyze"]!=0 and (evidence/"analyze.log").is_file():
+            issues=source_analyzer_issues((evidence/"analyze.log").read_text(errors="replace"))
+            if issues:result["analysisIssues"]=issues
         (evidence/"result.json").write_text(json.dumps(result,indent=2))
         return result
