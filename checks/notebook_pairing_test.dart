@@ -88,13 +88,16 @@ void main() {
   );
 
   test('native notebook shortcuts use the identical immutable revision', () {
-    const revision = '7848746298e8555f468e27aec0cc3c645af8e5d0';
+    const revision = 'b16781b476d76f8fa340e0aca429ee8df9a682f3';
     final colab =
         'https://colab.research.google.com/github/'
         'diabyelmagico28-lab/Colab-super/blob/$revision/notebooks/ColabSuper_Launcher.ipynb';
     final kaggle =
         'https://github.com/'
         'diabyelmagico28-lab/Colab-super/blob/$revision/notebooks/KaggleSuper_Launcher.ipynb';
+    final owned =
+        'https://github.com/'
+        'diabyelmagico28-lab/Colab-super/blob/$revision/notebooks/SelfHosted_QuickConnect.ipynb';
     for (final path in [
       'native/AppDelegate.swift',
       'android/app/src/main/kotlin/com/colabsuper/colab_super/MainActivity.kt',
@@ -102,6 +105,7 @@ void main() {
       final source = File(path).readAsStringSync();
       expect(source, contains(colab));
       expect(source, contains(kaggle));
+      expect(source, contains(owned));
     }
   });
 
@@ -196,6 +200,7 @@ void main() {
       });
       await open(t, sessions);
       for (final label in [
+        'تحميل دفتر الربط التلقائي للسيرفر المملوك',
         'فتح دفتر Colab',
         'تحميل دفتر Kaggle',
         'فتح Kaggle',
@@ -204,8 +209,9 @@ void main() {
         await t.tap(find.text(label));
         await t.pumpAndSettle();
       }
-      expect(calls.map((c) => c.method), ['safari', 'safari', 'safari']);
+      expect(calls.map((c) => c.method), ['safari', 'safari', 'safari', 'safari']);
       expect(calls.map((c) => c.arguments), [
+        'owned-notebook',
         'colab-notebook',
         'kaggle-notebook',
         'kaggle',

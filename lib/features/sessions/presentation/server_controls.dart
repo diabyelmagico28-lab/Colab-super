@@ -328,6 +328,11 @@ class _ConnectState extends State<_ConnectDialog> {
                 ),
               ),
               const Text('للسيرفر المسموح بالربط المباشر فقط:'),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.download_outlined),
+                label: const Text('تحميل دفتر الربط التلقائي للسيرفر المملوك'),
+                onPressed: busy ? null : () => openNotebook('owned-notebook'),
+              ),
               Wrap(
                 children: [
                   TextButton.icon(

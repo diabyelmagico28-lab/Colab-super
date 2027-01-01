@@ -151,8 +151,9 @@ private final class ProfileBrowserFactory: NSObject, FlutterPlatformViewFactory 
       }
       if call.method == "safari" {
         let sites = ["colab": "https://colab.research.google.com/",
-                     "colab-notebook": "https://colab.research.google.com/github/diabyelmagico28-lab/Colab-super/blob/7848746298e8555f468e27aec0cc3c645af8e5d0/notebooks/ColabSuper_Launcher.ipynb",
-                     "kaggle-notebook": "https://github.com/diabyelmagico28-lab/Colab-super/blob/7848746298e8555f468e27aec0cc3c645af8e5d0/notebooks/KaggleSuper_Launcher.ipynb",
+                     "colab-notebook": "https://colab.research.google.com/github/diabyelmagico28-lab/Colab-super/blob/b16781b476d76f8fa340e0aca429ee8df9a682f3/notebooks/ColabSuper_Launcher.ipynb",
+                     "kaggle-notebook": "https://github.com/diabyelmagico28-lab/Colab-super/blob/b16781b476d76f8fa340e0aca429ee8df9a682f3/notebooks/KaggleSuper_Launcher.ipynb",
+                     "owned-notebook": "https://github.com/diabyelmagico28-lab/Colab-super/blob/b16781b476d76f8fa340e0aca429ee8df9a682f3/notebooks/SelfHosted_QuickConnect.ipynb",
                      "kaggle": "https://www.kaggle.com/code",
                      "kaggle-api-settings": "https://www.kaggle.com/settings/api",
                      "chat": "https://www.google.com/"]
@@ -168,7 +169,7 @@ private final class ProfileBrowserFactory: NSObject, FlutterPlatformViewFactory 
           return
         }
         let safari = SFSafariViewController(url: url)
-        if key == "colab-notebook" || key == "kaggle-notebook" || key == "kaggle" {
+        if key == "colab-notebook" || key == "kaggle-notebook" || key == "owned-notebook" || key == "kaggle" {
           self.notebookSafari = safari
         }
         root.present(safari, animated: true) { reply(true) }
