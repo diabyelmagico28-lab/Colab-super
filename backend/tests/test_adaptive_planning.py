@@ -63,6 +63,27 @@ class AdaptivePlanning(unittest.IsolatedAsyncioTestCase):
         self.jobs.providers["llama"].context=2048
         self.assertEqual(local_profile(self.jobs)["strategy"],"staged_quality")
 
+    async def test_compact_no_memory_does_not_request_invented_checklist_features(self):
+        # A real 7B model emitted persistence, invented numeric bounds, and
+        # absence of buttons in a fully specified simple app. The compact
+        # instructions must constrain these categories even without RAG.
+        data={"title":"Reading timer","questions":[],"items":[{
+            "requirement":"Show elapsed seconds",
+            "action":"Start the reading timer",
+            "expected":"Elapsed seconds increase"}]}
+        mock=AsyncMock(side_effect=[(json.dumps(data),"fixture-model"),
+            (json.dumps({"adequate":True,"issues":[]}),"fixture-model")])
+        with patch("backend.adaptive_planning._complete",mock):
+            result,_=await compact_plan(self.jobs,None,"A reading timer shows elapsed seconds.",[],
+                memory=[],text_check=_text,validate=validate_proposal)
+        first=mock.await_args_list[0].args[3]
+        critic=mock.await_args_list[1].args[3]
+        self.assertIn("Only include a category when explicitly requested",first)
+        self.assertIn("Omit every unrequested category",first)
+        self.assertIn("Reject invented bounds, persistence, or absent features",critic)
+        self.assertEqual(result["requirements"],["Show elapsed seconds"])
+        self.assertEqual(mock.await_count,2)
+
     async def test_compact_critic_rejects_and_never_accepts_a_second_failure(self):
         data={"title":"Offline list","questions":[],"items":[
             {"requirement":req,**criterion} for req,criterion in zip(OUTLINE["requirements"],CRITERIA)]}
@@ -108,6 +129,16 @@ class AdaptivePlanning(unittest.IsolatedAsyncioTestCase):
             ["Add an item"],"Enter 1 unit","Minimum quantity is 2"))
 
 
+    def test_real_small_model_plural_tap_is_same_action_not_another_feature(self):
+        # Replayed from the actual model response; "taps" vs "tap" caused
+        # an otherwise concrete and independently reviewable plan to fail.
+        others=["On launch display title Cup Tracker", "Tap Add cup to increment by one each tap",
+                "Tap Reset from count 2; count shows 0"]
+        self.assertTrue(criterion_relevant("Two taps show '2'",others,
+            "Tap the Add cup button twice", "The count displays 2"))
+        self.assertFalse(criterion_relevant("Two taps show '2'",others,
+            "Press Reset", "The count displays 0"))
+
     def test_legitimate_boundary_and_persistence_paraphrases_and_missing_constraints(self):
         self.assertTrue(criterion_relevant("Minimum order quantity is two",
             ["First launch has default two"],"Enter one unit","The minimum stays 2"))
@@ -138,6 +169,23 @@ class AdaptivePlanning(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(proposal["acceptance"][0],"Add a named invoice => Invoice appears")
         self.assertEqual(json.loads(mock.await_args_list[1].args[2])["checks"],
                          {"check_1":"No email notifications","check_2":"No automatic export"})
+
+    async def test_critic_distinguishes_requested_nonpersistence_from_retention(self):
+        # Actual CPU critic explicitly objected to the correct reset-on-restart
+        # criterion for "No persistence". Both reviewer prompts must explain
+        # the opposite expectations without accepting a negative verdict.
+        idea="Reading counter increments once per tap. No persistence."
+        draft={"title":"Reading counter","questions":[],"items":[{
+            "requirement":"Increment the reading counter", "action":"Tap the counter button",
+            "expected":"Counter increments by one"}]}
+        reject={"adequate":False,"issues":["No persistence conflicts with the reset observation"]}
+        mock=AsyncMock(side_effect=[(json.dumps(x),"fixture-model") for x in
+            (draft,reject,draft,reject)])
+        with patch("backend.adaptive_planning._complete",mock),self.assertRaises(web.HTTPUnprocessableEntity):
+            await compact_plan(self.jobs,None,idea,[],text_check=_text,validate=validate_proposal)
+        critic=mock.await_args_list[1].args[3]
+        self.assertIn("For explicitly forbidden persistence, change state and restart; the changed state must NOT be retained",critic)
+        self.assertEqual(mock.await_count,4)
 
     async def test_explicit_offline_policy_preserves_actual_primary_operation(self):
         idea="An invoice list can add invoices. No account. No network."

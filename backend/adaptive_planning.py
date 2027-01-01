@@ -83,6 +83,7 @@ _SYNONYMS = (
     {"delete","remove","removed","deleted"},
     {"mark","complete","completed","completion","done","checked"},
     {"increase","increment","plus","increases","incremented"},
+    {"tap","taps","tapped","tapping"},
     {"decrease","decrement","minus","decreases","decremented"},
     {"0","zero"}, {"1","one"}, {"2","two"}, {"3","three"}, {"4","four"},
     {"5","five"}, {"6","six"}, {"7","seven"}, {"8","eight"}, {"9","nine"}, {"10","ten"},
@@ -702,9 +703,9 @@ async def compact_plan(jobs, client, idea, answers, *, memory=None, text_check, 
     system=(
         "Write a product specification in JSON. Each items entry pairs ONE distinct user "
         "requirement with a manual test: action is the concrete tester operation, expected "
-        "is the visible result. Cover every user-required behavior, initial value, boundary, "
-        "persistence and explicitly absent features. Never add an account, network, screen or "
-        "setting the user didn't request. A test of persistence must actually restart; a test "
+        "is the visible result. Cover exactly the owner-stated behaviors. Only include a category when explicitly requested: initial value, boundary, persistence, or absent features. "
+        "Omit every unrequested category; these are optional test patterns, not a checklist. Do not turn an example value into a limit, invent restart behavior, or hide a requested control. "
+        "Never add an account, network, screen or setting the user didn't request. A test of persistence must actually restart; a test "
         "of a boundary must attempt to cross it; a test of absence must operate without the "
         "feature. Every action states any needed starting state. For a bound explicitly start "
         "at the limit and attempt to cross it. For persistence change the value, restart, "
@@ -827,11 +828,11 @@ async def compact_plan(jobs, client, idea, answers, *, memory=None, text_check, 
                 + ("If the owner explicitly requests reuse of an existing source symbol, a test that verifies reuse is appropriate; do not ask to expose the symbol in the UI. " if wants_source_identifier(idea) and source_catalog(memory) else "") +
                 "This is before implementation: do not ask for a storage technology, SDK, code, "
                 "data structures, internal architecture or implementation method. Persistence "
-                "is covered if a changed value remains after restarting. Evaluate each owner "
+                "is covered if a changed value remains after restarting, ONLY when the owner requests retention. For explicitly forbidden persistence, change state and restart; the changed state must NOT be retained. Resetting to the specified initial state is correct in that case. Evaluate each owner "
                 "behavior against the action and observable result, not the implementation. "
                 "Reject if any explicit owner behavior or "
                 "negative constraint lacks an actual action and expected observable result, "
-                "or is contradicted. Reject invented login/network/settings or generic UI-only "
+                "or is contradicted. Reject invented bounds, persistence, or absent features; reject invented login/network/settings or generic UI-only "
                 "tests. Ask only about unspecified product choices. Return adequate true "
                 "with empty issues only if acceptable; otherwise concrete issues. JSON only.",
                 schema=_REVIEW_SCHEMA,output_limit=224,required_model=model)
