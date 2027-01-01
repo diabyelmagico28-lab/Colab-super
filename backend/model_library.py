@@ -1,4 +1,4 @@
-"""Curated, public, revision-pinned GGUF model metadata from official publisher repositories.
+"""Curated, public, revision-pinned GGUF model metadata from official publishers and identified GGUF quantizers.
 No automatic downloads. Sizes/hashes from Hugging Face LFS metadata.
 VRAM fields are conservative estimates; live allocation is authoritative.
 """
@@ -220,7 +220,58 @@ _MODELS = [{'id': 'qwen2-5-coder-0-5b',
   'overheadMiB': 1536,
   'files': [{'name': 'phi-4-Q4_K.gguf',
              'size': 9053114560,
-             'sha256': '5652b9be0ea4ae2842130d04fe31bc869fcb99a2b7106c53b4e754a343fd688f'}]}]
+             'sha256': '5652b9be0ea4ae2842130d04fe31bc869fcb99a2b7106c53b4e754a343fd688f'}]},
+ {'id': 'qwen3-coder-30b-a3b',
+  'name': 'Qwen3-Coder 30B-A3B',
+  'repo': 'ggml-org/Qwen3-Coder-30B-A3B-Instruct-GGUF',
+  'baseRepo': 'Qwen/Qwen3-Coder-30B-A3B-Instruct',
+  'quantizedBy': 'ggml-org',
+  'revision': 'ef85c7f175f00be8af4e1de0c14e59ce7e5d0db3',
+  'license': 'apache-2.0',
+  'category': 'coding',
+  'language': 'multilingual',
+  'quant': 'Q4_K_M',
+  'parametersB': 30.0,
+  'context': 4096,
+  'kvBytesPerToken': 524288,
+  'overheadMiB': 1536,
+  'files': [{'name': 'Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf',
+             'size': 17988419552,
+             'sha256': 'f6050b4da22869aa3fb9d94bb3314e9fc5a027d4741c1f97761c387d6b2b2335'}]},
+ {'id': 'devstral-small-2-24b',
+  'name': 'Devstral Small 2 24B',
+  'repo': 'bartowski/mistralai_Devstral-Small-2-24B-Instruct-2512-GGUF',
+  'baseRepo': 'mistralai/Devstral-Small-2-24B-Instruct-2512',
+  'quantizedBy': 'bartowski',
+  'revision': '027695770ae1de77c2f6fb19f8e1ba9d65fcd15d',
+  'license': 'apache-2.0',
+  'category': 'coding',
+  'language': 'multilingual',
+  'quant': 'Q4_K_M',
+  'parametersB': 24.0,
+  'context': 4096,
+  'kvBytesPerToken': 524288,
+  'overheadMiB': 1536,
+  'files': [{'name': 'mistralai_Devstral-Small-2-24B-Instruct-2512-Q4_K_M.gguf',
+             'size': 14334438272,
+             'sha256': 'bfd11c8679c6b81eb43763505465d7dcfa72e460ab1c220ecc235a3efadd7f7f'}]},
+ {'id': 'granite-code-8b',
+  'name': 'Granite Code 8B',
+  'repo': 'ibm-granite/granite-8b-code-instruct-4k-GGUF',
+  'baseRepo': 'ibm-granite/granite-8b-code-instruct-4k',
+  'quantizedBy': 'ibm-granite',
+  'revision': '7f03f9f5dba8c4be26491d14c2fca861aa0c4ec1',
+  'license': 'apache-2.0',
+  'category': 'coding',
+  'language': 'multilingual',
+  'quant': 'Q4_K_M',
+  'parametersB': 8.0,
+  'context': 4096,
+  'kvBytesPerToken': 262144,
+  'overheadMiB': 1024,
+  'files': [{'name': 'granite-8b-code-instruct.Q4_K_M.gguf',
+             'size': 4882857152,
+             'sha256': 'bc8804cb43c4e1e82e2188658569b147587f83a89640600a64d5f7d7de2565b4'}]}]
 
 def approved_models():
     """Independent copy: custom catalog state can never alter built-in metadata."""
@@ -230,6 +281,7 @@ def preview():
     return [dict(id=e["id"], name=e["name"], repo=e["repo"], revision=e["revision"],
                  license=e["license"], category=e["category"], language=e["language"],
                  quant=e["quant"], parametersB=e["parametersB"],
+                 baseRepo=e.get("baseRepo", e["repo"]), quantizedBy=e.get("quantizedBy", e["repo"].split("/")[0]),
                  size=sum(f["size"] for f in e["files"]),
                  requiredMiB=ceil((sum(f["size"] for f in e["files"])+e["context"]*e["kvBytesPerToken"])/2**20+e["overheadMiB"]))
             for e in _MODELS]

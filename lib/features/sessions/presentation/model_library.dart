@@ -104,7 +104,7 @@ class _ModelLibraryState extends State<ModelLibrary> {
                   'VRAM تقديري ${((row['requiredMiB'] as int) / 1024).toStringAsFixed(1)} GiB · ${row['license']}',
                 ),
                 children: [
-                  SelectableText('${row['repo']}\n${row['revision']}',
+                  SelectableText('${row['baseRepo']}\nGGUF: ${row['repo']}\n${row['revision']}',
                       textDirection: TextDirection.ltr),
                   const Text(
                       'Metadata موثقة. لا يُعتبر النموذج منزلًا أو مجربًا من مجرد ظهوره.'),

@@ -26,7 +26,7 @@ void main() {
     final sessions = _LibrarySessions([]);
     await t.pumpWidget(MaterialApp(home: ModelLibrary(sessions)));
     await t.pumpAndSettle();
-    expect(modelLibraryRows.length, greaterThanOrEqualTo(13));
+    expect(modelLibraryRows.length, greaterThanOrEqualTo(16));
     expect(find.text('لا يوجد سيرفر متصل. اتصل أولًا لإدارة النماذج.'),
         findsOneWidget);
     await t.enterText(

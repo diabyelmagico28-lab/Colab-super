@@ -10,6 +10,8 @@ const modelLibraryRows = <Map<String, Object>>[
     "language": "multilingual",
     "quant": "Q4_K_M",
     "parametersB": 0.5,
+    "baseRepo": "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF",
+    "quantizedBy": "Qwen",
     "size": 491400064,
     "requiredMiB": 2005
   },
@@ -23,6 +25,8 @@ const modelLibraryRows = <Map<String, Object>>[
     "language": "multilingual",
     "quant": "Q4_K_M",
     "parametersB": 1.5,
+    "baseRepo": "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF",
+    "quantizedBy": "Qwen",
     "size": 1117320768,
     "requiredMiB": 2602
   },
@@ -36,6 +40,8 @@ const modelLibraryRows = <Map<String, Object>>[
     "language": "multilingual",
     "quant": "Q4_K_M",
     "parametersB": 7.0,
+    "baseRepo": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF",
+    "quantizedBy": "Qwen",
     "size": 4683073536,
     "requiredMiB": 6515
   },
@@ -49,6 +55,8 @@ const modelLibraryRows = <Map<String, Object>>[
     "language": "multilingual",
     "quant": "Q4_K_M",
     "parametersB": 14.0,
+    "baseRepo": "Qwen/Qwen2.5-Coder-14B-Instruct-GGUF",
+    "quantizedBy": "Qwen",
     "size": 8988110272,
     "requiredMiB": 11644
   },
@@ -62,6 +70,8 @@ const modelLibraryRows = <Map<String, Object>>[
     "language": "multilingual",
     "quant": "Q4_K_M",
     "parametersB": 32.0,
+    "baseRepo": "Qwen/Qwen2.5-Coder-32B-Instruct-GGUF",
+    "quantizedBy": "Qwen",
     "size": 19851335872,
     "requiredMiB": 22516
   },
@@ -75,6 +85,8 @@ const modelLibraryRows = <Map<String, Object>>[
     "language": "multilingual",
     "quant": "Q4_K_M",
     "parametersB": 7.0,
+    "baseRepo": "Qwen/Qwen2.5-7B-Instruct-GGUF",
+    "quantizedBy": "Qwen",
     "size": 4683073632,
     "requiredMiB": 6515
   },
@@ -88,6 +100,8 @@ const modelLibraryRows = <Map<String, Object>>[
     "language": "multilingual",
     "quant": "Q4_K_M",
     "parametersB": 14.0,
+    "baseRepo": "Qwen/Qwen2.5-14B-Instruct-GGUF",
+    "quantizedBy": "Qwen",
     "size": 8988110496,
     "requiredMiB": 11644
   },
@@ -101,6 +115,8 @@ const modelLibraryRows = <Map<String, Object>>[
     "language": "multilingual",
     "quant": "Q4_K_M",
     "parametersB": 32.0,
+    "baseRepo": "Qwen/Qwen2.5-32B-Instruct-GGUF",
+    "quantizedBy": "Qwen",
     "size": 19851336384,
     "requiredMiB": 22516
   },
@@ -114,6 +130,8 @@ const modelLibraryRows = <Map<String, Object>>[
     "language": "multilingual",
     "quant": "Q4_K_M",
     "parametersB": 4.0,
+    "baseRepo": "Qwen/Qwen3-4B-GGUF",
+    "quantizedBy": "Qwen",
     "size": 2497280256,
     "requiredMiB": 3918
   },
@@ -127,6 +145,8 @@ const modelLibraryRows = <Map<String, Object>>[
     "language": "multilingual",
     "quant": "Q4_K_M",
     "parametersB": 8.0,
+    "baseRepo": "Qwen/Qwen3-8B-GGUF",
+    "quantizedBy": "Qwen",
     "size": 5027783488,
     "requiredMiB": 6843
   },
@@ -140,6 +160,8 @@ const modelLibraryRows = <Map<String, Object>>[
     "language": "multilingual",
     "quant": "Q4_K_M",
     "parametersB": 14.0,
+    "baseRepo": "Qwen/Qwen3-14B-GGUF",
+    "quantizedBy": "Qwen",
     "size": 9001752960,
     "requiredMiB": 11657
   },
@@ -153,6 +175,8 @@ const modelLibraryRows = <Map<String, Object>>[
     "language": "multilingual",
     "quant": "Q4_K_M",
     "parametersB": 32.0,
+    "baseRepo": "Qwen/Qwen3-32B-GGUF",
+    "quantizedBy": "Qwen",
     "size": 19762149024,
     "requiredMiB": 22431
   },
@@ -166,7 +190,54 @@ const modelLibraryRows = <Map<String, Object>>[
     "language": "multilingual",
     "quant": "Q4_K",
     "parametersB": 14.0,
+    "baseRepo": "microsoft/phi-4-gguf",
+    "quantizedBy": "microsoft",
     "size": 9053114560,
     "requiredMiB": 11706
+  },
+  {
+    "id": "qwen3-coder-30b-a3b",
+    "name": "Qwen3-Coder 30B-A3B",
+    "repo": "ggml-org/Qwen3-Coder-30B-A3B-Instruct-GGUF",
+    "revision": "ef85c7f175f00be8af4e1de0c14e59ce7e5d0db3",
+    "license": "apache-2.0",
+    "category": "coding",
+    "language": "multilingual",
+    "quant": "Q4_K_M",
+    "parametersB": 30.0,
+    "baseRepo": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+    "quantizedBy": "ggml-org",
+    "size": 17988419552,
+    "requiredMiB": 20740
+  },
+  {
+    "id": "devstral-small-2-24b",
+    "name": "Devstral Small 2 24B",
+    "repo": "bartowski/mistralai_Devstral-Small-2-24B-Instruct-2512-GGUF",
+    "revision": "027695770ae1de77c2f6fb19f8e1ba9d65fcd15d",
+    "license": "apache-2.0",
+    "category": "coding",
+    "language": "multilingual",
+    "quant": "Q4_K_M",
+    "parametersB": 24.0,
+    "baseRepo": "mistralai/Devstral-Small-2-24B-Instruct-2512",
+    "quantizedBy": "bartowski",
+    "size": 14334438272,
+    "requiredMiB": 17255
+  },
+  {
+    "id": "granite-code-8b",
+    "name": "Granite Code 8B",
+    "repo": "ibm-granite/granite-8b-code-instruct-4k-GGUF",
+    "revision": "7f03f9f5dba8c4be26491d14c2fca861aa0c4ec1",
+    "license": "apache-2.0",
+    "category": "coding",
+    "language": "multilingual",
+    "quant": "Q4_K_M",
+    "parametersB": 8.0,
+    "baseRepo": "ibm-granite/granite-8b-code-instruct-4k",
+    "quantizedBy": "ibm-granite",
+    "size": 4882857152,
+    "requiredMiB": 6705
   }
 ];

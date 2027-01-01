@@ -49,6 +49,8 @@ class Manager:
                     name=e.get("name", e["id"]),
                     category=e.get("category", "custom"),
                     parametersB=e.get("parametersB"),
+                    baseRepo=e.get("baseRepo", e["repo"]),
+                    quantizedBy=e.get("quantizedBy", e["repo"].split("/")[0]),
                     **engine.store.status(e),
                     devices=devices
                 )

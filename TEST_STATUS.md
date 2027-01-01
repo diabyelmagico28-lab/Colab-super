@@ -680,3 +680,12 @@
 - Targeted Python 26/26, Flutter 6/6 passed; initial widget test missed
   off-screen dropdown, moved host selector to top and exercised actual taps;
   old tests unchanged. Full exact-commit gates pending.
+- User requested specialized app-development models. Added Qwen3-Coder
+  30B-A3B (ggml-org quantized official Qwen model, 16.75 GiB Q4), Devstral
+  Small 2 24B (bartowski quant of official Apache-2.0 Mistral model, 13.35
+  GiB Q4), and IBM Granite Code 8B (4.55 GiB Q4). Catalog total 16, all
+  pinned files and declared licenses verified. Estimated 20,740 / 17,255 /
+  6,705 MiB respectively; pool test proves dual-card vs single-card
+  selection logic, not actual GPU loading. Qwen3-Coder-Next 80B Q4 exceeds
+  two T4 cards; not presented as compatible. No large weights downloaded.
+  Actual shared Flutter app-building benchmark for all models is still pending.

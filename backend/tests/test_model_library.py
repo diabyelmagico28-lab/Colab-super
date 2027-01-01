@@ -22,7 +22,7 @@ from backend.server import create_app
 class ModelLibraryTests(unittest.TestCase):
     def test_catalog_immutable_and_preview_exact(self):
         entries=approved_models()
-        self.assertGreaterEqual(len(entries),13)
+        self.assertGreaterEqual(len(entries),16)
         with tempfile.TemporaryDirectory() as d:
             catalog=Catalog(Path(d),entries)
             self.assertEqual(len(catalog.entries),len(entries))
@@ -50,6 +50,12 @@ class ModelLibraryTests(unittest.TestCase):
         self.assertEqual(len(allocation(pool,models["qwen2-5-coder-7b"],[0])),1)
         with self.assertRaises(ValueError): allocation(pool,models["qwen2-5-coder-32b"],[0])
         self.assertEqual(len(allocation(pool,models["qwen2-5-coder-32b"],[0,1])),2)
+        for mid in ("qwen3-coder-30b-a3b","devstral-small-2-24b"):
+            self.assertEqual(models[mid]["category"],"coding")
+            self.assertIn("baseRepo",models[mid])
+            with self.assertRaises(ValueError): allocation(pool,models[mid],[0])
+            self.assertEqual(len(allocation(pool,models[mid],[0,1])),2)
+        self.assertEqual(len(allocation(pool,models["granite-code-8b"],[0])),1)
         with tempfile.TemporaryDirectory() as d, patch.dict(os.environ,{"COLAB_MODEL_DIR":d},clear=True):
             self.assertIsNone(configured(pool))
             self.assertEqual(list(Path(d).iterdir()),[])
