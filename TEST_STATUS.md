@@ -600,3 +600,4 @@
   loopback: 7/7 after regenerating the backend pin. No new dependency or change
   to ordinary chat/media behavior. GPU, physical devices, and downstream
   app creation and builds remain separate unverified stages.
+- Matching immutable notebook snapshot 216ce22e4cfd05ddc6cb45311c470d3109205c2e, tree 10efdf351d5637043526c197f890c060e71c4fed equal to local source c4e656814d2af2a52b3a0a3ad9831cc30af45ba0; both native launcher URL pairs and exact-version pairing assertion use this snapshot. Assertion conditions unchanged.

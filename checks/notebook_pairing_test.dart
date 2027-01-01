@@ -88,7 +88,7 @@ void main() {
   );
 
   test('native notebook shortcuts use the identical immutable revision', () {
-    const revision = '699307a7cdf51066d9c03420ec6a70c620f8388a';
+    const revision = '216ce22e4cfd05ddc6cb45311c470d3109205c2e';
     final colab =
         'https://colab.research.google.com/github/'
         'diabyelmagico28-lab/Colab-super/blob/$revision/notebooks/ColabSuper_Launcher.ipynb';
