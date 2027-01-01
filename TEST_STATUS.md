@@ -689,3 +689,6 @@
   selection logic, not actual GPU loading. Qwen3-Coder-Next 80B Q4 exceeds
   two T4 cards; not presented as compatible. No large weights downloaded.
   Actual shared Flutter app-building benchmark for all models is still pending.
+- Specialized catalog immutable notebook snapshot 40ed5e85448bf544535cc2fcf9a2cb666324c98c
+  with exact local tree 0a9cec8ef31ea45f91c7efd954dde66b035138cc; native launch
+  revisions are pinned to it. No earlier security assertions weakened.
