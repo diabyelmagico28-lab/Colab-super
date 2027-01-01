@@ -601,3 +601,23 @@
   to ordinary chat/media behavior. GPU, physical devices, and downstream
   app creation and builds remain separate unverified stages.
 - Matching immutable notebook snapshot 216ce22e4cfd05ddc6cb45311c470d3109205c2e, tree 10efdf351d5637043526c197f890c060e71c4fed equal to local source c4e656814d2af2a52b3a0a3ad9831cc30af45ba0; both native launcher URL pairs and exact-version pairing assertion use this snapshot. Assertion conditions unchanged.
+
+### Phase 9.2 final scope-guard regression repair
+- The first published 9.2 candidate 1f9294c passed all ordinary full checks but
+  FAILED the exact actual model comparison (pinned planning timeout 190.63s).
+  Preserve the candidate; no readiness claim for that version. The 7B model had
+  selected the real source identifier but introduced unrequested UI exclusions;
+  later randomized diagnostic also invented generic numeric field bounds/defaults.
+- Permanent regressions: unsupported negative UI constraints, actual meaningful
+  offline/no-account operation rather than form opening, and generic template
+  initial/boundary/persistence/absence placeholders. Each reproduced failure
+  before correction; explicit owner bounds, scope and user intent preserved.
+  50/50 targeted Python checks, exit 0.
+- Actual pinned 7B reproduction with previously failing identifier cad386 passed
+  exit 0 (127.37s). Another fresh randomized identifier abb4eb initially failed;
+  after template/primary-operation correction, the same scenario genuinely passed
+  the strengthened independent source-binding/call assertion plus functional
+  offline/no-account checks in 134.08s, exit 0. No timeout increase.
+- Final exact-commit comparison with a newly randomized symbol, and the older
+  9.1 actual planning regression, are recorded separately. No claim that source
+  calls or apps have been executed: these are verified planning outputs only.

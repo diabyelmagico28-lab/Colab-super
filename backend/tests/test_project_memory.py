@@ -229,6 +229,43 @@ class ProjectMemoryFixture(unittest.IsolatedAsyncioTestCase):
         self.assertIn("succeeds offline",result[2]["expected"])
         self.assertNotIn("Cannot save",json.dumps(result))
 
+    def test_unrequested_negative_ui_constraints_are_not_invented(self):
+        rows=[dict(requirement="Save an invoice",action="Save invoice",expected="Invoice appears"),
+              dict(requirement="The app should not have any settings or options to change the persistence method",
+                   action="Inspect settings",expected="No persistence options"),
+              dict(requirement="No account",action="Open without account",expected="Invoice access"),
+              dict(requirement="No network",action="Work offline",expected="Invoice appears")]
+        pruned=apply_owner_policies("Save invoices locally. No account or network.",rows)
+        self.assertEqual([x["requirement"] for x in pruned],["Save an invoice","No account","No network"])
+        # An explicit owner UI exclusion is retained; not a blanket removal.
+        preserved=apply_owner_policies("Save invoices locally. No settings or options to change the persistence method. No account or network.",rows)
+        self.assertTrue(any("settings or options" in x["requirement"] for x in preserved))
+        boundary=dict(requirement="Never go below 2",action="Start at 2 and decrease",expected="Value remains 2")
+        self.assertIn(boundary,apply_owner_policies("Never go below 2.",[boundary]))
+
+    def test_owner_offline_requirements_exercise_function_not_only_form(self):
+        rows=[dict(requirement="Add invoice",action="Tap Add Invoice",expected="A new invoice form appears"),
+              dict(requirement="Save invoice locally",action="Add and save invoice then restart",expected="The saved invoice remains")]
+        policies=apply_owner_policies("Add and save invoice locally. No account or network.",rows)
+        tests=[x for x in policies if x["requirement"] in {"No account","No network"}]
+        self.assertEqual(len(tests),2)
+        for item in tests:
+            self.assertIn("Add and save invoice then restart",item["action"])
+            self.assertIn("The saved invoice remains",item["expected"])
+
+    def test_generic_template_does_not_invent_bounds_defaults_or_duplicate_persistence(self):
+        rows=[dict(requirement="Add invoice",action="Add invoice",expected="Invoice saved"),
+              dict(requirement="Persist invoice",action="Save invoice and restart",expected="Invoice remains"),
+              dict(requirement="Initial value",action="Open app",expected="Default fields"),
+              dict(requirement="Boundary",action="Enter 255 characters",expected="Invoice accepted"),
+              dict(requirement="Persistence",action="Edit invoice then restart",expected="Invoice remains"),
+              dict(requirement="Absence",action="Use app without feature",expected="Works")]
+        kept=apply_owner_policies("Add invoice and see it after restarting. No account or network.",rows)
+        self.assertEqual([x["requirement"] for x in kept],["Add invoice","Persist invoice","No account","No network"])
+        explicit=apply_owner_policies("Add invoice. Initial value empty. Maximum 255 characters. No account.",rows)
+        self.assertIn("Boundary",[x["requirement"] for x in explicit])
+        self.assertIn("Initial value",[x["requirement"] for x in explicit])
+
     def test_literal_credentials_and_bidi_not_indexed(self):
         self.assertFalse(safe_text("service_password = '"+"SYNTHETIC_VALUE"+"'"))
         self.assertFalse(safe_text("hidden\u202e text"))
