@@ -1,8 +1,9 @@
-async def link(address):
-    S['public']=None
-    u=urlsplit(address)
+def _https_origin(address):
+    import re
+    require(len(address)<=512 and not re.search(r'[\s\x00-\x1f]',address),'Invalid HTTPS origin')
+    try:u=urlsplit(address)
+    except ValueError:raise RuntimeError('Invalid HTTPS origin') from None
     require(u.scheme=='https' and u.hostname and u.username is None and u.password is None and u.path in ('','/') and not u.query and not u.fragment and not any(c in address for c in ('\\','?','#',' ')),'Use a trusted HTTPS origin only')
-    require(S['epoch'] and S['process'].poll() is None,'Start local server first')
     try:
         require(u.port is None or 1<=u.port<=65535,'Invalid HTTPS port')
         host=u.hostname.lower()
@@ -10,6 +11,15 @@ async def link(address):
         if ':' in host:host='['+host+']'
         origin='https://'+host+(f':{u.port}' if u.port not in (None,443) else '')
     except ValueError:raise RuntimeError('Invalid HTTPS origin') from None
+    return origin
+
+async def link(address):
+    S['public']=None
+    origin=_https_origin(address)
+    require(S['epoch'] and S['process'].poll() is None,'Start local server first')
+    if S.get('tunnel_mode'):
+        _alive(S['tunnel_process'])
+        require(origin==S['tunnel_origin'],'Unexpected tunnel origin')
     await check(local,S['token'],S['epoch'])
     await check(origin,S['token'],S['epoch'])
     S['public']=origin
@@ -22,7 +32,9 @@ def pairing_code():
 async def show_pairing():
     from IPython.display import clear_output
     require(S['public'] is not None,'تحقق من رابط HTTPS أولًا')
-    if input('رمز الربط سري. اكتب PRIVATE فقط إذا كانت هذه الجلسة خاصة ')!='PRIVATE':
+    try:private=input('رمز الربط سري. اكتب PRIVATE فقط إذا كانت هذه الجلسة خاصة ')
+    except EOFError:private=''
+    if private!='PRIVATE':
         print('لم يُعرض الرمز')
         return
     await check(S['public'],S['token'],S['epoch'])
@@ -48,41 +60,18 @@ async def quick_grant():
             re.fullmatch('[0-9a-f]{64}',grant['code']) and grant['expiresIn']==60,'Invalid pairing grant')
     return grant
 
-# QR is optional, generated offline from the one-use fragment; no remote QR
-# service ever sees the pairing grant. The small wheel is digest pinned.
-_QR_WHEEL_URL='https://files.pythonhosted.org/packages/dd/b8/d2d6d731733f51684bbf76bf34dab3b70a9148e8f2cef2bb544fccec681a/qrcode-8.2-py3-none-any.whl'
-_QR_WHEEL_SHA='16e64e0716c14960108e85d853062c9e8bba5ca8252c0b4d0231b9df4060ff4f'
+# Use the installed local encoder only. Never fetch a wheel or send the grant.
 def prepare_pair_qr():
-    wheel=root/'qrcode-8.2-py3-none-any.whl'
-    if wheel.is_symlink():raise RuntimeError('unsafe QR path')
-    if wheel.is_file() and hashlib.sha256(wheel.read_bytes()).hexdigest()==_QR_WHEEL_SHA:
-        return wheel
-    request=urllib.request.Request(_QR_WHEEL_URL,headers={'User-Agent':'ColabSuper-verified-notebook'})
-    class NoQRRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self,*args,**kwargs):raise RuntimeError('QR redirect refused')
-    with urllib.request.build_opener(NoQRRedirect()).open(request,timeout=12) as response:
-        require(response.geturl()==_QR_WHEEL_URL,'Unexpected QR wheel destination')
-        data=response.read(65537)
-    require(len(data)<=65536 and hashlib.sha256(data).hexdigest()==_QR_WHEEL_SHA,'QR wheel digest mismatch')
-    wheel.write_bytes(data)
-    return wheel
+    import qrcode
+    return qrcode
 
-def pairing_qr(href,wheel):
-    # Grant enters a subprocess only via stdin; never in argv, logs, or
-    # any endpoint other than its own redemption route.
-    require(hashlib.sha256(wheel.read_bytes()).hexdigest()==_QR_WHEEL_SHA,'QR wheel changed')
-    script="import sys,json;sys.path.insert(0,sys.argv[1]);import qrcode;q=qrcode.QRCode(border=4);q.add_data(sys.stdin.read());q.make(fit=True);print(json.dumps(q.get_matrix()))"
-    env={k:os.environ[k] for k in ('PATH','LANG') if k in os.environ}
-    result=subprocess.run([sys.executable,'-I','-c',script,str(wheel)],input=href,text=True,capture_output=True,env=env,timeout=10)
-    require(result.returncode==0,'QR generation failed')
-    matrix=json.loads(result.stdout)
-    n=len(matrix)
-    require(29<=n<=185 and all(len(row)==n and all(type(x) is bool for x in row) for row in matrix),'Invalid QR matrix')
-    points=''.join(f'M{x} {y}h1v1h-1z' for y,row in enumerate(matrix) for x,v in enumerate(row) if v)
-    svg=f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}"><rect width="{n}" height="{n}" fill="white"/><path d="{points}" fill="black"/></svg>'
-    return '<img alt="QR للربط المؤقت" width="200" height="200" src="data:image/svg+xml;base64,'+base64.b64encode(svg.encode()).decode()+'">'
+def pairing_qr(href,encoder):
+    import io
+    out=io.BytesIO()
+    encoder.make(href,box_size=5,border=4).save(out,format='PNG')
+    return '<img alt="QR للربط المؤقت" style="display:block;width:320px;max-width:100%;margin:auto" src="data:image/png;base64,'+base64.b64encode(out.getvalue()).decode()+'">'
 
-async def show_quick_pairing():
+async def show_quick_pairing(*, verified=False):
     from IPython.display import display, HTML
     from html import escape
     from urllib.parse import urlencode
@@ -91,31 +80,60 @@ async def show_quick_pairing():
         if os.getenv('COLAB_PAIRING_PRIVATE')!='1' and input('الربط خاص. اكتب PRIVATE للتأكيد مرة واحدة لهذه الجلسة ')!='PRIVATE':
             print('لم يُعرض زر الربط');return
         S['private_confirmed']=True
-    wheel=None
-    if S.get('show_qr'):
-        try:wheel=await asyncio.to_thread(prepare_pair_qr)
-        except Exception:print('تعذر تجهيز QR؛ زر الاتصال سيظل متاحًا.')
-    t0=time.monotonic()
-    await check(S['public'],S['token'],S['epoch'])
-    grant=await quick_grant()
+    if S.get('tunnel_mode'):
+        _alive(S['tunnel_process'])
+        require(S['public']==S['tunnel_origin'],'Tunnel changed')
+    if not verified:await check(S['public'],S['token'],S['epoch'])
     issued=time.monotonic()
+    grant=await quick_grant()
     # Fragment keeps the short-lived grant out of a normal HTTPS request URL.
     # The app explicitly confirms the origin; no long-lived server token in the link.
     payload={key:str(grant[key]) for key in ('api','base','source','origin','hostGroupId','epoch','code')}
     href='colabsuper://pair#'+urlencode(payload)
-    qr=''
-    if wheel is not None:
-        try:qr=await asyncio.to_thread(pairing_qr,href,wheel)
-        except Exception:print('تعذر عرض QR؛ استخدم زر الاتصال.')
-    view=display(HTML('<a target="_top" rel="noreferrer" href="'+escape(href,quote=True)+'" '
+    try:
+        encoder=await asyncio.to_thread(prepare_pair_qr)
+        qr=await asyncio.to_thread(pairing_qr,href,encoder)
+    except Exception:
+        qr='<p>QR غير متاح. استخدم الزر أو refresh_pairing() أو show_pairing().</p>'
+    if S.get('tunnel_mode'):_alive(S['tunnel_process'])
+    require(S['public']==grant['origin'] and S['epoch']==grant['epoch'] and time.monotonic()-issued<60,
+            'انتهت صلاحية الربط أو تغير الخادم')
+    card=HTML('<div dir="rtl" style="max-width:420px;margin:auto;text-align:center;overflow-wrap:anywhere;'
+        'border:1px solid #78909c;padding:14px;border-radius:14px"><bdi>'+escape(S['host'])+'</bdi><p><bdi>'
+        +escape(S['public'])+'</bdi></p><a target="_top" rel="noreferrer" href="'+escape(href,quote=True)+'" '
         'style="display:inline-block;padding:12px 20px;background:#1565c0;color:white;border-radius:8px;font-weight:bold">اتصل بالتطبيق</a>'
-        +qr+'<p>رمز مؤقت لمرة واحدة، ينتهي بعد 60 ثانية. لا تحفظ المخرجات. إذا لم يفتح الهاتف التطبيق استخدم خلية الربط اليدوي.</p>'),display_id=True)
+        +qr+'<p>صالح لمرة واحدة لمدة 60 ثانية. لا تحفظ المخرجات. للتجديد شغّل await refresh_pairing().</p></div>')
+    S.setdefault('pairing_render_id',0)
+    S['pairing_render_id']+=1
+    render_id=S['pairing_render_id']
+    previous=S.get('pairing_view')
+    if previous is not None:
+        try:previous.update(HTML('<p dir="rtl">تم تجديد الربط.</p>'))
+        except Exception:pass
+    view=display(card,display_id=True)
+    S['pairing_view']=view
     async def expire():
         await asyncio.sleep(max(0,60-(time.monotonic()-issued)))
-        try:view.update(HTML('<p>انتهت صلاحية زر الربط. أعد تشغيل خلية الربط.</p>'))
-        except Exception:print('انتهت صلاحية رمز الربط. أعد تشغيل خلية الربط.') # server expiry is authoritative
+        if S['pairing_render_id']!=render_id:return
+        S['pairing_view']=None
+        try:view.update(HTML('<p dir="rtl">انتهت صلاحية الربط. شغّل await refresh_pairing().</p>'))
+        except Exception:print('انتهت صلاحية رمز الربط.')
     asyncio.create_task(expire())
-    print('Pairing setup seconds',round(time.monotonic()-t0,2))
+
+async def refresh_pairing():
+    require(S.get('private_confirmed') or os.getenv('COLAB_PAIRING_PRIVATE')=='1','أكّد خصوصية الدفتر أولًا')
+    try:
+        require(S.get('public') and S.get('epoch') and S.get('process') and S['process'].poll() is None,
+                'شغّل السيرفر واربطه أولًا')
+        if S.get('tunnel_mode'):
+            require(S['tunnel_mode']==os.getenv('COLAB_TUNNEL_MODE','off'),'أعد تشغيل خلية الربط')
+            _alive(S['tunnel_process'])
+        await link(S['public'])
+        await show_quick_pairing(verified=True)
+        return True
+    except BaseException:
+        if S.get('tunnel_mode'):stop_tunnel()
+        raise
 
 def pairing_status(message):
     # Keep the status readable on narrow phone screens without displaying a token.
@@ -125,7 +143,7 @@ def pairing_status(message):
         'border:1px solid #78909c;border-radius:10px;padding:12px;max-width:100%">'
         +escape(message)+'</div>'))
 
-async def setup_public(*, interactive=False):
+async def _direct_public(interactive):
     # No prompt or indefinite wait on the default free-notebook path.
     # Only an explicitly configured, user-owned gateway may be used, and only
     # on a runtime where the provider permits direct external connections.
@@ -149,8 +167,54 @@ async def setup_public(*, interactive=False):
         pairing_status('تم تجهيز السيرفر محليًا. لإصدار زر اتصال خاص شغّل خلية الربط الاختيارية.')
         return False
     await link(address)
-    S['show_qr']=True
     await show_quick_pairing()
     return bool(S.get('private_confirmed'))
+
+async def setup_public(*, interactive=False):
+    mode=os.getenv('COLAB_TUNNEL_MODE','off')
+    proc=S.get('tunnel_process')
+    if (proc is not None or S.get('tunnel_mode')) and (
+            mode=='off' or mode!=S.get('tunnel_mode') or proc is None or proc.poll() is not None):
+        stop_tunnel()
+    try:
+        require(mode in ('off','quick','named'),'Invalid COLAB_TUNNEL_MODE')
+        protocol=os.getenv('COLAB_TUNNEL_PROTOCOL','http2')
+        require(protocol in ('http2','quic','auto'),'Invalid COLAB_TUNNEL_PROTOCOL')
+        auto=os.getenv('COLAB_AUTO_PAIR','0')
+        require(auto in ('0','1'),'Invalid COLAB_AUTO_PAIR')
+        timeout=os.getenv('COLAB_TUNNEL_TIMEOUT','60')
+        require(timeout.isascii() and timeout.isdigit() and len(timeout)<=3 and 15<=int(timeout)<=180,
+                'COLAB_TUNNEL_TIMEOUT must be 15..180')
+        if mode=='off':return await _direct_public(interactive)
+        configured=os.getenv('COLAB_PUBLIC_HTTPS_ORIGIN','').strip()
+        if mode=='quick':
+            require(not configured,'quick conflicts with COLAB_PUBLIC_HTTPS_ORIGIN')
+        else:
+            require(configured,'named requires COLAB_PUBLIC_HTTPS_ORIGIN')
+            configured=_https_origin(configured)
+        origin=await start_tunnel(mode,configured,protocol,int(timeout),auto=auto=='1')
+        require(_quick_url(origin) if mode=='quick' else origin==configured,'Unexpected tunnel origin')
+        if auto=='0':
+            if not interactive:
+                pairing_status('تم فحص النفق. شغّل خلية الربط التفاعلية لتأكيد النطاق والخصوصية.')
+                return False
+            host=urlsplit(origin).hostname
+            if input('أكّد اسم النطاق الموثوق '+host+' ')!=host:
+                pairing_status('لم يتم تفعيل الربط.')
+                return False
+            await link(origin)
+        else:
+            S['private_confirmed']=os.getenv('COLAB_PAIRING_PRIVATE')=='1'
+            if not S['private_confirmed']:
+                pairing_status('لم يُعرض رمز الربط. اضبط COLAB_PAIRING_PRIVATE=1 فقط داخل دفتر خاص.')
+                return False
+        await show_quick_pairing(verified=True)
+        return bool(S.get('private_confirmed'))
+    except EOFError:
+        pairing_status('الإدخال التفاعلي غير متاح. شغّل خلية الربط يدويًا داخل جلسة خاصة.')
+        return False
+    except BaseException:
+        if S.get('tunnel_process') is not None:stop_tunnel()
+        raise
 
 await setup_public()

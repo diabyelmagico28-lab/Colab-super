@@ -1,0 +1,90 @@
+# 🟢 ١ · Colab Super Lite — تشغيل السيرفر في دفتر Kaggle خاص
+# اختر GPU وفعّل الإنترنت. شغّل هذه الخلية وحدها، ثم أكّد الخصوصية.
+import asyncio, os
+from IPython.display import display, HTML, clear_output
+
+def _lite_note(text):
+    display(HTML('<div dir="rtl" style="padding:12px;border:1px solid #78909c;border-radius:12px;'
+                 'max-width:440px;margin:auto;text-align:center">'+text+'</div>'))
+
+def _lite_qr():
+    import importlib.util, pathlib, subprocess, sys, tempfile
+    if importlib.util.find_spec('qrcode') is not None:return
+    with tempfile.TemporaryDirectory() as folder:
+        req=pathlib.Path(folder)/'qr.txt'
+        req.write_text('qrcode==8.2 --hash=sha256:16e64e0716c14960108e85d853062c9e8bba5ca8252c0b4d0231b9df4060ff4f')
+        subprocess.run([sys.executable,'-m','pip','install','--no-deps','--only-binary=:all:',
+                        '--require-hashes','-q','-r',str(req)],check=True,timeout=45,capture_output=True)
+
+async def _lite_boot():
+    global cs_runtime, refresh_pairing, stop
+    # Keep the shared verification routines intact. Only suppress routine progress.
+    def print(*args,**kwargs):pass
+    # GENERATED_RUNTIME
+
+async def _lite_start():
+    if os.getenv('KAGGLE_KERNEL_RUN_TYPE','').lower()!='interactive':
+        _lite_note('افتح جلسة Kaggle تفاعلية خاصة أولًا.')
+        return
+    if os.getenv('COLAB_PUBLIC_HTTPS_ORIGIN','').strip():
+        _lite_note('يوجد نطاق ثابت. استخدم الدفتر الكامل أو جلسة جديدة لوضع Quick.')
+        return
+    if '_lite_previous' not in globals():
+        globals()['_lite_previous']={k:os.getenv(k) for k in
+            ('COLAB_TUNNEL_MODE','COLAB_AUTO_PAIR','COLAB_PAIRING_PRIVATE')}
+    os.environ.update(COLAB_TUNNEL_MODE='quick',COLAB_AUTO_PAIR='1',COLAB_PAIRING_PRIVATE='1')
+    _lite_note('جارٍ تجهيز الربط وفحص الكروت والاتصال الآمن…')
+    try:
+        await asyncio.to_thread(_lite_qr)
+    except Exception:
+        pass  # The pairing card provides the local fallback.
+    try:
+        await _lite_boot()
+    except BaseException as error:
+        _lite_stop()
+        if not isinstance(error,Exception):raise
+        _lite_note('تعذّر التشغيل ('+type(error).__name__+'). تأكد من GPU والإنترنت، ثم أعد تشغيل الخلية الأولى.')
+        return
+
+def _lite_stop():
+    button=globals().pop('_lite_button',None)
+    if button is not None:button.disabled=True
+    if 'stop' in globals() and 'cs_runtime' in globals():stop()
+    for key,value in globals().pop('_lite_previous',{}).items():
+        if value is None:os.environ.pop(key,None)
+        else:os.environ[key]=value
+    state=globals().get('cs_runtime',{})
+    view=state.pop('pairing_view',None)
+    if view is not None:
+        state['pairing_render_id']+=1
+        try:view.update(HTML('<p dir="rtl">تم إيقاف الربط.</p>'))
+        except Exception:pass
+
+def _lite_prompt():
+    import ipywidgets as widgets
+    button=widgets.Button(description='دفتر خاص · ابدأ الربط',button_style='success',
+                          layout=widgets.Layout(width='260px',height='44px'))
+    globals()['_lite_button']=button
+    output=widgets.Output()
+    async def begin():
+        with output:await _lite_start()
+    def clicked(_):
+        if button.disabled or globals().get('_lite_button') is not button:return
+        button.disabled=True
+        globals()['_lite_task']=asyncio.create_task(begin())
+    button.on_click(clicked)
+    _lite_note('<b>Colab Super Lite</b><br>شغّل في دفتر خاص فقط حيث يُسمح بنفق Quick. '
+               'سيُجهّز QR محليًا بتثبيت qrcode عند الحاجة. لا تحفظ المخرجات.')
+    display(button,output)
+
+if os.getenv('KAGGLE_KERNEL_RUN_TYPE','').lower()!='interactive':
+    _lite_note('افتح جلسة Kaggle تفاعلية خاصة وشغّل الخلية الأولى فقط.')
+elif '_lite_task' in globals() and not _lite_task.done():
+    _lite_note('التشغيل جارٍ بالفعل.')
+elif os.getenv('COLAB_PAIRING_PRIVATE')=='1' and '_lite_previous' in globals():
+    await _lite_start()
+else:
+    try:_lite_prompt()
+    except ImportError:
+        if input('دفتر خاص فقط. لتجهيز QR ونفق Quick اكتب PRIVATE: ')=='PRIVATE':
+            await _lite_start()

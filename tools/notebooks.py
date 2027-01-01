@@ -22,6 +22,7 @@ if actual!=files:
 blob_sha=hashlib.sha1(f"blob {len(packed)}\0".encode()+packed).hexdigest()
 bundle_sha=hashlib.sha256(packed).hexdigest()
 bundle=base64.b64encode(packed).decode()
+managed_run=(templates/"tunnel.py.txt").read_text()+"\n"+(templates/"run.py.txt").read_text()
 for p in ["Colab", "Kaggle"]:
     intro = (
         "اختر GPU من Runtime ثم Change runtime type. استخدم نسخة مستقلة لكل حساب وجلسة."
@@ -37,7 +38,7 @@ for p in ["Colab", "Kaggle"]:
 
 الدفتر يثبت نسخة السيرفر ببصمة {source} مبنية على [المصدر الأساسي {commit}](https://github.com/diabyelmagico28-lab/Colab-super/tree/{commit}/backend). يتحقق من SHA256 لكل ملف قبل التنفيذ. لا يعني الاتصال توفر نموذج للشات أو تنفيذ تقسيم. أرقام CUDA مؤشرات حسب nvidia-smi.
 
-وضع الدفتر الافتراضي محلي ولا ينتظر أي عنوان أو رمز. Colab المجاني للاستخدام التفاعلي داخل الدفتر؛ لا تستخدم نفقًا لتجاوز قيوده. الربط المباشر اختياري لبيئة تشغيل تسمح به ويتطلب بوابة HTTPS موثوقة تملكها. يمكنك إعداد COLAB_PUBLIC_HTTPS_ORIGIN مرة واحدة وتفعيل COLAB_PAIRING_PRIVATE=1 فقط في دفتر خاص تملكه لتجنب إدخال البيانات مجددًا. لا ينشئ الدفتر نفقًا أو خدمة مدفوعة أو يتجاوز واجهة الدفتر الرسمية. إذا لم تتوفر بوابة مسموح بها فاستخدم مسار الدفاتر الرسمي أو التشغيل المحلي. لا تشارك رموز الربط أو تحفظ المخرجات.
+وضع الدفتر الافتراضي محلي ولا ينتظر أي عنوان أو رمز. Colab المجاني للاستخدام التفاعلي داخل الدفتر؛ لا تستخدم نفقًا لتجاوز قيوده. الربط المباشر اختياري لبيئة تشغيل تسمح به ويتطلب بوابة HTTPS موثوقة. يمكنك إعداد COLAB_PUBLIC_HTTPS_ORIGIN مرة واحدة وتفعيل COLAB_PAIRING_PRIVATE=1 فقط في دفتر خاص تملكه لتجنب إدخال البيانات مجددًا. النفق مغلق افتراضيًا (COLAB_TUNNEL_MODE=off). فقط حيث يُسمح بذلك، اختر quick للتجربة أو named لبوابة ثابتة مع سر COLAB_CLOUDFLARE_TUNNEL_TOKEN. للتوصيل التلقائي اضبط COLAB_AUTO_PAIR=1 في جلسة خاصة مؤكدة. للتجديد شغّل await refresh_pairing(). لا تحفظ المخرجات. إذا لم تتوفر بوابة مسموح بها فاستخدم مسار الدفاتر الرسمي أو التشغيل المحلي. لا تشارك رموز الربط أو تحفظ المخرجات.
 """
     common=f"PLATFORM={p!r}\ncommit={commit!r}\nsource={source!r}\nhashes={hashes!r}\n"
     for embedded in (False,True):
@@ -49,7 +50,7 @@ for p in ["Colab", "Kaggle"]:
             add(header+"\nهذه النسخة المحمولة تتضمن كل كود الخادم. شغّل خلايا الفحص والتشغيل والربط بالتتابع.")
             add(common+f"bundle={bundle!r}\n"+(templates/"launcher.py.txt").read_text(),True)
             add("## تشغيل محلي وفحص الكروت\nالاستماع محليًا على 127.0.0.1:8787. تكرار الخلية يفحص العملية الحالية.")
-            add((templates/"run.py.txt").read_text(),True)
+            add(managed_run,True)
             add("## حالة الربط\nالتشغيل المحلي لا يعني اتصال الهاتف. الربط المباشر اختياري في البيئة المسموح بها.")
             add((templates/"public.py.txt").read_text(),True)
             add("## رمز الربط اليدوي الاحتياطي\nلا تعرضه إلا في جلسة خاصة؛ يعادل كلمة مرور ولا يُحفظ.")
@@ -60,7 +61,7 @@ for p in ["Colab", "Kaggle"]:
         else:
             add(header+f"\n**دفتر تشغيل خفيف:** بعد اختيار الكارت فعّل prepare_models إذا أردت تجهيز محرك النماذج (حوالي 840 MB بدون أوزان) ثم اضغط Run مرة واحدة. للرندر فقط اتركه غير محدد. تُحمّل حزمة المصدر المثبتة من GitHub وتتحقق من SHA256 قبل التشغيل. إذا تعذر التحميل استخدم النسخة المحمولة {p}Super_Offline.ipynb من مجلد notebooks نفسه.\n")
             add(common+f"blob_sha={blob_sha!r}\nbundle_sha={bundle_sha!r}\nbundle_size={len(packed)}\n"+
-                (templates/"launcher.py.txt").read_text()+"\n"+(templates/"run.py.txt").read_text()+"\n"+(templates/"public.py.txt").read_text(),True)
+                (templates/"launcher.py.txt").read_text()+"\n"+managed_run+"\n"+(templates/"public.py.txt").read_text(),True)
             add("## الربط المباشر الاختياري (بيئة تسمح به فقط)\nشغّل هذه الخلية إذا كنت تملك بوابة HTTPS مسموحًا بها؛ أو لإعادة إصدار زر الاتصال المنتهي. لا تحفظ المخرجات.")
             add("await setup_public(interactive=True)",True)
             add("## رمز يدوي احتياطي\nإذا لم يستجب الهاتف للزر، اعرض الرمز القديم في جلسة خاصة والصقه يدويًا.")
@@ -93,8 +94,7 @@ for p in ["Colab", "Kaggle"]:
         if saved!=doc:
             raise SystemExit(f"{p} notebook differs from verified local backend: {dest}")
 
-# Separate, explicitly owner-operated notebook. Never add automatic tunneling
-# to the Colab/Kaggle managed-runtime launchers.
+# Separate owner-operated flow retains its independent runtime guard.
 p = "OwnedServer"
 cells = []
 def add(txt,code=False):
@@ -134,5 +134,41 @@ dest=out/"SelfHosted_QuickConnect.ipynb"
 if "--check" in sys.argv:
     saved=nb.read(dest,as_version=4);nb.validate(saved)
     if saved!=doc:raise SystemExit("Owned-server notebook differs from verified local source")
+else:
+    nb.write(doc,dest)
+
+# Kaggle Lite uses the exact same source pins, checks, tunnel and one-use grants.
+from textwrap import indent
+lite_runtime = (
+    f"PLATFORM='Kaggle'\ncommit={commit!r}\nsource={source!r}\nhashes={hashes!r}\n"
+    f"blob_sha={blob_sha!r}\nbundle_sha={bundle_sha!r}\nbundle_size={len(packed)}\n"
+    + (templates/"launcher.py.txt").read_text() + "\n" + managed_run + "\n"
+    + public.removesuffix("await setup_public()\n")
+    + "\nclear_output(wait=True)\nawait setup_public()\n"
+)
+lite = (templates/"lite.py.txt").read_text().replace("    # GENERATED_RUNTIME", indent(lite_runtime, "    "))
+renew = """# 🔄 ٢ · تجديد الربط لمدة 60 ثانية
+if globals().get('cs_runtime',{}).get('public'):
+    _ = await refresh_pairing()
+else:
+    print('شغّل الخلية الأولى وانتظر ظهور الكارت.')"""
+shutdown = """# 🔴 ٣ · إيقاف النفق والسيرفر
+if '_lite_task' in globals() and not _lite_task.done():
+    _lite_task.cancel()
+    await asyncio.gather(_lite_task,return_exceptions=True)
+if '_lite_stop' in globals():_lite_stop()
+print('السيرفر والنفق متوقفان. أنهِ جلسة Kaggle لإيقاف استهلاك حصة GPU.')"""
+cells = []
+for i, code in enumerate((lite, renew, shutdown), 1):
+    compile(code, "lite", "exec", ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+    cell = v.new_code_cell(code)
+    cell.id = f"lite-{i}"
+    cell.metadata.update(jupyter={"source_hidden": True}, tags=["hide-input"])
+    cells.append(cell)
+doc = v.new_notebook(cells=cells, metadata={"kernelspec":dict(name="python3",display_name="Python 3",language="python")})
+nb.validate(doc)
+dest = out/"ColabSuper_Lite.ipynb"
+if "--check" in sys.argv:
+    if nb.read(dest,4) != doc:raise SystemExit("Kaggle Lite differs from verified sources")
 else:
     nb.write(doc,dest)

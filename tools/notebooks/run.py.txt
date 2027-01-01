@@ -1,4 +1,19 @@
+def stop_tunnel():
+    proc=S.get('tunnel_process')
+    reader=S.get('tunnel_thread')
+    if proc is not None or S.get('tunnel_mode'):
+        S.update(public=None,private_confirmed=False)
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+        try:proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:proc.kill();proc.wait()
+    if reader and reader.ident is not None:reader.join(timeout=2)
+    if proc is not None and proc.stdout:proc.stdout.close()
+    S.update(tunnel_process=None,tunnel_mode=None,tunnel_thread=None,tunnel_origin=None,
+             tunnel_protocol=None,tunnel_error=None)
+
 def stop():
+    stop_tunnel()
     proc=S['process']
     S.update(public=None,epoch=None,private_confirmed=False)
     if proc and proc.poll() is None:
@@ -60,6 +75,21 @@ async def check(base,token,expected=None):
             require(p['epoch']==epoch and p['channel']==key and not p['reset'] and all(e['id']==cursor+j+1 for j,e in enumerate(p['events'])),'Polling replay failed')
         return epoch
 
+def _get_secret(key):
+    value=os.getenv(key,'').strip()
+    if not value:
+        try:
+            if PLATFORM=='Colab':
+                from google.colab import userdata
+                value=userdata.get(key)
+            else:
+                from kaggle_secrets import UserSecretsClient
+                value=UserSecretsClient().get_secret(key)
+        except Exception:
+            raise RuntimeError('Missing platform secret '+key) from None
+    require(isinstance(value,str) and value.strip(),'Missing '+key)
+    return value.strip()
+
 def provider_env():
     selected={p.strip().upper() for p in os.getenv('COLAB_PROVIDERS','').split(',') if p.strip()}
     require(selected.issubset({'GEMINI','OPENROUTER'}),'Unsupported provider')
@@ -69,19 +99,7 @@ def provider_env():
         key=name+'_API_KEY'
         settings[model]=os.getenv(model,'').strip()
         require(settings[model], 'Missing '+model)
-        value=os.getenv(key,'').strip()
-        if not value:
-            try:
-                if PLATFORM=='Colab':
-                    from google.colab import userdata
-                    value=userdata.get(key)
-                else:
-                    from kaggle_secrets import UserSecretsClient
-                    value=UserSecretsClient().get_secret(key)
-            except Exception:
-                raise RuntimeError('Missing platform secret '+key) from None
-        require(isinstance(value,str) and value.strip(),'Missing '+key)
-        settings[key]=value.strip()
+        settings[key]=_get_secret(key)
     if selected and os.getenv('COLAB_ALLOW_GENERATION')=='1':
         settings['COLAB_ALLOW_GENERATION']='1'
     return settings
@@ -94,18 +112,8 @@ def notice_env():
         # Preserve an explicit invalid setting as a safe typed status; do not
         # turn on delivery or fail the unrelated chat server.
         return {'COLAB_NTFY_ENABLED':'invalid'}
-    key='COLAB_NTFY_TOKEN'
-    value=os.getenv(key,'').strip()
-    if not value:
-        try:
-            if PLATFORM=='Colab':
-                from google.colab import userdata
-                value=userdata.get(key)
-            else:
-                from kaggle_secrets import UserSecretsClient
-                value=UserSecretsClient().get_secret(key)
-        except Exception:
-            value=''
+    try:value=_get_secret('COLAB_NTFY_TOKEN')
+    except RuntimeError:value=''
     url=os.getenv('COLAB_NTFY_URL','').strip()
     # The publisher reports invalid_config without exposing any credentials.
     # A missing/invalid optional sink must never prevent starting chat.
@@ -113,6 +121,10 @@ def notice_env():
                 COLAB_NTFY_TOKEN=value.strip() if isinstance(value,str) else '')
 
 async def launch():
+    tunnel=S.get('tunnel_process')
+    if tunnel is not None and (tunnel.poll() is not None or S['tunnel_mode']!=os.getenv('COLAB_TUNNEL_MODE','off')
+            or not S['process'] or S['process'].poll() is not None):
+        stop_tunnel()
     source_check()
     proc=S['process']
     if proc and proc.poll() is None:
@@ -177,7 +189,10 @@ async def start_notebook(*, prepare_models=False):
         require(proc is None or proc.poll() is not None,'أوقف الخادم بعد انتهاء المهام قبل تجهيز المحرك مرة واحدة')
         require(await prepare_model_engine(preapproved=True) is True,'تعذر تجهيز المحرك')
     t0=time.monotonic()
-    await launch()
+    try:await launch()
+    except BaseException:
+        if S.get('tunnel_process') is not None:stop_tunnel()
+        raise
     print('Server setup seconds',round(time.monotonic()-t0,2))
     print('نجح الفحص المحلي للمصادقة والكروت وWebSocket وHTTP. لم يتم اختبار اتصال الهاتف.')
 

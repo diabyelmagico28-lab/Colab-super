@@ -1,0 +1,157 @@
+import platform, threading
+from urllib.parse import urljoin
+from urllib.error import HTTPError
+
+for key in ('tunnel_process','tunnel_mode','tunnel_thread','tunnel_origin','tunnel_error','tunnel_protocol'):
+    S.setdefault(key,None)
+S.setdefault('pairing_render_id',0)
+
+_CF_URL='https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64'
+_CF_SHA='758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2'
+
+def _download_cloudflared(out):
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self,*args,**kwargs):return None
+    client=urllib.request.build_opener(NoRedirect())
+    url=_CF_URL
+    for _ in range(5):
+        u=urlsplit(url)
+        require(u.scheme=='https' and u.netloc in ('github.com','objects.githubusercontent.com',
+                'release-assets.githubusercontent.com'),'Cloudflare download redirect refused')
+        try:
+            response=client.open(url,timeout=30)
+        except HTTPError as exc:
+            with exc:
+                require(exc.code in (301,302,303,307,308) and exc.headers.get('Location'),'Download failed')
+                url=urljoin(url,exc.headers['Location'])
+            continue
+        with response:
+            while chunk:=response.read(1024*1024):
+                require(out.tell()+len(chunk)<=96*1024*1024,'Unexpected cloudflared size')
+                out.write(chunk)
+        return
+    raise RuntimeError('Too many redirects')
+
+def ensure_cloudflared():
+    require(platform.system()=='Linux' and platform.machine().lower() in ('x86_64','amd64'),
+            'cloudflared requires Linux amd64')
+    custom=os.getenv('COLAB_CLOUDFLARE_BIN')
+    digest=os.getenv('COLAB_CLOUDFLARE_SHA256')
+    if custom is not None or digest is not None:
+        require(custom and digest and re.fullmatch('[0-9a-fA-F]{64}',digest),
+                'Set both COLAB_CLOUDFLARE_BIN and a valid SHA256')
+        require(Path(custom).is_file() and not Path(custom).is_symlink(),'Invalid cloudflared file')
+    digest=(digest or _CF_SHA).lower()
+    folder=root/'tunnel'
+    require(not folder.is_symlink(),'Unsafe tunnel directory')
+    folder.mkdir(mode=0o700,exist_ok=True)
+    target=folder/'cloudflared'
+    require(not target.is_symlink(),'Unsafe cloudflared path')
+    def verify(path):
+        with path.open('rb') as f:
+            if hashlib.file_digest(f,'sha256').hexdigest()!=digest:
+                path.unlink()
+                raise RuntimeError('cloudflared SHA256 mismatch')
+        path.chmod(0o700)
+    if target.exists():
+        verify(target)
+        return target
+    with tempfile.NamedTemporaryFile(dir=folder,delete=False) as out:
+        tmp=Path(out.name)
+        try:
+            if custom:
+                with open(custom,'rb') as src:shutil.copyfileobj(src,out)
+            else:
+                try:_download_cloudflared(out)
+                except (OSError,ValueError):raise RuntimeError('cloudflared download failed') from None
+            out.close()
+            verify(tmp)
+            tmp.replace(target)
+        finally:tmp.unlink(missing_ok=True)
+    return target
+
+def _quick_url(value):
+    if not re.fullmatch(r'https://[a-z0-9-]+\.trycloudflare\.com',value):return False
+    u=urlsplit(value)
+    return u.scheme=='https' and u.netloc==u.hostname and not (u.path or u.query or u.fragment or u.username or u.password)
+
+def _drain(proc,mode):
+    try:
+        with proc.stdout as pipe:
+            while line:=pipe.readline(16384):
+                if mode=='quick' and S['tunnel_process'] is proc and not S['tunnel_origin']:
+                    for word in line.decode('utf8','replace').split():
+                        if _quick_url(word):
+                            S['tunnel_origin']=word
+                            break
+    except Exception:
+        if S['tunnel_process'] is proc:S['tunnel_error']='Tunnel output unavailable'
+
+def _alive(proc):
+    require(proc is not None and proc is S['tunnel_process'] and proc.poll() is None,'Cloudflare tunnel exited')
+    require(not S['tunnel_error'],'Tunnel output unavailable')
+
+async def _wait_gateway(proc,mode,configured,auto):
+    while True:
+        _alive(proc)
+        origin=S['tunnel_origin']
+        if not origin:
+            await asyncio.sleep(.1)
+            continue
+        require(_quick_url(origin) if mode=='quick' else origin==configured,'Unexpected tunnel origin')
+        try:
+            if auto:await link(origin)
+            else:await check(origin,S['token'],S['epoch'])
+        except aiohttp.ClientSSLError:raise
+        except (aiohttp.ClientConnectionError,TimeoutError):pass
+        except (aiohttp.WSServerHandshakeError,RuntimeError) as exc:
+            if isinstance(exc,RuntimeError):
+                if str(exc) not in ('HTTP 502','HTTP 503','HTTP 504','HTTP 522','HTTP 524','HTTP 530'):raise
+            elif exc.status not in (502,503,504,522,524,530):raise
+        else:
+            _alive(proc)
+            return origin
+        await asyncio.sleep(2)
+
+async def start_tunnel(mode,configured,protocol,timeout,*,auto=False):
+    try:
+        proc=S['tunnel_process']
+        if proc is not None and (proc.poll() is not None or mode!=S['tunnel_mode'] or
+                protocol!=S['tunnel_protocol'] or (mode=='named' and configured!=S['tunnel_origin'])):
+            stop_tunnel()
+            proc=None
+        require(protocol in ('auto','http2','quic'),'Invalid COLAB_TUNNEL_PROTOCOL')
+        require(mode in ('quick','named') and (mode=='named')==bool(configured),'Invalid tunnel configuration')
+        if configured:configured=_https_origin(configured)
+        require(S['process'] and S['process'].poll() is None and S['epoch'],'Start local server first')
+        await check(local,S['token'],S['epoch'])
+        env={'HOME':str(root/'tunnel'),'LANG':'C'}
+        if mode=='named':
+            env['TUNNEL_TOKEN']=_get_secret('COLAB_CLOUDFLARE_TUNNEL_TOKEN')
+            require(env['TUNNEL_TOKEN'].isascii() and env['TUNNEL_TOKEN'].isprintable(),'Invalid tunnel credential')
+        if proc is None:
+            exe=await asyncio.to_thread(ensure_cloudflared)
+            cmd=[str(exe),'tunnel','--protocol',protocol,'--no-autoupdate']
+            cmd+=['run'] if mode=='named' else ['--url',local]
+            proc=S['tunnel_process']=subprocess.Popen(cmd,env=env,cwd=root,stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+            S.update(tunnel_mode=mode,tunnel_origin=configured or None,tunnel_protocol=protocol,
+                     public=None,private_confirmed=False)
+            reader=S['tunnel_thread']=threading.Thread(target=_drain,args=(proc,mode),daemon=True)
+            reader.start()
+        async with asyncio.timeout(timeout):
+            task=asyncio.create_task(_wait_gateway(proc,mode,configured,auto))
+            try:
+                while not task.done():
+                    _alive(proc)
+                    await asyncio.wait([task],timeout=.2)
+                return task.result()
+            finally:
+                task.cancel()
+                await asyncio.gather(task,return_exceptions=True)
+    except TimeoutError:
+        stop_tunnel()
+        raise RuntimeError('Cloudflare tunnel check timed out') from None
+    except BaseException:
+        stop_tunnel()
+        raise
