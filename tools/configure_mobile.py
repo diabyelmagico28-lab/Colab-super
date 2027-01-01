@@ -55,6 +55,7 @@ def ios(root: Path):
     data = plistlib.loads(info.read_bytes())
     data.update(CFBundleDisplayName="Colab Super",
                 NSMicrophoneUsageDescription="Record a short voice command when requested.",
+                NSCameraUsageDescription="Scan only a temporary Colab Super pairing QR code when requested.",
                 NSSpeechRecognitionUsageDescription="Convert a short voice command into editable text.")
     types=data.get("CFBundleURLTypes",[])
     if not any("colabsuper" in row.get("CFBundleURLSchemes",[]) for row in types):

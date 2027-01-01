@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../../core/runtime/browser_session.dart';
 import '../../../core/runtime/kaggle_jobs.dart';
+import 'official_jupyter_panel.dart';
 
 /// Separate record from live-session credentials. Never use plaintext storage.
 class KaggleJobVault {
@@ -30,7 +31,8 @@ class OfficialNotebookPanel extends StatelessWidget {
       if (context.mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text('تعذر فتح الدفتر الرسمي.')));
+        ).showSnackBar(
+            const SnackBar(content: Text('تعذر فتح الدفتر الرسمي.')));
       }
     }
   }
@@ -58,12 +60,25 @@ class OfficialNotebookPanel extends StatelessWidget {
             label: const Text('فتح Colab المجاني'),
           ),
           OutlinedButton.icon(
+            onPressed: () => _openEditor(context, 'colab-notebook'),
+            icon: const Icon(Icons.play_circle_outline),
+            label: const Text('فتح دفتر النماذج داخل Colab'),
+          ),
+          OutlinedButton.icon(
             onPressed: () => _openEditor(context, 'kaggle'),
             icon: const Icon(Icons.edit_note),
             label: const Text('Kaggle · محرر الدفتر'),
           ),
+          OutlinedButton.icon(
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => const OfficialJupyterDialog(),
+            ),
+            icon: const Icon(Icons.link),
+            label: const Text('Kaggle · اختبار الربط المباشر'),
+          ),
           const Text(
-            'من محرر Kaggle يمكنك اختيار GPU وتشغيل الدفتر. '
+            'للاختبار اختر CPU فقط. إذا تعذر الربط، استخدم الدفتر داخل Kaggle. '
             'للمحررات الخارجية افتح Run ثم Kaggle Jupyter Server. '
             'هذا المسار الرسمي للمحرر ولا يربط جلسة GPU حية داخل التطبيق.',
           ),

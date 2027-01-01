@@ -1,0 +1,61 @@
+# Interactive notebook-only mode. No external service/tunnel or phone session.
+async def notebook_model_chat(model_id,prompt,*,approved=False):
+    if not approved:
+        print('اختر نموذجًا وفعّل موافقة التشغيل ثم شغّل الخلية. لا تنزيل دون موافقة.')
+        return
+    require(S['process'] is not None and S['process'].poll() is None and S['epoch'],'شغّل خلية السيرفر أولًا')
+    require(isinstance(model_id,str) and 0<len(model_id)<=100 and isinstance(prompt,str) and prompt.strip() and len(prompt.encode())<=36000,'راجع النموذج والنص')
+    # Only the notebook kernel owns the secret. It is never in outputs.
+    import hmac, hashlib
+    scope=f"2|{S['host']}|{S['epoch']}|{source}"
+    bearer='Bearer '+hmac.new(S['token'].encode(),('session|'+scope).encode(),hashlib.sha256).hexdigest()
+    async with aiohttp.ClientSession(headers={'Authorization':bearer},timeout=aiohttp.ClientTimeout(total=15)) as client:
+        async def request(path,data=None,query=None):
+            async with client.request('POST' if data is not None else 'GET',local+'/v1/'+path,
+                    json=data,params=query,allow_redirects=False) as response:
+                require(response.status==200,'فشلت العملية HTTP '+str(response.status))
+                return await response.json()
+        devices=sorted(detect())
+        status=await request('models',{'epoch':S['epoch'],'action':'inspect','id':None,'devices':devices})
+        require(status.get('configured'),'فعّل تجهيز محرك النماذج في خلية التشغيل أولًا')
+        if status.get('active')==model_id:
+            S['local_model_uncertain']=False
+        if status.get('active')!=model_id:
+            require(status.get('active') is None,'هناك نموذج آخر نشط. أوقفه في مدير النماذج أولًا.')
+            entry=next((m for m in status['models'] if m['id']==model_id),None)
+            require(entry and entry.get('devices'),'النموذج غير معتمد أو الذاكرة غير كافية')
+            if status.get('action') is not None:
+                require(status.get('item')==model_id and status['action']=='install_start','هناك عملية أخرى قيد التنفيذ')
+            else:
+                require(not S.get('local_model_uncertain'),'تحقق من حالة التثبيت السابقة أولًا؛ لن يكرر الدفتر طلبًا غير مؤكد')
+                S['local_model_uncertain']=True
+                status=await request('models',{'epoch':S['epoch'],'action':'install_start','id':model_id,'devices':devices})
+                S['local_model_uncertain']=False
+            # Work stays on server; display truthful readiness only.
+            for _ in range(1200):
+                if status.get('error'):raise RuntimeError('فشل تجهيز النموذج: '+str(status['error']))
+                if status.get('action') is None:break
+                await asyncio.sleep(2)
+                status=await request('models',{'epoch':S['epoch'],'action':'inspect','id':None,'devices':devices})
+            require(status.get('active')==model_id and status.get('action') is None,'لم يتم تأكيد تشغيل النموذج، راجع العملية قبل إعادة المحاولة')
+            S['local_model_uncertain']=False
+        # Do not regenerate an uncertain or interrupted previous prompt.
+        job=S.get('local_chat_job')
+        pending=job is not None
+        if not pending:
+            job='chat-'+secrets.token_hex(16);S['local_chat_job']=job
+            packet=await request(f'chat/{job}/start',{'epoch':S['epoch'],'provider':'llama','model':model_id,'messages':[{'role':'user','content':prompt}]})
+        else:
+            packet=await request(f'{job}/events',query={'epoch':S['epoch'],'lastEventId':'0'})
+        for _ in range(300):
+            events=packet.get('events') or []
+            if events:
+                state=events[-1]['state']
+                if state['status']!='streaming':
+                    S['local_chat_job']=None
+                    require(state['status']=='done' and bool(state['text'].strip()),'فشل الرد: '+str(state['status']))
+                    print(state['text'])
+                    return state['text']
+            await asyncio.sleep(1)
+            packet=await request(f'{job}/events',query={'epoch':S['epoch'],'lastEventId':'0'})
+        print('الرد لم ينته بعد. أعد تشغيل الخلية لاسترجاع نفس المهمة فقط؛ لن تُرسل من جديد.')

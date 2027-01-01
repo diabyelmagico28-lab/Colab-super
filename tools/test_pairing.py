@@ -91,6 +91,26 @@ class NotebookPairingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(parse_qs(parsed.fragment)["code"],[grant["code"]])
         self.assertEqual(parse_qs(parsed.fragment)["origin"],[grant["origin"]])
 
+    async def test_qr_contains_only_short_grant_and_falls_back_without_external_service(self):
+        self.state["show_qr"]=True
+        grant={"api":2,"base":BASE,"source":source_hash(),"hostGroupId":"fixture",
+            "epoch":self.state["epoch"],"origin":self.state["public"],"code":"a"*64,"expiresIn":60}
+        self.ns["quick_grant"]=AsyncMock(return_value=grant)
+        self.ns["asyncio"].create_task.side_effect=lambda c:c.close()
+        wheel=Path("synthetic-wheel")
+        self.ns["prepare_pair_qr"]=MagicMock(return_value=wheel)
+        qr=MagicMock(return_value='<img alt="QR">')
+        self.ns["pairing_qr"]=qr
+        async def local_call(fn,*args):return fn(*args)
+        self.ns["asyncio"].to_thread=AsyncMock(side_effect=local_call)
+        with patch.dict(os.environ,{"COLAB_PAIRING_PRIVATE":"1"}),patch("IPython.display.display") as display:
+            await self.ns["show_quick_pairing"]()
+            self.assertIn('alt="QR"',display.call_args.args[0].data)
+        href=qr.call_args.args[0]
+        self.assertTrue(href.startswith("colabsuper://pair#"))
+        self.assertNotIn(self.state["token"],href)
+        self.assertIn(grant["code"],href)
+
     async def test_quick_decline_displays_no_grant(self):
         self.ns["quick_grant"]=AsyncMock()
         with patch.dict(os.environ,{"COLAB_PAIRING_PRIVATE":"0"}), patch("builtins.input",return_value=""), patch("IPython.display.display") as display:
@@ -142,6 +162,30 @@ class NotebookPairingTests(unittest.IsolatedAsyncioTestCase):
         self.ns["show_quick_pairing"].assert_not_awaited()
 
 
+class StartupExperienceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_explicit_engine_setup_precedes_launch_and_default_stays_light(self):
+        source=Path("tools/notebooks/run.py.txt").read_text()
+        node=next(n for n in ast.parse(source).body if isinstance(n,ast.AsyncFunctionDef) and n.name=="start_notebook")
+        order=[]
+        async def prepare(**kwargs):
+            self.assertEqual(kwargs,{"preapproved":True})
+            order.append("prepare")
+            return True
+        async def launch():order.append("launch")
+        ns={"os":os,"S":{"process":None},"prepare_model_engine":AsyncMock(side_effect=prepare),
+            "launch":AsyncMock(side_effect=launch),"require":NotebookPairingTests.require,"time":time}
+        exec(compile(ast.Module(body=[node],type_ignores=[]),"bootstrap","exec"),ns)
+        with patch.dict(os.environ,{},clear=True),contextlib.redirect_stdout(io.StringIO()):
+            await ns["start_notebook"]()
+            self.assertEqual(order,["launch"])
+            order.clear()
+            await ns["start_notebook"](prepare_models=True)
+            self.assertEqual(order,["prepare","launch"])
+            ns["prepare_model_engine"]=AsyncMock(return_value=False)
+            ns["launch"].reset_mock()
+            with self.assertRaises(RuntimeError):await ns["start_notebook"](prepare_models=True)
+            ns["launch"].assert_not_awaited()
+
 class OwnedTunnelTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         tree=ast.parse(Path("tools/notebooks/owned_tunnel.py.txt").read_text())
@@ -169,6 +213,22 @@ class OwnedTunnelTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ,{"COLAB_OWNED_TUNNEL_ALLOWED":"1"},clear=True):
             with self.assertRaisesRegex(RuntimeError,"خاصة"):
                 await self.ns["start_owned_tunnel"]()
+
+    async def test_pinned_binary_refuses_corruption_and_managed_download(self):
+        import hashlib,tempfile,urllib.request
+        with tempfile.TemporaryDirectory() as d:
+            self.ns.update(root=Path(d),hashlib=hashlib,tempfile=tempfile)
+            with patch.dict(os.environ,{"COLAB_OWNED_TUNNEL_ALLOWED":"1","COLAB_PAIRING_PRIVATE":"1"},clear=True), patch("urllib.request.build_opener") as opener:
+                response=opener.return_value.open.return_value.__enter__.return_value
+                response.read.return_value=b"corrupted"
+                with self.assertRaisesRegex(RuntimeError,"بصمة"):
+                    self.ns["owned_binary"]()
+                self.assertEqual(list(Path(d).iterdir()),[])
+                opener.reset_mock()
+                self.ns["PLATFORM"]="Colab"
+                with self.assertRaises(RuntimeError):
+                    self.ns["owned_binary"]()
+                opener.assert_not_called()
 
     async def test_dns_delay_retried_but_authentication_error_not_retried(self):
         import aiohttp
@@ -206,6 +266,7 @@ class NativePairingConfiguration(unittest.TestCase):
             ios(root);ios(root)
             data=plistlib.loads(info.read_bytes());self.assertEqual(data["ExistingSetting"],"keep")
             self.assertTrue(data["FlutterDeepLinkingEnabled"])
+            self.assertTrue(data["NSCameraUsageDescription"])
             self.assertEqual([row for row in data["CFBundleURLTypes"] if "colabsuper" in row["CFBundleURLSchemes"]],
                              [{"CFBundleURLName":"com.colabsuper.pairing","CFBundleURLSchemes":["colabsuper"]}])
             self.assertIn({"CFBundleURLName":"existing","CFBundleURLSchemes":["existing"]},data["CFBundleURLTypes"])

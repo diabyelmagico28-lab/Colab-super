@@ -48,6 +48,40 @@ async def quick_grant():
             re.fullmatch('[0-9a-f]{64}',grant['code']) and grant['expiresIn']==60,'Invalid pairing grant')
     return grant
 
+# QR is optional, generated offline from the one-use fragment; no remote QR
+# service ever sees the pairing grant. The small wheel is digest pinned.
+_QR_WHEEL_URL='https://files.pythonhosted.org/packages/dd/b8/d2d6d731733f51684bbf76bf34dab3b70a9148e8f2cef2bb544fccec681a/qrcode-8.2-py3-none-any.whl'
+_QR_WHEEL_SHA='16e64e0716c14960108e85d853062c9e8bba5ca8252c0b4d0231b9df4060ff4f'
+def prepare_pair_qr():
+    wheel=root/'qrcode-8.2-py3-none-any.whl'
+    if wheel.is_symlink():raise RuntimeError('unsafe QR path')
+    if wheel.is_file() and hashlib.sha256(wheel.read_bytes()).hexdigest()==_QR_WHEEL_SHA:
+        return wheel
+    request=urllib.request.Request(_QR_WHEEL_URL,headers={'User-Agent':'ColabSuper-verified-notebook'})
+    class NoQRRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self,*args,**kwargs):raise RuntimeError('QR redirect refused')
+    with urllib.request.build_opener(NoQRRedirect()).open(request,timeout=12) as response:
+        require(response.geturl()==_QR_WHEEL_URL,'Unexpected QR wheel destination')
+        data=response.read(65537)
+    require(len(data)<=65536 and hashlib.sha256(data).hexdigest()==_QR_WHEEL_SHA,'QR wheel digest mismatch')
+    wheel.write_bytes(data)
+    return wheel
+
+def pairing_qr(href,wheel):
+    # Grant enters a subprocess only via stdin; never in argv, logs, or
+    # any endpoint other than its own redemption route.
+    require(hashlib.sha256(wheel.read_bytes()).hexdigest()==_QR_WHEEL_SHA,'QR wheel changed')
+    script="import sys,json;sys.path.insert(0,sys.argv[1]);import qrcode;q=qrcode.QRCode(border=4);q.add_data(sys.stdin.read());q.make(fit=True);print(json.dumps(q.get_matrix()))"
+    env={k:os.environ[k] for k in ('PATH','LANG') if k in os.environ}
+    result=subprocess.run([sys.executable,'-I','-c',script,str(wheel)],input=href,text=True,capture_output=True,env=env,timeout=10)
+    require(result.returncode==0,'QR generation failed')
+    matrix=json.loads(result.stdout)
+    n=len(matrix)
+    require(29<=n<=185 and all(len(row)==n and all(type(x) is bool for x in row) for row in matrix),'Invalid QR matrix')
+    points=''.join(f'M{x} {y}h1v1h-1z' for y,row in enumerate(matrix) for x,v in enumerate(row) if v)
+    svg=f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}"><rect width="{n}" height="{n}" fill="white"/><path d="{points}" fill="black"/></svg>'
+    return '<img alt="QR للربط المؤقت" width="200" height="200" src="data:image/svg+xml;base64,'+base64.b64encode(svg.encode()).decode()+'">'
+
 async def show_quick_pairing():
     from IPython.display import display, HTML
     from html import escape
@@ -57,18 +91,27 @@ async def show_quick_pairing():
         if os.getenv('COLAB_PAIRING_PRIVATE')!='1' and input('الربط خاص. اكتب PRIVATE للتأكيد مرة واحدة لهذه الجلسة ')!='PRIVATE':
             print('لم يُعرض زر الربط');return
         S['private_confirmed']=True
+    wheel=None
+    if S.get('show_qr'):
+        try:wheel=await asyncio.to_thread(prepare_pair_qr)
+        except Exception:print('تعذر تجهيز QR؛ زر الاتصال سيظل متاحًا.')
     t0=time.monotonic()
     await check(S['public'],S['token'],S['epoch'])
     grant=await quick_grant()
+    issued=time.monotonic()
     # Fragment keeps the short-lived grant out of a normal HTTPS request URL.
     # The app explicitly confirms the origin; no long-lived server token in the link.
     payload={key:str(grant[key]) for key in ('api','base','source','origin','hostGroupId','epoch','code')}
     href='colabsuper://pair#'+urlencode(payload)
+    qr=''
+    if wheel is not None:
+        try:qr=await asyncio.to_thread(pairing_qr,href,wheel)
+        except Exception:print('تعذر عرض QR؛ استخدم زر الاتصال.')
     view=display(HTML('<a target="_top" rel="noreferrer" href="'+escape(href,quote=True)+'" '
         'style="display:inline-block;padding:12px 20px;background:#1565c0;color:white;border-radius:8px;font-weight:bold">اتصل بالتطبيق</a>'
-        '<p>رمز مؤقت لمرة واحدة، ينتهي بعد 60 ثانية. لا تحفظ المخرجات. إذا لم يفتح الهاتف التطبيق استخدم خلية الربط اليدوي.</p>'),display_id=True)
+        +qr+'<p>رمز مؤقت لمرة واحدة، ينتهي بعد 60 ثانية. لا تحفظ المخرجات. إذا لم يفتح الهاتف التطبيق استخدم خلية الربط اليدوي.</p>'),display_id=True)
     async def expire():
-        await asyncio.sleep(60)
+        await asyncio.sleep(max(0,60-(time.monotonic()-issued)))
         try:view.update(HTML('<p>انتهت صلاحية زر الربط. أعد تشغيل خلية الربط.</p>'))
         except Exception:print('انتهت صلاحية رمز الربط. أعد تشغيل خلية الربط.') # server expiry is authoritative
     asyncio.create_task(expire())
@@ -106,6 +149,7 @@ async def setup_public(*, interactive=False):
         pairing_status('تم تجهيز السيرفر محليًا. لإصدار زر اتصال خاص شغّل خلية الربط الاختيارية.')
         return False
     await link(address)
+    S['show_qr']=True
     await show_quick_pairing()
     return bool(S.get('private_confirmed'))
 

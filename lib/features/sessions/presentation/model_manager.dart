@@ -103,7 +103,7 @@ class _ModelManagerState extends State<ModelManager> {
                 title: Text('$label · ${entry["id"]}'),
                 content: Text(
                     '${entry["repo"]}\n${entry["revision"]}\nترخيص ${entry["license"]}\n'
-                    '${action == "download" ? "سيُنزّل السيرفر الملفات من Hugging Face. تأكد من حقك في استخدامها." : action == "delete" ? "سيتم حذف الملفات الكاملة والجزئية لهذا الإصدار." : "يستخدم التشغيل كروت السيرفر ويجري اختبار توليد محلي."}'),
+                    '${action == "install_start" ? "سيُنزّل الملفات الموثقة، ثم يتحقق من النموذج ويشغله على الكروت الحرة. تأكد من حقك في استخدامه." : action == "download" ? "سيُنزّل السيرفر الملفات من Hugging Face. تأكد من حقك في استخدامها." : action == "delete" ? "سيتم حذف الملفات الكاملة والجزئية لهذا الإصدار." : "يستخدم التشغيل كروت السيرفر ويجري اختبار توليد محلي."}'),
                 actions: [
                   TextButton(
                       onPressed: () => Navigator.pop(c, false),
@@ -128,7 +128,8 @@ class _ModelManagerState extends State<ModelManager> {
             padding: const EdgeInsets.all(12),
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${m["name"] ?? m["id"]} · ${m["quant"]} · ${m["language"]}'),
+              Text(
+                  '${m["name"] ?? m["id"]} · ${m["quant"]} · ${m["language"]}'),
               Text('${m["repo"]} · ${m["license"]}',
                   textDirection: TextDirection.ltr),
               Text(
@@ -145,7 +146,8 @@ class _ModelManagerState extends State<ModelManager> {
                     'القياس غير متاح. راجع اتصال كروت النموذج ودورها وانشغال الخدمة.'),
               Wrap(children: [
                 if (data!['item'] == m['id'] &&
-                    ['start', 'download'].contains(data!['action']))
+                    ['start', 'download', 'install_start']
+                        .contains(data!['action']))
                   TextButton(
                       onPressed:
                           waiting ? null : () => refresh('cancel', m['id']),
@@ -160,6 +162,12 @@ class _ModelManagerState extends State<ModelManager> {
                   TextButton(
                       onPressed: idle ? () => refresh('stop', m['id']) : null,
                       child: const Text('إيقاف وتحرير الذاكرة')),
+                if (!loaded)
+                  FilledButton(
+                      onPressed: idle && fits && data!['active'] == null
+                          ? () => confirm('install_start', m, 'تثبيت وتشغيل')
+                          : null,
+                      child: Text(present ? 'تحقق ثم تشغيل' : 'تثبيت وتشغيل')),
                 if (!loaded && !present)
                   TextButton(
                       onPressed: idle && fits
@@ -191,11 +199,14 @@ class _ModelManagerState extends State<ModelManager> {
             if (searchError != null) Text(searchError!),
             if (error != null) Text(error!),
             if (data?['configured'] == false)
-              const Text('لم يتم إعداد كتالوج GGUF الموثوق على هذا السيرفر. جهّز محرك النموذج على الخادم أولًا؛ المكتبة متاحة للتصفح دون تنزيل.'),
+              const Text(
+                  'لم يتم إعداد كتالوج GGUF الموثوق على هذا السيرفر. جهّز محرك النموذج على الخادم أولًا؛ المكتبة متاحة للتصفح دون تنزيل.'),
             if (data?['error'] != null)
               Text('فشلت العملية · ${data!["error"]}'),
             if (data?['action'] != null)
-              Text('قيد التنفيذ · ${data!["action"]}'),
+              Text(data!['action'] == 'install_start'
+                  ? 'جارٍ التثبيت والتحقق والتشغيل'
+                  : 'قيد التنفيذ · ${data!["action"]}'),
             TextField(
                 key: const ValueKey('search'),
                 controller: controller,

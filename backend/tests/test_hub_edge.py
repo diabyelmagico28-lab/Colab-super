@@ -68,3 +68,84 @@ class HubEdge(IsolatedAsyncioTestCase):
                     dict(epoch=pool.epoch, id="demo", action="start", devices=selection), None
                 )
         self.assertEqual(manager.status([0])["models"][0]["devices"], [0])
+
+    async def test_install_start_downloads_then_loads_and_stops_on_download_failure(self):
+        import asyncio
+        from backend.chat_jobs import ChatJobs
+        pool = Pool("lab")
+        pool.update(parse_cards("0, GPU-a, T4, 16000, 12000"))
+        engine = Engine(pool, self.store)
+        jobs = ChatJobs(pool, {"llama": engine.provider}, {"llama": asyncio.Lock()}, False)
+        self.addAsyncCleanup(jobs.close)
+        manager = Manager(engine, jobs)
+        self.addAsyncCleanup(manager.close)
+        order = []
+        async def download(*_):
+            order.append("download")
+        async def load(*_):
+            order.append("load")
+        engine.store.download = AsyncMock(side_effect=download)
+        engine.load = AsyncMock(side_effect=load)
+        payload = dict(epoch=pool.epoch, id="demo", action="install_start", devices=[0])
+        await manager.request(payload, None)
+        task = manager.task
+        await task
+        await asyncio.sleep(0)
+        self.assertEqual(order, ["download", "load"])
+        self.assertIsNone(manager.error)
+        self.assertIsNone(manager.task)
+        engine.store.download = AsyncMock(side_effect=ValueError("checksum_mismatch"))
+        engine.load.reset_mock()
+        await manager.request(payload, None)
+        await manager.task
+        await asyncio.sleep(0)
+        self.assertEqual(manager.error, "checksum_mismatch")
+        engine.load.assert_not_awaited()
+
+    async def test_install_start_never_replaces_active_model_or_uses_unselected_gpu(self):
+        import asyncio
+        from aiohttp import web
+        from backend.chat_jobs import ChatJobs
+        pool = Pool("lab")
+        pool.update(parse_cards("0, GPU-a, T4, 16000, 12000"))
+        engine = Engine(pool, self.store)
+        jobs = ChatJobs(pool, {"llama": engine.provider}, {"llama": asyncio.Lock()}, False)
+        self.addAsyncCleanup(jobs.close)
+        manager = Manager(engine, jobs)
+        self.addAsyncCleanup(manager.close)
+        engine.store.download = AsyncMock()
+        engine.load = AsyncMock()
+        payload = dict(epoch=pool.epoch, id="demo", action="install_start", devices=[0])
+        with self.assertRaises(web.HTTPConflict):
+            await manager.request(dict(payload, devices=[]), None)
+        engine.provider.model, engine.provider.verified = "other", True
+        with self.assertRaises(web.HTTPConflict):
+            await manager.request(payload, None)
+        engine.store.download.assert_not_awaited()
+        engine.load.assert_not_awaited()
+
+
+    async def test_one_click_cancel_during_download_does_not_load(self):
+        import asyncio
+        from backend.chat_jobs import ChatJobs
+        pool = Pool("lab")
+        pool.update(parse_cards("0, GPU-a, T4, 16000, 12000"))
+        engine = Engine(pool, self.store)
+        jobs = ChatJobs(pool, {"llama": engine.provider}, {"llama": asyncio.Lock()}, False)
+        self.addAsyncCleanup(jobs.close)
+        manager = Manager(engine, jobs)
+        self.addAsyncCleanup(manager.close)
+        started = asyncio.Event()
+        async def download(*_):
+            started.set()
+            await asyncio.Event().wait()
+        engine.store.download = AsyncMock(side_effect=download)
+        engine.load = AsyncMock()
+        payload = dict(epoch=pool.epoch, id="demo", action="install_start", devices=[0])
+        await manager.request(payload, None)
+        await asyncio.wait_for(started.wait(), 2)
+        await manager.request(dict(payload, action="cancel"), None)
+        await asyncio.sleep(0)
+        engine.load.assert_not_awaited()
+        self.assertEqual(manager.error,"operation_cancelled")
+        self.assertIsNone(manager.task)

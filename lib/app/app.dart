@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:crypto/crypto.dart';
 import '../core/runtime/notebook_pairing.dart';
 import '../features/sessions/presentation/notebook_pair_dialog.dart';
+import '../features/sessions/presentation/model_manager.dart';
 import '../features/browser/presentation/browser_tabs.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -114,11 +115,22 @@ class _ColabSuperAppState extends State<ColabSuperApp>
         }
       }
       if (!mounted || !c.mounted) return;
-      await showDialog<bool>(
+      final paired = await showDialog<bool>(
         context: c,
         barrierDismissible: false,
         builder: (_) => NotebookPairDialog(_coordinator.sessions, grant),
       );
+      if (paired == true &&
+          mounted &&
+          c.mounted &&
+          _coordinator.sessions.hosts.contains(grant.host)) {
+        // Like the earlier workflow, take the user directly to the actual
+        // connected host's model manager, not an optimistic offline catalog.
+        await showDialog<void>(
+          context: c,
+          builder: (_) => ModelManager(_coordinator.sessions, grant.host),
+        );
+      }
     } finally {
       _presentingPairing = false;
     }

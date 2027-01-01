@@ -1,8 +1,11 @@
+import 'dart:io';
 import '../../../core/runtime/session_transport.dart';
 import '../../../core/runtime/browser_session.dart';
 import '../../../core/runtime/notebook_pairing.dart';
 import 'model_manager.dart';
+import 'notebook_pair_dialog.dart';
 import 'kaggle_jobs_panel.dart';
+import 'official_jupyter_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -217,12 +220,84 @@ class _ConnectState extends State<_ConnectDialog> {
   bool preparing = false;
   bool get busy => waiting || preparing;
   String? error, openingTime;
+  String selectedSource = 'colab';
+
+  static const kaggleImport =
+      'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/7f4396a6d948f7a9c3bb5c50816e18d7ee511a80/notebooks/KaggleSuper_Launcher.ipynb';
+
+  void selectSource(String value) {
+    if (busy || value == selectedSource) return;
+    FocusScope.of(context).unfocus();
+    address.clear();
+    token.clear();
+    setState(() {
+      selectedSource = value;
+      remember = false;
+      error = openingTime = null;
+    });
+  }
+
+  Future<void> copyImportLink() async {
+    if (busy) return;
+    setState(() {
+      preparing = true;
+      error = openingTime = null;
+    });
+    try {
+      await Clipboard.setData(const ClipboardData(text: kaggleImport));
+      if (mounted)
+        openingTime =
+            'تم نسخ رابط الدفتر العام. افتح Kaggle ثم Import Notebook ← Link.';
+    } catch (_) {
+      if (mounted) error = 'تعذر النسخ. استخدم تحميل دفتر Kaggle.';
+    } finally {
+      if (mounted) setState(() => preparing = false);
+    }
+  }
 
   @override
   void dispose() {
     address.dispose();
     token.dispose();
     super.dispose();
+  }
+
+  Future<void> acceptTemporaryLink(String raw) async {
+    final grant = NotebookGrant.parseLink(raw);
+    if (!mounted) return;
+    final paired = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => NotebookPairDialog(widget.sessions, grant),
+    );
+    if (paired == true &&
+        mounted &&
+        widget.sessions.hosts.contains(grant.host)) {
+      await showDialog<void>(
+        context: context,
+        builder: (_) => ModelManager(widget.sessions, grant.host),
+      );
+      if (mounted) Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> scanPairing() async {
+    if (busy || !Platform.isIOS) return;
+    setState(() {
+      preparing = true;
+      error = null;
+    });
+    try {
+      final raw =
+          await BrowserBridge.control.invokeMethod<String>('scanPairingQR');
+      if (raw != null && mounted) await acceptTemporaryLink(raw);
+    } catch (_) {
+      if (mounted)
+        error =
+            'تعذر مسح QR أو انتهت صلاحيته. استخدم زر الدفتر أو لصق الرابط المؤقت.';
+    } finally {
+      if (mounted) setState(() => preparing = false);
+    }
   }
 
   Future<void> importPairing() async {
@@ -233,6 +308,11 @@ class _ConnectState extends State<_ConnectDialog> {
     });
     try {
       final data = await Clipboard.getData(Clipboard.kTextPlain);
+      final raw = data?.text?.trim() ?? '';
+      if (raw.toLowerCase().startsWith('colabsuper:')) {
+        await acceptTemporaryLink(raw);
+        return;
+      }
       final pairing = NotebookPairing.parse(data?.text);
       if (!mounted) return;
       // Display the destination for explicit user review. Never connect or
@@ -313,52 +393,123 @@ class _ConnectState extends State<_ConnectDialog> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
-                'الربط المباشر يحتاج سيرفرًا خاصًا أو بيئة تسمح ببوابة HTTPS. تشغيل GPU داخل الدفتر وحده لا يعني اتصال الهاتف.',
-              ),
-              FilledButton.icon(
-                icon: const Icon(Icons.play_circle_outline),
-                label: const Text('استخدام الدفاتر المجانية بدون نفق'),
-                onPressed: busy ? null : () => showDialog<void>(
-                  context: context,
-                  builder: (_) => const AlertDialog(
-                    scrollable: true,
-                    content: OfficialNotebookPanel(),
-                  ),
-                ),
-              ),
-              const Text('للسيرفر المسموح بالربط المباشر فقط:'),
+              const Text('اختار مصدر كارت الشاشة',
+                  style: TextStyle(fontWeight: FontWeight.bold)),
               Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 6,
                 children: [
-                  TextButton.icon(
-                    icon: const Icon(Icons.open_in_new),
-                    onPressed:
-                        busy ? null : () => openNotebook('colab-notebook'),
-                    label: const Text('فتح دفتر Colab'),
-                  ),
-                  TextButton.icon(
-                    icon: const Icon(Icons.download_outlined),
-                    onPressed:
-                        busy ? null : () => openNotebook('kaggle-notebook'),
-                    label: const Text('تحميل دفتر Kaggle'),
-                  ),
-                  TextButton(
-                    onPressed: busy ? null : () => openNotebook('kaggle'),
-                    child: const Text('فتح Kaggle'),
-                  ),
+                  for (final option in const {
+                    'colab': (Icons.cloud_outlined, 'Colab'),
+                    'kaggle': (Icons.storage, 'Kaggle'),
+                    'owned': (Icons.memory, 'GPU سحابة'),
+                    'local': (Icons.computer, 'محلي'),
+                  }.entries)
+                    ChoiceChip(
+                      avatar: Icon(option.value.$1, size: 17),
+                      label: Text(option.value.$2),
+                      selected: selectedSource == option.key,
+                      onSelected: busy ? null : (_) => selectSource(option.key),
+                    ),
                 ],
               ),
-              const Text(
-                'بعد التشغيل المحلي، شغّل خلية الربط الاختيارية إذا كنت تملك بوابة HTTPS مسموحًا بها. زر اتصل بالتطبيق يظهر بعد التحقق فقط. لا ينشئ الدفتر نفقًا تلقائيًا.',
-              ),
+              const SizedBox(height: 8),
+              Text(switch (selectedSource) {
+                'colab' =>
+                  'افتح الدفتر بحسابك وشغّل الخلية. إذا لم تتوفر صلاحية الربط، استخدم الشات داخل الدفتر.',
+                'kaggle' =>
+                  'انسخ رابط الدفتر العام، ثم افتح Kaggle واختر Import Notebook ← Link. اختر حسابك وCPU فقط للاختبار.',
+                'owned' =>
+                  'شغّل الدفتر على سيرفرك، ثم اضغط زر الربط في النتيجة وأكّد العنوان لفتح النماذج.',
+                _ =>
+                  'امسح QR أو الصق رمز الربط من سيرفرك. يمكنك إدخال عنوان HTTPS والرمز يدويًا.',
+              }),
+              if (selectedSource != 'local')
+                FilledButton.icon(
+                  icon: const Icon(Icons.open_in_new),
+                  onPressed: busy
+                      ? null
+                      : () => openNotebook(switch (selectedSource) {
+                            'kaggle' => 'kaggle',
+                            'owned' => 'owned-notebook',
+                            _ => 'colab-notebook',
+                          }),
+                  label: Text(switch (selectedSource) {
+                    'kaggle' => 'فتح Kaggle',
+                    'owned' => 'تحميل دفتر الربط التلقائي للسيرفر المملوك',
+                    _ => 'فتح دفتر Colab',
+                  }),
+                ),
+              if (selectedSource == 'kaggle') ...[
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.copy),
+                  label: const Text('نسخ رابط الدفتر العام'),
+                  onPressed: busy ? null : copyImportLink,
+                ),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.science_outlined),
+                  label: const Text('اختبار اتصال Kaggle عبر CPU'),
+                  onPressed: busy
+                      ? null
+                      : () => showDialog<void>(
+                            context: context,
+                            builder: (_) => const OfficialJupyterDialog(),
+                          ),
+                ),
+              ],
+              if (openingTime != null) Text(openingTime!),
+              if (Platform.isIOS)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.qr_code_scanner),
+                  onPressed: busy ? null : scanPairing,
+                  label: const Text('مسح QR للربط المؤقت'),
+                ),
               OutlinedButton.icon(
                 icon: const Icon(Icons.content_paste),
                 onPressed: busy ? null : importPairing,
                 label: const Text('لصق رمز الربط'),
               ),
               const Text(
-                'زر الدفتر يفتح تأكيد الربط الآمن. لا تضع عنوان Colab أو Kaggle العادي في خانة السيرفر.',
-              ),
+                  'راجع عنوان السيرفر قبل الاتصال. رابط Jupyter الخاص يُستخدم في اختبار Kaggle فقط.'),
+              if (selectedSource != 'local') ...[
+                const Divider(),
+                Wrap(children: [
+                  if (selectedSource != 'owned')
+                    TextButton(
+                        onPressed:
+                            busy ? null : () => openNotebook('owned-notebook'),
+                        child: const Text(
+                            'تحميل دفتر الربط التلقائي للسيرفر المملوك')),
+                  if (selectedSource != 'colab')
+                    TextButton(
+                        onPressed:
+                            busy ? null : () => openNotebook('colab-notebook'),
+                        child: const Text('فتح دفتر Colab')),
+                  TextButton(
+                      onPressed:
+                          busy ? null : () => openNotebook('kaggle-notebook'),
+                      child: const Text('تحميل دفتر Kaggle')),
+                  if (selectedSource != 'kaggle')
+                    TextButton(
+                        onPressed: busy ? null : () => openNotebook('kaggle'),
+                        child: const Text('فتح Kaggle')),
+                ]),
+                FilledButton.icon(
+                  icon: const Icon(Icons.play_circle_outline),
+                  label: const Text('استخدام الدفاتر المجانية بدون نفق'),
+                  onPressed: busy
+                      ? null
+                      : () => showDialog<void>(
+                            context: context,
+                            builder: (_) => const AlertDialog(
+                              scrollable: true,
+                              content: OfficialNotebookPanel(),
+                            ),
+                          ),
+                ),
+              ],
+              const Divider(),
+              const Text('ربط يدوي'),
               CheckboxListTile(
                 title: const Text('حفظ الاتصال في Keychain واستعادته تلقائيًا'),
                 value: remember,
@@ -378,6 +529,7 @@ class _ConnectState extends State<_ConnectDialog> {
               ),
               TextField(
                 controller: token,
+                enableIMEPersonalizedLearning: false,
                 contextMenuBuilder: arabicMenu,
                 enabled: !busy,
                 obscureText: true,
@@ -386,7 +538,6 @@ class _ConnectState extends State<_ConnectDialog> {
                 textDirection: TextDirection.ltr,
                 decoration: const InputDecoration(labelText: 'رمز الاتصال'),
               ),
-              if (openingTime != null) Text(openingTime!),
               if (error != null)
                 Text(
                   error!,

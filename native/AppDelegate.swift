@@ -1,6 +1,8 @@
 import Flutter
 import UIKit
 import UserNotifications
+import AVFoundation
+import VisionKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -128,6 +130,67 @@ private func safePage(_ url: URL) -> Bool {
   return domain != "accounts.google.com" && !domain.hasSuffix(".accounts.google.com")
 }
 
+@available(iOS 16.0, *)
+private final class PairQRScannerController: UIViewController, DataScannerViewControllerDelegate {
+  private let scanner = DataScannerViewController(
+    recognizedDataTypes: [.barcode(symbologies: [.qr])], qualityLevel: .balanced,
+    recognizesMultipleItems: false, isHighFrameRateTrackingEnabled: false,
+    isPinchToZoomEnabled: true, isGuidanceEnabled: true, isHighlightingEnabled: true)
+  private var completion: FlutterResult?
+  init(completion: @escaping FlutterResult) {
+    self.completion = completion
+    super.init(nibName: nil, bundle: nil)
+  }
+  required init?(coder: NSCoder) { return nil }
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    title = "مسح رمز الربط المؤقت"
+    navigationItem.leftBarButtonItem = UIBarButtonItem(
+      title: "إلغاء", style: .plain, target: self, action: #selector(cancelScan))
+    addChild(scanner)
+    scanner.view.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(scanner.view)
+    NSLayoutConstraint.activate([
+      scanner.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      scanner.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      scanner.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      scanner.view.trailingAnchor.constraint(equalTo: view.trailingAnchor)])
+    scanner.didMove(toParent: self)
+    scanner.delegate = self
+  }
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    do { try scanner.startScanning() } catch { finish(browserError("camera_unavailable")) }
+  }
+  override func viewWillDisappear(_ animated: Bool) {
+    scanner.stopScanning()
+    super.viewWillDisappear(animated)
+  }
+  @objc private func cancelScan() { finish(nil) }
+  private func finish(_ value: Any?) {
+    guard let reply = completion else { return }
+    completion = nil
+    scanner.stopScanning()
+    dismiss(animated: true) { reply(value) }
+  }
+  func dataScanner(_ dataScanner: DataScannerViewController,
+                   didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {
+    for item in addedItems {
+      if case .barcode(let barcode) = item, let raw = barcode.payloadStringValue,
+         raw.utf8.count <= 4096, raw.hasPrefix("colabsuper://pair#") {
+        // Never navigate or persist scanned data here. Flutter validates the
+        // grant and asks the user before redemption.
+        finish(raw)
+        return
+      }
+    }
+  }
+  func dataScanner(_ dataScanner: DataScannerViewController,
+                   becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) {
+    finish(browserError("camera_unavailable"))
+  }
+}
+
 private final class ProfileBrowserFactory: NSObject, FlutterPlatformViewFactory {
   private let messenger: FlutterBinaryMessenger
   private var clearing = Set<UUID>()
@@ -149,10 +212,42 @@ private final class ProfileBrowserFactory: NSObject, FlutterPlatformViewFactory 
         safari.dismiss(animated: true) { reply(true) }
         return
       }
+      if call.method == "scanPairingQR" {
+        guard #available(iOS 16.0, *), DataScannerViewController.isSupported else {
+          reply(browserError("scanner_unavailable")); return
+        }
+        func presentScanner() {
+          guard #available(iOS 16.0, *), DataScannerViewController.isAvailable else {
+            reply(browserError("camera_unavailable")); return
+          }
+          let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }
+            .flatMap { $0.windows }.filter { $0.isKeyWindow }
+          guard windows.count == 1, let root = windows.first?.rootViewController,
+                root.presentedViewController == nil, root.viewIfLoaded?.window != nil else {
+            reply(browserError("busy")); return
+          }
+          let nav = UINavigationController(rootViewController: PairQRScannerController(completion: reply))
+          nav.modalPresentationStyle = .fullScreen
+          root.present(nav, animated: true)
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: presentScanner()
+        case .notDetermined:
+          AVCaptureDevice.requestAccess(for: .video) { allowed in
+            DispatchQueue.main.async {
+              if allowed { presentScanner() } else { reply(browserError("camera_unavailable")) }
+            }
+          }
+        default: reply(browserError("camera_unavailable"))
+        }
+        return
+      }
       if call.method == "safari" {
         let sites = ["colab": "https://colab.research.google.com/",
-                     "colab-notebook": "https://colab.research.google.com/github/diabyelmagico28-lab/Colab-super/blob/7848746298e8555f468e27aec0cc3c645af8e5d0/notebooks/ColabSuper_Launcher.ipynb",
-                     "kaggle-notebook": "https://github.com/diabyelmagico28-lab/Colab-super/blob/7848746298e8555f468e27aec0cc3c645af8e5d0/notebooks/KaggleSuper_Launcher.ipynb",
+                     "colab-notebook": "https://colab.research.google.com/github/diabyelmagico28-lab/Colab-super/blob/7f4396a6d948f7a9c3bb5c50816e18d7ee511a80/notebooks/ColabSuper_Launcher.ipynb",
+                     "kaggle-notebook": "https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/7f4396a6d948f7a9c3bb5c50816e18d7ee511a80/notebooks/KaggleSuper_Launcher.ipynb",
+                     "owned-notebook": "https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/7f4396a6d948f7a9c3bb5c50816e18d7ee511a80/notebooks/SelfHosted_QuickConnect.ipynb",
                      "kaggle": "https://www.kaggle.com/code",
                      "kaggle-api-settings": "https://www.kaggle.com/settings/api",
                      "chat": "https://www.google.com/"]
@@ -168,7 +263,7 @@ private final class ProfileBrowserFactory: NSObject, FlutterPlatformViewFactory 
           return
         }
         let safari = SFSafariViewController(url: url)
-        if key == "colab-notebook" || key == "kaggle-notebook" || key == "kaggle" {
+        if key == "colab-notebook" || key == "kaggle-notebook" || key == "owned-notebook" || key == "kaggle" {
           self.notebookSafari = safari
         }
         root.present(safari, animated: true) { reply(true) }

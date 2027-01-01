@@ -88,13 +88,13 @@ void main() {
   );
 
   test('native notebook shortcuts use the identical immutable revision', () {
-    const revision = '7848746298e8555f468e27aec0cc3c645af8e5d0';
-    final colab =
-        'https://colab.research.google.com/github/'
+    const revision = '7f4396a6d948f7a9c3bb5c50816e18d7ee511a80';
+    final colab = 'https://colab.research.google.com/github/'
         'diabyelmagico28-lab/Colab-super/blob/$revision/notebooks/ColabSuper_Launcher.ipynb';
-    final kaggle =
-        'https://github.com/'
-        'diabyelmagico28-lab/Colab-super/blob/$revision/notebooks/KaggleSuper_Launcher.ipynb';
+    final kaggle = 'https://raw.githubusercontent.com/'
+        'diabyelmagico28-lab/Colab-super/$revision/notebooks/KaggleSuper_Launcher.ipynb';
+    final owned = 'https://raw.githubusercontent.com/'
+        'diabyelmagico28-lab/Colab-super/$revision/notebooks/SelfHosted_QuickConnect.ipynb';
     for (final path in [
       'native/AppDelegate.swift',
       'android/app/src/main/kotlin/com/colabsuper/colab_super/MainActivity.kt',
@@ -102,6 +102,7 @@ void main() {
       final source = File(path).readAsStringSync();
       expect(source, contains(colab));
       expect(source, contains(kaggle));
+      expect(source, contains(owned));
     }
   });
 
@@ -125,6 +126,48 @@ void main() {
   tearDown(() {
     messenger.setMockMethodCallHandler(SystemChannels.platform, null);
     messenger.setMockMethodCallHandler(BrowserBridge.control, null);
+  });
+
+  testWidgets('source switch clears pairing and uses public import only',
+      (t) async {
+    t.view.physicalSize = const Size(390, 844);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final sessions = _Sessions();
+    addTearDown(sessions.dispose);
+    final writes = <String>[];
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return {'text': payload()};
+      if (call.method == 'Clipboard.setData')
+        writes.add(call.arguments['text'] as String);
+      return null;
+    });
+    await open(t, sessions);
+    Future<void> tap(String label) async {
+      final f = find.text(label);
+      await t.ensureVisible(f);
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    await tap('لصق رمز الربط');
+    expect(t.widget<TextField>(find.byType(TextField).last).controller!.text,
+        fixtureSecret);
+    await tap('Kaggle');
+    for (final field in t.widgetList<TextField>(find.byType(TextField))) {
+      expect(field.controller!.text, isEmpty);
+    }
+    await tap('نسخ رابط الدفتر العام');
+    expect(writes, [
+      'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/7f4396a6d948f7a9c3bb5c50816e18d7ee511a80/notebooks/KaggleSuper_Launcher.ipynb'
+    ]);
+    await tap('اختبار اتصال Kaggle عبر CPU');
+    expect(find.textContaining('Accelerator = None'), findsOneWidget);
+    await tap('إغلاق');
+    await tap('محلي');
+    expect(find.text('اختبار اتصال Kaggle عبر CPU'), findsNothing);
+    expect(find.text('فتح دفتر Colab'), findsNothing);
+    expect(sessions.calls, isEmpty);
   });
 
   testWidgets(
@@ -196,6 +239,7 @@ void main() {
       });
       await open(t, sessions);
       for (final label in [
+        'تحميل دفتر الربط التلقائي للسيرفر المملوك',
         'فتح دفتر Colab',
         'تحميل دفتر Kaggle',
         'فتح Kaggle',
@@ -204,8 +248,10 @@ void main() {
         await t.tap(find.text(label));
         await t.pumpAndSettle();
       }
-      expect(calls.map((c) => c.method), ['safari', 'safari', 'safari']);
+      expect(
+          calls.map((c) => c.method), ['safari', 'safari', 'safari', 'safari']);
       expect(calls.map((c) => c.arguments), [
+        'owned-notebook',
         'colab-notebook',
         'kaggle-notebook',
         'kaggle',

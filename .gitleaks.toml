@@ -43,3 +43,11 @@ targetRules = ["generic-api-key"]
 paths = ['^notebooks/(Colab|Kaggle)Super_(Launcher|Offline)\.ipynb$', '^notebooks/SelfHosted_QuickConnect\.ipynb$']
 regexTarget = "secret"
 regexes = ['''^444d42cf8f572552bc36e6fc686e318fdbda8d45063b74fb3fdc834b25c0c112$''']
+
+[[allowlists]]
+description = "Exact verified legacy connection hub_api.py source digest in generated manifests"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['^notebooks/(Colab|Kaggle)Super_(Launcher|Offline)\.ipynb$', '^notebooks/SelfHosted_QuickConnect\.ipynb$']
+regexTarget = "secret"
+regexes = ['^6e93da5c961c8bcc4ca9e9484a4d6b1b3470daa207432bd2475e37c39dadb434$']

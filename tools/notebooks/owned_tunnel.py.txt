@@ -20,15 +20,49 @@ def owned_runtime_allowed():
         and not Path('/kaggle/input').exists())
 
 def owned_binary():
-    # An operator installs the official pinned binary once; never auto-download
-    # or execute arbitrary binaries in a notebook on a managed provider.
-    require(owned_runtime_allowed(),'يجب استخدام سيرفر تملكه ويسمح بالنفق')
+    import platform
+    import urllib.request
+    from urllib.parse import urlsplit
+    require(owned_runtime_allowed() and os.getenv('COLAB_PAIRING_PRIVATE')=='1',
+        'يجب استخدام سيرفر تملكه ويسمح بالنفق في جلسة خاصة')
+    require(platform.system()=='Linux' and platform.machine() in ('x86_64','amd64'),
+        'النفق المختبر مخصص لـ Linux amd64 فقط')
+    digest='758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2'
+    size=40733367
+    def verified(path):
+        return path.is_file() and path.stat().st_size==size and hashlib.sha256(path.read_bytes()).hexdigest()==digest
     candidate=os.getenv('COLAB_CLOUDFLARED_BIN','').strip()
-    require(bool(candidate),'ثبت cloudflared الرسمي على السيرفر المملوك أولًا')
-    path=Path(candidate)
-    require(path.is_absolute() and path.is_file() and os.access(path,os.X_OK),'مسار cloudflared غير صالح')
-    require(hashlib.sha256(path.read_bytes()).hexdigest()=='758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2',
-        'بصمة cloudflared غير مطابقة لإصدار Linux amd64 المختبر')
+    if candidate:
+        path=Path(candidate)
+        require(path.is_absolute() and verified(path) and os.access(path,os.X_OK),
+            'مسار أو بصمة cloudflared غير صالح')
+        return str(path.resolve())
+    path=root/'cloudflared-2026.12.2-linux-amd64'
+    if not verified(path):
+        class ReleaseRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self,req,fp,code,msg,headers,newurl):
+                url=urlsplit(newurl)
+                require(url.scheme=='https' and url.hostname in ('github.com','release-assets.githubusercontent.com')
+                    and not url.username and not url.password and url.port in (None,443),
+                    'عنوان تنزيل cloudflared غير مسموح')
+                return super().redirect_request(req,fp,code,msg,headers,newurl)
+        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),ReleaseRedirect())
+        url='https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64'
+        with opener.open(url,timeout=30) as response:
+            data=response.read(size+1)
+        require(len(data)==size and hashlib.sha256(data).hexdigest()==digest,
+            'بصمة cloudflared غير مطابقة للإصدار المثبت')
+        with tempfile.NamedTemporaryFile(dir=root,delete=False) as temp:
+            temp_path=Path(temp.name)
+            try:
+                temp.write(data)
+                temp.flush()
+                temp_path.chmod(0o700)
+                temp_path.replace(path)
+            finally:
+                temp_path.unlink(missing_ok=True)
+    require(verified(path),'تعذر التحقق من cloudflared')
+    path.chmod(0o700)
     return str(path.resolve())
 
 async def wait_owned_gateway(origin):
@@ -59,7 +93,7 @@ async def start_owned_tunnel():
             raise
         return
     await stop_owned_tunnel()
-    executable=owned_binary()
+    executable=await asyncio.to_thread(owned_binary)
     # Isolate cloudflared from any unrelated account configuration and secrets.
     tunnel_home=Path(tempfile.mkdtemp(prefix='cs-tunnel-',dir=root))
     env={k:os.environ[k] for k in ('PATH','LANG') if k in os.environ}
@@ -87,6 +121,7 @@ async def start_owned_tunnel():
         await wait_owned_gateway(origin)
         if proc.returncode is not None:raise RuntimeError('النفق توقف قبل الربط')
         S['private_confirmed']=True
+        S['show_qr']=True
         await show_quick_pairing()
         pairing_status('هذا نفق تجريبي مؤقت على سيرفرك المملوك؛ لا تعتمد عليه للإنتاج. أغلقه بعد انتهاء العمل.')
     except BaseException:

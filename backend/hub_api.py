@@ -72,6 +72,13 @@ class Manager:
         try:
             if action == "download":
                 await engine.store.download(entry, client)
+            elif action == "install_start":
+                # A single approved job survives client UI closure. The store
+                # verifies the complete pinned file before the engine can load;
+                # Engine.load independently checks device allocation again.
+                await engine.store.download(entry, client)
+                async with self.jobs.locks["llama"]:
+                    await engine.load(entry, client, allowed)
             elif action == "delete":
                 engine.store.delete(entry)
             elif action == "start":
@@ -83,6 +90,9 @@ class Manager:
             elif action == "stop":
                 async with self.jobs.locks["llama"]:
                     await engine.stop()
+        except asyncio.CancelledError:
+            self.error = "operation_cancelled"
+            raise
         except (ValueError, OSError, RuntimeError, KeyError) as exc:
             code = str(exc)
             self.error = (
@@ -131,11 +141,11 @@ class Manager:
         if (
             not isinstance(name, str)
             or name not in store.entries
-            or action not in ("download", "start", "stop", "cancel", "delete", "benchmark")
+            or action not in ("download", "install_start", "start", "stop", "cancel", "delete", "benchmark")
         ):
             raise web.HTTPBadRequest()
         if action == "cancel":
-            if self.task and self.item == name and self.action in ("download", "start"):
+            if self.task and self.item == name and self.action in ("download", "install_start", "start"):
                 self.task.cancel()
                 await asyncio.gather(self.task, return_exceptions=True)
             return
@@ -145,12 +155,12 @@ class Manager:
         if action in ("benchmark", "stop"):
             if active != name:
                 raise web.HTTPConflict()
-        elif active == name or (active and action == "start"):
+        elif active == name or (active and action in ("start", "install_start")):
             raise web.HTTPConflict()
         allowed = self.selected(data)
         if action == "benchmark" and not self.engine.can_benchmark(allowed):
             raise web.HTTPConflict()
-        if action in ("start","download"):
+        if action in ("start","download","install_start"):
             try:
                 allocation(self.engine.pool, store.entries[name], allowed)
             except ValueError:
@@ -170,12 +180,12 @@ class Manager:
             engine
             and engine.lease
             and (
-                (not engine.provider.verified and self.action not in ("start","stop"))
+                (not engine.provider.verified and self.action not in ("start","install_start","stop"))
                 or engine.lease not in engine.pool.claims
                 or (engine.process and engine.process.returncode is not None)
             )
         ):
-            if self.action == "start" and self.task:
+            if self.action in ("start","install_start") and self.task:
                 self.task.cancel()
                 await asyncio.gather(self.task, return_exceptions=True)
             await engine.stop()

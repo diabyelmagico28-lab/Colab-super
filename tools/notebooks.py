@@ -58,7 +58,7 @@ for p in ["Colab", "Kaggle"]:
             add("stop()\nprint('تم إيقاف الخادم المحلي')",True)
             dest=out/(p+"Super_Offline.ipynb")
         else:
-            add(header+f"\n**دفتر تشغيل خفيف:** بعد اختيار الكارت اضغط Run على الخلية التالية مرة واحدة. تُحمّل حزمة المصدر المثبتة من GitHub وتتحقق من SHA256 قبل التشغيل. إذا تعذر التحميل استخدم النسخة المحمولة {p}Super_Offline.ipynb من مجلد notebooks نفسه.\n")
+            add(header+f"\n**دفتر تشغيل خفيف:** بعد اختيار الكارت فعّل prepare_models إذا أردت تجهيز محرك النماذج (حوالي 840 MB بدون أوزان) ثم اضغط Run مرة واحدة. للرندر فقط اتركه غير محدد. تُحمّل حزمة المصدر المثبتة من GitHub وتتحقق من SHA256 قبل التشغيل. إذا تعذر التحميل استخدم النسخة المحمولة {p}Super_Offline.ipynb من مجلد notebooks نفسه.\n")
             add(common+f"blob_sha={blob_sha!r}\nbundle_sha={bundle_sha!r}\nbundle_size={len(packed)}\n"+
                 (templates/"launcher.py.txt").read_text()+"\n"+(templates/"run.py.txt").read_text()+"\n"+(templates/"public.py.txt").read_text(),True)
             add("## الربط المباشر الاختياري (بيئة تسمح به فقط)\nشغّل هذه الخلية إذا كنت تملك بوابة HTTPS مسموحًا بها؛ أو لإعادة إصدار زر الاتصال المنتهي. لا تحفظ المخرجات.")
@@ -73,6 +73,8 @@ for p in ["Colab", "Kaggle"]:
             add("await setup_public(interactive=True)",True)
         add("## تجهيز محرك النماذج (اختياري)\nلا يلزم للرندر أو فتح الدفتر. أوقف الخادم بعد انتهاء المهام، ثم شغّل هذه الخلية وأكّد تنزيل محرك CUDA المثبت. لا تُنزّل أوزانًا. بعدها شغّل الخادم كالعادة.")
         add("await prepare_model_engine()",True)
+        add("## محادثة داخل الدفتر المجاني (بدون نفق)\nاختر معرف نموذج معتمد ونصًا، فعّل الموافقة وشغّل الخلية. التنزيل والتشغيل هنا في الدفتر فقط، لا يعني ربط تطبيق الهاتف.")
+        add((templates/"local_chat.py.txt").read_text()+"\nmodel_id = 'qwen2-5-coder-7b' #@param {type:\"string\"}\nprompt = '' #@param {type:\"string\"}\napprove_model_and_chat = False #@param {type:\"boolean\"}\nawait notebook_model_chat(model_id,prompt,approved=approve_model_and_chat)",True)
         doc=v.new_notebook(cells=cells,metadata={"kernelspec":dict(name="python3",display_name="Python 3",language="python")})
         nb.validate(doc)
         if "--check" not in sys.argv:
@@ -99,17 +101,23 @@ def add(txt,code=False):
     cell=(v.new_code_cell if code else v.new_markdown_cell)(txt)
     cell.id="owned-"+str(len(cells));cells.append(cell)
 add("""# Colab Super · سيرفر تملكه
-**ليس لـ Colab/Kaggle المجانيين.** هذا دفتر تطوير مؤقت لسيرفر Linux amd64 مستقل تملكه ويسمح مزوده بالربط الخارجي. مرة واحدة فقط: ثبت إصدار cloudflared 2026.12.2 الرسمي المطابق للبصمة، واضبط على السيرفر COLAB_CLOUDFLARED_BIN (مساره المطلق) وCOLAB_OWNED_TUNNEL_ALLOWED=1 وCOLAB_PAIRING_PRIVATE=1 في جلسة خاصة. لا تضع أي مفاتيح داخل الدفتر. شغّل الخلية التالية: تُشغّل الخادم ثم تنشئ عنوان HTTPS مؤقتًا تلقائيًا وتعرض زر الربط بعد المصادقة والتحقق. النفق العام المؤقت للتطوير فقط؛ لا ضمان للاستمرارية. لا تحفظ المخرجات أو تشارك الرابط. استخدم خلية الإيقاف عند الانتهاء.
+**ليس لـ Colab/Kaggle المجانيين.** هذا دفتر تطوير مؤقت لسيرفر Linux amd64 مستقل تملكه ويسمح مزوده بالربط الخارجي. فعّل موافقة السيرفر المملوك والجلسة الخاصة في الخلية التالية مرة واحدة. يتحقق الدفتر من إصدار cloudflared 2026.12.2 الرسمي ويجهزه تلقائيًا عند الحاجة. لا تضع أي مفاتيح داخل الدفتر. فعّل prepare_models داخل الخلية إن كنت تريد تجهيز محرك النماذج الموثق (~840 MB دون أوزان)، ثم شغّل الخلية التالية: تُشغّل الخادم ثم تنشئ عنوان HTTPS مؤقتًا تلقائيًا وتعرض زر الربط بعد المصادقة والتحقق. النفق العام المؤقت للتطوير فقط؛ لا ضمان للاستمرارية. لا تحفظ المخرجات أو تشارك الرابط. استخدم خلية الإيقاف عند الانتهاء.
 """)
 common=f"PLATFORM={p!r}\ncommit={commit!r}\nsource={source!r}\nhashes={hashes!r}\n"
 # Reuse the exact content-addressed bundle; no arbitrary dependency source.
 guard="""import os
 from pathlib import Path
-if (os.getenv('COLAB_OWNED_TUNNEL_ALLOWED')!='1'
-    or any(os.getenv(k) for k in ('COLAB_RELEASE_TAG','COLAB_BACKEND_VERSION','COLAB_GPU',
+owned_host_confirmed = False #@param {type:"boolean"}
+private_session = False #@param {type:"boolean"}
+if (any(os.getenv(k) for k in ('COLAB_RELEASE_TAG','COLAB_BACKEND_VERSION','COLAB_GPU',
         'KAGGLE_KERNEL_RUN_TYPE','KAGGLE_URL_BASE','KAGGLE_KERNEL_INTEGRATIONS'))
     or Path('/kaggle/input').exists()):
     raise RuntimeError('هذا الدفتر لسيرفر مملوك يسمح بالنفق فقط، وليس لبيئة Colab/Kaggle المستضافة')
+if owned_host_confirmed and private_session:
+    os.environ['COLAB_OWNED_TUNNEL_ALLOWED']='1'
+    os.environ['COLAB_PAIRING_PRIVATE']='1'
+if os.getenv('COLAB_OWNED_TUNNEL_ALLOWED')!='1' or os.getenv('COLAB_PAIRING_PRIVATE')!='1':
+    raise RuntimeError('أكّد ملكية السيرفر والسماح بالنفق وخصوصية الجلسة أولًا')
 """
 public=(templates/"public.py.txt").read_text()
 assert public.endswith("await setup_public()\n")

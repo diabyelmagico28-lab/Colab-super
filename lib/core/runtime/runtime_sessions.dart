@@ -81,7 +81,10 @@ class RuntimeSessions {
         'epoch': target.epoch,
         'action': action ?? 'inspect',
         'id': id,
-        if (action == null || action == 'start' || action == 'download')
+        if (action == null ||
+            action == 'start' ||
+            action == 'download' ||
+            action == 'install_start')
           'devices': modelDevices(host),
         if (action == 'benchmark') 'devices': modelDevices(host, loaded: true),
       },
@@ -96,14 +99,13 @@ class RuntimeSessions {
   final _noticeRevisions = <String, int>{};
 
   Map<String, RemoteNoticeStatus?> get remoteNotices => Map.unmodifiable({
-    for (final host in _servers.keys)
-      host:
-          _endpoints.values.any(
+        for (final host in _servers.keys)
+          host: _endpoints.values.any(
             (e) => e.snapshot.hostGroupId == host && !e.lost && !e.paused,
           )
-          ? _noticeStatuses[host]
-          : null,
-  });
+              ? _noticeStatuses[host]
+              : null,
+      });
 
   void _observeNotices(
     String host,
@@ -113,9 +115,8 @@ class RuntimeSessions {
     bool notify = true,
   }) {
     if (_disposed || _servers[host] != api) return;
-    final next = _noticeEpochs[host] == epoch
-        ? parseRemoteNoticeStatus(raw)
-        : null;
+    final next =
+        _noticeEpochs[host] == epoch ? parseRemoteNoticeStatus(raw) : null;
     final previous = _noticeStatuses[host];
     if (next == null) {
       if (_noticeStatuses.remove(host) != null && notify) changed();
@@ -123,8 +124,7 @@ class RuntimeSessions {
     }
     final revision = _noticeRevisions[host] ?? -1;
     if (next.revision < revision ||
-        (next.revision == revision && previous != null))
-      return;
+        (next.revision == revision && previous != null)) return;
     _noticeRevisions[host] = next.revision;
     _noticeStatuses[host] = next;
     if ((next.lastError != null && previous?.lastError != next.lastError) ||
@@ -168,8 +168,7 @@ class RuntimeSessions {
         devices.any(
           (i) => _endpoints['$host:gpu-$i']?.node.isIdleReady != true,
         ) ||
-        !_reserving.add(host))
-      throw StateError('Unavailable');
+        !_reserving.add(host)) throw StateError('Unavailable');
     final epoch = lookup(host)!.epoch;
     final key = _scope(host, api, epoch);
     final random = Random.secure();
@@ -249,20 +248,14 @@ class RuntimeSessions {
       return RuntimeConnection(
         id: id,
         label:
-            '${key == 'llama'
-                ? 'llama.cpp'
-                : key == 'gemini'
-                ? 'Gemini'
-                : key == 'ollama'
-                ? 'Ollama'
-                : 'OpenRouter'} · $model',
+            '${key == 'llama' ? 'llama.cpp' : key == 'gemini' ? 'Gemini' : key == 'ollama' ? 'Ollama' : 'OpenRouter'} · $model',
         provider: key == 'llama'
             ? RuntimeProvider.llama
             : key == 'ollama'
-            ? RuntimeProvider.ollama
-            : key == 'gemini'
-            ? RuntimeProvider.geminiApi
-            : RuntimeProvider.openRouterApi,
+                ? RuntimeProvider.ollama
+                : key == 'gemini'
+                    ? RuntimeProvider.geminiApi
+                    : RuntimeProvider.openRouterApi,
         endpointUrl: api.base.origin,
         hostGroupId: host,
         role: GpuNodeRole.cloudPlanner,
@@ -397,13 +390,14 @@ class RuntimeSessions {
     bool remember = false,
     String? expected,
     String? hardware,
-  }) => _connect(
-    address,
-    token,
-    remember: remember,
-    expected: expected,
-    hardware: hardware,
-  );
+  }) =>
+      _connect(
+        address,
+        token,
+        remember: remember,
+        expected: expected,
+        hardware: hardware,
+      );
 
   Future<void> connectPaired(
     String address,
@@ -411,13 +405,14 @@ class RuntimeSessions {
     required String host,
     required String epoch,
     bool remember = false,
-  }) => _connect(
-    address,
-    token,
-    remember: remember,
-    expected: host,
-    expectedEpoch: epoch,
-  );
+  }) =>
+      _connect(
+        address,
+        token,
+        remember: remember,
+        expected: host,
+        expectedEpoch: epoch,
+      );
 
   Future<void> _connect(
     String address,
@@ -439,9 +434,8 @@ class RuntimeSessions {
     final staged = <_Endpoint>[];
     String? joining;
     try {
-      final info = await api
-          .handshake(expected)
-          .timeout(config.heartbeatTimeout);
+      final info =
+          await api.handshake(expected).timeout(config.heartbeatTimeout);
       if (_disposed) return;
       final host = info['hostGroupId'] as String;
       final epoch = info['epoch'] as String;
@@ -539,8 +533,7 @@ class RuntimeSessions {
           uuid is! String ||
           uuid.isEmpty ||
           _uuids[id] == uuid ||
-          pending[key] == uuid)
-        continue;
+          pending[key] == uuid) continue;
       pending[key] = uuid;
       final previous = _endpoints[id];
       if (previous != null) previous.lost = true;
@@ -564,8 +557,7 @@ class RuntimeSessions {
         info['hostGroupId'] != host ||
         state['uuid'] != uuid ||
         state['status'] == 'offline' ||
-        _offers[host]?[key] != uuid)
-      throw StateError('stale');
+        _offers[host]?[key] != uuid) throw StateError('stale');
     final id = '$host:$key';
     final old = _endpoints[id];
     final prior = _uuids.remove(id);
@@ -597,8 +589,7 @@ class RuntimeSessions {
       (state, mode) {
         if (_disposed ||
             e.paused ||
-            _offers[e.snapshot.hostGroupId]?.containsKey(e.key) == true)
-          return;
+            _offers[e.snapshot.hostGroupId]?.containsKey(e.key) == true) return;
         final dirty = e.lost || state != null || mode != e.mode;
         if (state != null)
           e.snapshot = _decode(e.snapshot.hostGroupId, e.key, state, e.api);
