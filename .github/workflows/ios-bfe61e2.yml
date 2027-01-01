@@ -41,7 +41,7 @@ jobs:
           convert -version
       - name: Verify server, launchers and integration prerequisites
         run: |
-          python -m pip install -r backend/requirements.txt nbformat pillow
+          python -m pip install -r backend/requirements.txt nbformat pillow ipython==9.19.1
           python -m tools.check_secrets
           python -m tools.check_ci
           python -m tools.contract --check
