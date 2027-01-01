@@ -28,10 +28,19 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Prepare OCR prerequisites from signed Ubuntu archives
+        timeout-minutes: 5
+        run: |
+          if ! command -v tesseract || ! command -v convert; then
+            echo "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main universe" > "$RUNNER_TEMP/ocr.list"
+            opts=(-o Dir::Etc::sourcelist="$RUNNER_TEMP/ocr.list" -o Dir::Etc::sourceparts=- -o Acquire::Retries=1 -o Acquire::https::Timeout=20 -o Acquire::Languages=none)
+            sudo timeout 110 apt-get "${opts[@]}" update
+            sudo timeout 140 apt-get "${opts[@]}" install -y --no-install-recommends tesseract-ocr imagemagick fonts-dejavu-core
+          fi
+          tesseract --version
+          convert -version
       - name: Verify server, launchers and integration prerequisites
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends tesseract-ocr imagemagick fonts-dejavu-core
           python -m pip install -r backend/requirements.txt nbformat pillow
           python -m tools.check_secrets
           python -m tools.check_ci
