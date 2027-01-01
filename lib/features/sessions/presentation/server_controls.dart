@@ -2,6 +2,7 @@ import '../../../core/runtime/session_transport.dart';
 import '../../../core/runtime/browser_session.dart';
 import '../../../core/runtime/notebook_pairing.dart';
 import 'model_manager.dart';
+import 'kaggle_jobs_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -111,11 +112,28 @@ class ServerControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        OutlinedButton.icon(
-          icon: const Icon(Icons.add_link_rounded),
-          label: const Text('ربط سيرفر'),
-          onPressed: () => connectDialog(context, sessions),
-        ),
+        Row(children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.add_link_rounded),
+              label: const Text('ربط سيرفر'),
+              onPressed: () => connectDialog(context, sessions),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => const AlertDialog(
+                  scrollable: true,
+                  content: OfficialNotebookPanel(),
+                ),
+              ),
+              child: const Text('دفاتر مجانية'),
+            ),
+          ),
+        ]),
         if (sessions.warning != null) Text(sessions.warning!),
         for (final host in sessions.saved) ...[
           if (!sessions.hosts.contains(host))
