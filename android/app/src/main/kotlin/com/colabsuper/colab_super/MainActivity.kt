@@ -59,9 +59,9 @@ class MainActivity : FlutterActivity() {
                 "safari" -> {
                     val address = when (call.arguments as? String) {
                         "colab" -> "https://colab.research.google.com/"
-                        "colab-notebook" -> "https://colab.research.google.com/github/diabyelmagico28-lab/Colab-super/blob/d4eea26456439974edbf09b99c7f867f692fead2/notebooks/ColabSuper_Compact.ipynb"
-                        "kaggle-notebook" -> "https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/d4eea26456439974edbf09b99c7f867f692fead2/notebooks/KaggleSuper_Compact.ipynb"
-                        "owned-notebook" -> "https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/d4eea26456439974edbf09b99c7f867f692fead2/notebooks/SelfHosted_QuickConnect.ipynb"
+                        "colab-notebook" -> "https://colab.research.google.com/github/diabyelmagico28-lab/Colab-super/blob/e9c670a71bd17c2f72f63c9bbaed98897c71083f/notebooks/ColabSuper_Compact.ipynb"
+                        "kaggle-notebook" -> "https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/e9c670a71bd17c2f72f63c9bbaed98897c71083f/notebooks/KaggleSuper_Compact.ipynb"
+                        "owned-notebook" -> "https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/e9c670a71bd17c2f72f63c9bbaed98897c71083f/notebooks/SelfHosted_QuickConnect.ipynb"
                         "kaggle" -> "https://www.kaggle.com/code"
                         "kaggle-api-settings" -> "https://www.kaggle.com/settings/api"
                         "chat" -> "https://www.google.com/"

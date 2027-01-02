@@ -22,6 +22,7 @@ class NotebookLinks(unittest.TestCase):
             self.assertNotIn('KaggleSuper_Launcher.ipynb',source)
         dart=Path('lib/features/sessions/presentation/server_controls.dart').read_text()
         revisions.extend(re.findall(kaggle,dart))
-        self.assertEqual(len(revisions),7,'clipboard and native routes must both be covered')
+        revisions.extend(re.findall(kaggle.replace('KaggleSuper_Compact', 'KaggleSuper_CPU'),dart))
+        self.assertEqual(len(revisions),8,'clipboard and native routes must both be covered')
         self.assertEqual(len(set(revisions)),1)
         self.assertNotIn('KaggleSuper_Launcher.ipynb',dart)

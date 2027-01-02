@@ -223,7 +223,9 @@ class _ConnectState extends State<_ConnectDialog> {
   String selectedSource = 'colab';
 
   static const kaggleImport =
-      'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/d4eea26456439974edbf09b99c7f867f692fead2/notebooks/KaggleSuper_Compact.ipynb';
+      'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/e9c670a71bd17c2f72f63c9bbaed98897c71083f/notebooks/KaggleSuper_Compact.ipynb';
+  static const kaggleCpuImport =
+      'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/e9c670a71bd17c2f72f63c9bbaed98897c71083f/notebooks/KaggleSuper_CPU.ipynb';
 
   void selectSource(String value) {
     if (busy || value == selectedSource) return;
@@ -237,14 +239,14 @@ class _ConnectState extends State<_ConnectDialog> {
     });
   }
 
-  Future<void> copyImportLink() async {
+  Future<void> copyImportLink({bool cpu = false}) async {
     if (busy) return;
     setState(() {
       preparing = true;
       error = openingTime = null;
     });
     try {
-      await Clipboard.setData(const ClipboardData(text: kaggleImport));
+      await Clipboard.setData(ClipboardData(text: cpu ? kaggleCpuImport : kaggleImport));
       if (mounted)
         openingTime =
             'تم نسخ رابط الدفتر العام. افتح Kaggle ثم Import Notebook ← Link.';
@@ -418,7 +420,7 @@ class _ConnectState extends State<_ConnectDialog> {
                 'colab' =>
                   'افتح الدفتر بحسابك وشغّل الخلية. إذا لم تتوفر صلاحية الربط، استخدم الشات داخل الدفتر.',
                 'kaggle' =>
-                  'انسخ رابط الدفتر العام، ثم افتح Kaggle واختر Import Notebook ← Link. اختر حسابك وCPU فقط للاختبار.',
+                  'انسخ رابط دفتر GPU أو دفتر CPU للتجربة، ثم افتح Kaggle واختر Import Notebook ← Link.',
                 'owned' =>
                   'شغّل الدفتر على سيرفرك، ثم اضغط زر الربط في النتيجة وأكّد العنوان لفتح النماذج.',
                 _ =>
@@ -444,7 +446,12 @@ class _ConnectState extends State<_ConnectDialog> {
                 OutlinedButton.icon(
                   icon: const Icon(Icons.copy),
                   label: const Text('نسخ رابط الدفتر العام'),
-                  onPressed: busy ? null : copyImportLink,
+                  onPressed: busy ? null : () => copyImportLink(),
+                ),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.memory),
+                  label: const Text('نسخ رابط دفتر Kaggle CPU'),
+                  onPressed: busy ? null : () => copyImportLink(cpu: true),
                 ),
                 OutlinedButton.icon(
                   icon: const Icon(Icons.science_outlined),
