@@ -80,6 +80,10 @@ void main() {
     expect(resumed.homeMessages.last.text, 'البداية cold #2 history=0');
     expect(resumed.homeMessages, hasLength(2));
     resumed.sessions.disconnect('lab');
+    // Drain the resumed fixture before the older controller writes to the
+    // same directory again. This test intentionally uses multiple instances.
+    await resumed.retrySave();
+    expect(resumed.storageError.value, isNull);
     final before = saved;
     await expectLater(next.sessions.relink('lab', 'http://invalid.example'),
         throwsFormatException);
@@ -90,5 +94,9 @@ void main() {
     expect(saved, contains('localhost'));
     await next.sessions.forget('lab');
     expect(saved, isNull);
+    // forget() schedules an asynchronous file save. Do not remove the
+    // temporary directory while an atomic rename is still in flight.
+    await next.retrySave();
+    expect(next.storageError.value, isNull);
   });
 }
