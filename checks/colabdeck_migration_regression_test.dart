@@ -190,25 +190,90 @@ void main() {
       () async {
     final tmp = Directory.systemTemp.createTempSync('colab-redeem-retry-');
     addTearDown(() => tmp.deleteSync(recursive: true));
+    // A private test CA signs a distinct TLS server leaf. Apple trust
+    // evaluation requires serverAuth, SAN and CA/leaf constraints to agree.
+    final caConfig = File('${tmp.path}/ca.cnf')
+      ..writeAsStringSync(
+        '[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=v3\n'
+        '[dn]\nCN=Colab Super test CA\n[v3]\n'
+        'basicConstraints=critical,CA:TRUE,pathlen:0\n'
+        'keyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n',
+      );
+    final leafConfig = File('${tmp.path}/leaf.cnf')
+      ..writeAsStringSync(
+        '[req]\nprompt=no\ndistinguished_name=dn\n'
+        '[dn]\nCN=127.0.0.1\n[v3]\n'
+        'basicConstraints=critical,CA:FALSE\n'
+        'keyUsage=critical,digitalSignature,keyEncipherment\n'
+        'extendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n'
+        'subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n',
+      );
+    final ca = '${tmp.path}/ca.pem', caKey = '${tmp.path}/ca.key';
     final cert = '${tmp.path}/cert.pem', key = '${tmp.path}/key.pem';
-    final gen = await Process.run('openssl', [
+    final csr = '${tmp.path}/leaf.csr';
+    Future<void> openssl(List<String> args, String stage) async {
+      final result = await Process.run('openssl', args);
+      expect(result.exitCode, 0, reason: stage);
+    }
+
+    await openssl([
       'req',
       '-x509',
+      '-nodes',
       '-newkey',
       'rsa:2048',
+      '-sha256',
+      '-days',
+      '2',
+      '-config',
+      caConfig.path,
+      '-keyout',
+      caKey,
+      '-out',
+      ca,
+    ], 'temporary test CA generation');
+    await openssl([
+      'req',
       '-nodes',
+      '-newkey',
+      'rsa:2048',
+      '-sha256',
+      '-config',
+      leafConfig.path,
       '-keyout',
       key,
       '-out',
-      cert,
+      csr,
+    ], 'temporary server CSR generation');
+    await openssl([
+      'x509',
+      '-req',
+      '-sha256',
       '-days',
       '1',
-      '-subj',
-      '/CN=127.0.0.1',
-      '-addext',
-      'subjectAltName=IP:127.0.0.1',
-    ]);
-    expect(gen.exitCode, 0);
+      '-in',
+      csr,
+      '-CA',
+      ca,
+      '-CAkey',
+      caKey,
+      '-set_serial',
+      '1',
+      '-extfile',
+      leafConfig.path,
+      '-extensions',
+      'v3',
+      '-out',
+      cert,
+    ], 'temporary server TLS leaf signing');
+    await openssl([
+      'verify',
+      '-purpose',
+      'sslserver',
+      '-CAfile',
+      ca,
+      cert,
+    ], 'TLS test chain and server purpose validation');
 
     final ctx = SecurityContext()
       ..useCertificateChain(cert)
@@ -245,7 +310,7 @@ void main() {
     });
 
     final clientCtx = SecurityContext(withTrustedRoots: false)
-      ..setTrustedCertificates(cert);
+      ..setTrustedCertificates(ca);
     await HttpOverrides.runWithHttpOverrides(() async {
       final link = 'colabsuper://pair#${Uri(queryParameters: {
             'api': '$backendApi',
