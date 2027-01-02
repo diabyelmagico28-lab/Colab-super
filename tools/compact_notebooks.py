@@ -18,7 +18,7 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         raise RuntimeError('تغير رابط المصدر؛ أوقف التشغيل.')
-def _read_launcher():
+def _read_launcher(cell_index={index}):
     url = 'https://api.github.com/repos/{REPO}/git/blobs/{sha}'
     with build_opener(_NoRedirect()).open(Request(url, headers={{'Accept':'application/vnd.github+json'}}), timeout=30) as response:
         if response.geturl() != url: raise RuntimeError('رابط غير مطابق')
@@ -29,7 +29,7 @@ def _read_launcher():
     data = base64.b64decode(''.join(doc['content'].split()), validate=True)
     if len(data) != {len(data)} or hashlib.sha256(data).hexdigest() != '{digest}':
         raise RuntimeError('بصمة المصدر غير مطابقة')
-    return ''.join(json.loads(data)['cells'][{index}]['source'])
+    return ''.join(json.loads(data)['cells'][cell_index]['source'])
 '''
 
 
@@ -43,6 +43,8 @@ def markdown(text, identity):
 
 
 KAGGLE_START = '''# الضغط على Run هنا = تأكيد أن الدفتر خاص وتسمح بيئتك بالربط الخارجي.
+# فعّل الاختيار فقط إذا أردت تجهيز محرك النماذج على GPU (نحو 840 MB).
+prepare_models = False
 if os.getenv('KAGGLE_KERNEL_RUN_TYPE','').lower() != 'interactive':
     print('افتح جلسة تفاعلية خاصة أولًا؛ لا تشغيل في Batch.')
 elif not shutil.which('nvidia-smi'):
@@ -54,6 +56,9 @@ elif globals().get('cs_runtime',{}).get('public'):
 else:
     code = await asyncio.to_thread(_read_launcher)
     marker = "\\nif os.getenv('KAGGLE_KERNEL_RUN_TYPE','').lower()!='interactive':\\n"
+    model_marker = 'prepare_models = False #'+ '@param {type:"boolean"}'
+    if code.count(model_marker) != 1: raise RuntimeError('واجهة المحرك تغيرت')
+    code = code.replace(model_marker, 'prepare_models = '+repr(bool(prepare_models)), 1)
     definitions, sep, entry = code.rpartition(marker)
     if not sep or 'try:_lite_prompt()' not in entry: raise RuntimeError('واجهة المصدر تغيرت')
     exec(compile(definitions, '<Lite verified definitions>', 'exec'), globals())
@@ -91,6 +96,23 @@ else:
             old['pairing_view']=None
             old['pairing_render_id']=old.get('pairing_render_id',0)+1
     await eval(compile(code, '<Colab verified launcher>', 'exec', ast.PyCF_ALLOW_TOP_LEVEL_AWAIT), globals())
+'''
+
+COLAB_CHAT = '''#@title 💬 ٤ · محادثة داخل الدفتر (بدون نفق)
+import asyncio
+model_id = 'qwen2-5-coder-0-5b' #@param {type:"string"}
+prompt = '' #@param {type:"string"}
+approve_model_and_chat = False #@param {type:"boolean"}
+if not approve_model_and_chat:
+    print('اختر نموذجًا واكتب سؤالك وفعّل الموافقة؛ لا تنزيل تلقائي.')
+elif '_read_launcher' not in globals() or not globals().get('S',{}).get('epoch'):
+    print('شغّل الخلية الأولى مع تجهيز المحرك ثم أعد المحاولة.')
+else:
+    code = await asyncio.to_thread(_read_launcher, 11)
+    definitions, sep, _ = code.partition("\\nmodel_id = ")
+    if not sep: raise RuntimeError('واجهة المحادثة تغيرت')
+    exec(compile(definitions, '<Colab verified notebook chat>', 'exec'), globals())
+    await notebook_model_chat(model_id,prompt,approved=True)
 '''
 
 QR_INSTALL = '''def _ensure_qr():
@@ -133,12 +155,14 @@ def generate(check=False):
         ('Kaggle', lite, 0, KAGGLE_START, kaggle_stop,
          '# Colab Super · Kaggle (Compact)\nشغّل الخلية الأولى فقط في **دفتر خاص** وبيئة تسمح بالنفق، بعد اختيار GPU T4 x2 وتفعيل الإنترنت. تشغيل الخلية هو تأكيد الخصوصية والسماح. يظهر زر الاتصال وQR عند نجاح الفحص. لا تحفظ المخرجات.\n'),
         ('Colab', colab, 1, QR_INSTALL+COLAB_START, COLAB_STOP,
-         '# Colab Super · Colab (Compact)\nاختر T4 ثم شغّل الخلية الأولى. الوضع الافتراضي محلي داخل الدفتر، والربط الخارجي مغلق. خيار البوابة الخاصة فقط لبيئة تسمح بذلك وبوابة HTTPS موثوقة مُعدّة مسبقًا. لا يُنشأ نفق تلقائيًا. لا تحفظ المخرجات.\n'),
+         '# Colab Super · Colab (Compact)\nاختر T4 ثم شغّل الخلية الأولى. الوضع الافتراضي محلي داخل الدفتر، والربط الخارجي مغلق. للمحادثة فعّل prepare_models ثم شغّل الخلية الرابعة بعد نجاح الأولى. لا تشغّل خلية الإيقاف إلا عند الانتهاء. خيار البوابة الخاصة فقط لبيئة تسمح بذلك وبوابة HTTPS موثوقة مُعدّة مسبقًا. لا يُنشأ نفق تلقائيًا. لا تحفظ المخرجات.\n'),
     ]
     for platform,path,index,start,stop,intro in cases:
         prefix='# 🟢 ١ · تشغيل Colab Super '+platform+'\n'
         src=prefix+loader(path,index)+'\n'+start
-        doc=dict(cells=[markdown(intro,'compact-intro'),cell(src,'compact-start'),cell(RENEW,'compact-renew'),cell(stop,'compact-stop')],metadata={'kernelspec':{'name':'python3','display_name':'Python 3','language':'python'}},nbformat=4,nbformat_minor=5)
+        cells=[markdown(intro,'compact-intro'),cell(src,'compact-start'),cell(RENEW,'compact-renew'),cell(stop,'compact-stop')]
+        if platform == 'Colab': cells.append(cell(COLAB_CHAT,'compact-chat'))
+        doc=dict(cells=cells,metadata={'kernelspec':{'name':'python3','display_name':'Python 3','language':'python'}},nbformat=4,nbformat_minor=5)
         dest=ROOT/f'{platform}Super_Compact.ipynb'
         raw=(json.dumps(doc, ensure_ascii=False, indent=1)+'\n').encode()
         if check:

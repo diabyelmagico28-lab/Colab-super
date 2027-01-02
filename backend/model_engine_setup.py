@@ -155,7 +155,12 @@ def prepare(parent, *, mode="cuda", cached=None):
             raise ValueError("engine_binary_missing")
         binary = binaries[0]
         lib_dirs = sorted({str(p.parent) for d in dirs for p in d.rglob("*.so*") if p.is_file()})
-        library = ":".join(lib_dirs)
+        # Colab's NVIDIA driver (including NVML used by nvidia-smi) may live
+        # outside the default linker paths. Keep the host paths, ahead of the
+        # pinned CUDA bundle, without introducing empty/relative entries.
+        host_dirs = [p for p in os.environ.get("LD_LIBRARY_PATH", "").split(":")
+                     if p.startswith("/")] if mode == "cuda" else []
+        library = ":".join(dict.fromkeys(host_dirs + lib_dirs))
         env = {k: os.environ[k] for k in ("PATH", "HOME") if k in os.environ}
         env["LD_LIBRARY_PATH"] = library
         check = subprocess.run([str(binary), "--version"], env=env, capture_output=True,

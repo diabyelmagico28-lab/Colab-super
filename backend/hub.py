@@ -26,6 +26,7 @@ _HF_DOWNLOAD_HOSTS = {
     "cdn-lfs.hf.co",
     "cdn-lfs-eu-1.hf.co",
     "us.aws.cdn.hf.co", # Observed official Hugging Face signed asset redirect.
+    "us.gcp.cdn.hf.co", # Official GCP CDN, observed from Colab; exact host only.
 }
 
 

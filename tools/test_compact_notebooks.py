@@ -45,7 +45,7 @@ class CompactTests(IsolatedAsyncioTestCase):
         for platform in ('Kaggle','Colab'):
             doc=nbformat.read(f'notebooks/{platform}Super_Compact.ipynb',4);nbformat.validate(doc)
             cells=[c for c in doc.cells if c.cell_type=='code']
-            self.assertEqual(len(cells),3)
+            self.assertEqual(len(cells),4 if platform=='Colab' else 3)
             self.assertLess(len(cells[0].source.splitlines()),75)
             if platform=='Colab':
                 self.assertEqual([line.split('=')[0].strip() for line in cells[0].source.splitlines() if '#@param' in line], ['prepare_models','private_permitted_gateway'])
@@ -81,6 +81,19 @@ class CompactTests(IsolatedAsyncioTestCase):
         self.ns['_lite_boot'].assert_awaited_once()
         await self.run_cell('Kaggle',3);self.ns['stop'].assert_called_once();self.assertNotIn('COLAB_PAIRING_PRIVATE',self.env)
 
+    async def test_kaggle_engine_opt_in_reaches_verified_lite_boot(self):
+        self.env['KAGGLE_KERNEL_RUN_TYPE']='Interactive'
+        def definitions(code, ns):
+            builtins.exec(code,ns)
+            ns['_lite_qr']=MagicMock();ns['_lite_boot']=AsyncMock()
+        self.ns['exec']=definitions
+        source=self.source('Kaggle').replace('prepare_models = False\n','prepare_models = True\n',1)
+        with patch('urllib.request.build_opener',return_value=self.blob('ColabSuper_Lite.ipynb')):
+            await eval(compile(source,'kaggle-model-opt-in','exec',ast.PyCF_ALLOW_TOP_LEVEL_AWAIT),self.ns)
+        self.assertIn('prepare_models = True',self.ns['code'])
+        self.assertNotIn('prepare_models = False #@param',self.ns['code'])
+        self.ns['_lite_boot'].assert_awaited_once()
+
     async def test_colab_free_never_starts_tunnel_even_stale_env(self):
         self.env.update(COLAB_TUNNEL_MODE='quick',COLAB_AUTO_PAIR='1',COLAB_PUBLIC_HTTPS_ORIGIN='https://fixture.invalid',COLAB_PAIRING_PRIVATE='1')
         # Observe the actual launcher entry point without opening a real gateway.
@@ -96,6 +109,16 @@ class CompactTests(IsolatedAsyncioTestCase):
         self.assertIsNone(self.ns['cs_runtime']['public'])
         await self.run_cell('Colab',3)
         self.assertEqual(self.env['COLAB_TUNNEL_MODE'],'quick') # restore caller configuration only
+
+    async def test_colab_compact_chat_requires_approval_and_uses_verified_helper(self):
+        self.ns['_read_launcher']=MagicMock(return_value="async def notebook_model_chat(model_id,prompt,*,approved=False):\n    calls.append((model_id,prompt,approved))\n\nmodel_id = 'unused'\n")
+        self.ns['calls']=[]; self.ns['S']={'epoch':'fixture'}
+        await self.run_cell('Colab',4)
+        self.ns['_read_launcher'].assert_not_called()
+        source=self.source('Colab',4).replace('approve_model_and_chat = False','approve_model_and_chat = True').replace("prompt = ''", "prompt = 'hello'")
+        await eval(compile(source,'compact-chat','exec',ast.PyCF_ALLOW_TOP_LEVEL_AWAIT),self.ns)
+        self.ns['_read_launcher'].assert_called_once_with(11)
+        self.assertEqual(self.ns['calls'], [('qwen2-5-coder-0-5b','hello',True)])
 
     async def test_pairing_html_and_real_png_same_grant(self):
         from PIL import Image
