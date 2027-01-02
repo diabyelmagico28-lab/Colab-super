@@ -78,6 +78,9 @@ private final class ExtensionFilePicker: NSObject, UIDocumentPickerDelegate {
   private let maximum = 8 * 1024 * 1024
 
   @MainActor func pick(_ reply: @escaping FlutterResult) {
+    guard #available(iOS 14.0, *) else {
+      reply(FlutterError(code: "unavailable", message: nil, details: nil)); return
+    }
     guard completion == nil else {
       reply(FlutterError(code: "busy", message: nil, details: nil)); return
     }
@@ -112,6 +115,10 @@ private final class ExtensionFilePicker: NSObject, UIDocumentPickerDelegate {
     }
     let maximum = self.maximum
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      guard #available(iOS 14.0, *) else {
+        DispatchQueue.main.async { self?.finish(FlutterError(code: "unavailable", message: nil, details: nil)) }
+        return
+      }
       let access = url.startAccessingSecurityScopedResource()
       defer { if access { url.stopAccessingSecurityScopedResource() } }
       do {

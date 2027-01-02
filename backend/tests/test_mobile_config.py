@@ -47,3 +47,21 @@ class MobileConfig(unittest.TestCase):
         self.assertIn('DispatchQueue.main.async {\n          if allowed { presentScanner() }', scanner)
         self.assertIn('default: reply(browserError("camera_unavailable"))', scanner)
         self.assertIn('root.presentedViewController == nil', scanner)
+
+    def test_extension_picker_modern_ios_apis_guarded(self):
+        # Source-level regression for the iOS deployment target; Xcode is
+        # still required to verify actual SDK availability/type checking.
+        source = Path('native/AppDelegate.swift').read_text()
+        picker = source.split('private final class ExtensionFilePicker:', 1)[1].split(
+            'private final class TaskNoticePresenter:', 1)[0]
+        pick = picker.split('@MainActor func pick(', 1)[1].split(
+            '@MainActor private func finish(', 1)[0]
+        self.assertIn('guard #available(iOS 14.0, *) else', pick)
+        self.assertLess(pick.index('guard #available(iOS 14.0, *) else'),
+                        pick.index('UIDocumentPickerViewController(forOpeningContentTypes:'))
+        read = picker.split('DispatchQueue.global(qos: .userInitiated).async', 1)[1]
+        self.assertIn('guard #available(iOS 14.0, *) else', read)
+        self.assertLess(read.index('guard #available(iOS 14.0, *) else'),
+                        read.index('file.read(upToCount:'))
+        self.assertIn('bytes.count > maximum', read)
+        self.assertIn('url.stopAccessingSecurityScopedResource()', read)
