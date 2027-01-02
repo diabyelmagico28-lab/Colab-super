@@ -86,6 +86,7 @@ class HubEdge(IsolatedAsyncioTestCase):
             order.append("load")
         engine.store.download = AsyncMock(side_effect=download)
         engine.load = AsyncMock(side_effect=load)
+        manager.check_entry = AsyncMock(return_value={"verified": True, "resourcesFit": True})
         payload = dict(epoch=pool.epoch, id="demo", action="install_start", devices=[0])
         await manager.request(payload, None)
         task = manager.task
@@ -115,6 +116,7 @@ class HubEdge(IsolatedAsyncioTestCase):
         self.addAsyncCleanup(manager.close)
         engine.store.download = AsyncMock()
         engine.load = AsyncMock()
+        manager.check_entry = AsyncMock(return_value={"verified": True, "resourcesFit": True})
         payload = dict(epoch=pool.epoch, id="demo", action="install_start", devices=[0])
         with self.assertRaises(web.HTTPConflict):
             await manager.request(dict(payload, devices=[]), None)
@@ -141,6 +143,7 @@ class HubEdge(IsolatedAsyncioTestCase):
             await asyncio.Event().wait()
         engine.store.download = AsyncMock(side_effect=download)
         engine.load = AsyncMock()
+        manager.check_entry = AsyncMock(return_value={"verified": True, "resourcesFit": True})
         payload = dict(epoch=pool.epoch, id="demo", action="install_start", devices=[0])
         await manager.request(payload, None)
         await asyncio.wait_for(started.wait(), 2)

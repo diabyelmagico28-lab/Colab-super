@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import '../models/browser_profile.dart';
 import '../storage/workspace_storage.dart';
+import '../storage/phone_profile.dart';
+import 'browser_checkpoint.dart';
 
 class BrowserBridge {
   static const control = MethodChannel('colab_super/browser');
@@ -29,7 +31,22 @@ class BrowserBridge {
 }
 
 class BrowserTab extends ChangeNotifier {
-  BrowserTab(this.profile, this.url) : site = _siteFor(url) ?? 'colab';
+  BrowserTab(this.profile, this.url, {String? routeId, bool restore = false})
+      : site = _siteFor(url) ?? 'colab',
+        routeId = routeId ?? newBrowserCheckpointId(),
+        restoreCheckpoint = restore;
+
+  final String routeId;
+  bool restoreCheckpoint;
+  bool checkpointFailed = false;
+
+  Object pageArguments(PhoneProfile owner) => profile.isIsolated
+      ? {
+          'profile': owner.key(profile.id),
+          'checkpoint': routeId,
+          'restore': restoreCheckpoint,
+        }
+      : owner.key(profile.id);
 
   static String? _siteFor(String url) {
     final host = Uri.tryParse(url)?.host.toLowerCase();
@@ -56,6 +73,7 @@ class BrowserTab extends ChangeNotifier {
     _request++;
     _pending = null;
     resident = false;
+    restoreCheckpoint = true;
     url = profile.isIsolated ? BrowserDeck.sites[site]! : profile.initialUrl;
     status = 'evicted';
   }
@@ -79,7 +97,7 @@ class BrowserTab extends ChangeNotifier {
           'article',
           'sources',
           'explore',
-          'abort'
+          'abort',
         }.contains(action)) {
       throw StateError('No active chat page');
     }
@@ -87,7 +105,7 @@ class BrowserTab extends ChangeNotifier {
       'action': action,
       'value': value,
       'host': host,
-      'document': _document
+      'document': _document,
     }).timeout(const Duration(seconds: 8));
     if (closed || channel != _channel || version != _event || answer == null)
       throw StateError('Changed page');
@@ -122,7 +140,7 @@ class BrowserTab extends ChangeNotifier {
     'http': 'رفض الخادم الطلب أو تعذر عرض الصفحة.',
     'blocked': 'التنقل محظور. ارجع للقائمة لفتح Safari داخل التطبيق.',
     'evicted': 'سيُعاد تحميل الموقع بعد ضغط الذاكرة.',
-    'terminated': 'توقفت عملية الصفحة. أعد التحميل لاستئنافها.'
+    'terminated': 'توقفت عملية الصفحة. أعد التحميل لاستئنافها.',
   };
   void attach(int id) {
     if (closed || !resident) return;
@@ -152,12 +170,23 @@ class BrowserTab extends ChangeNotifier {
           _pending = null;
         }
         host = v['host'];
+        checkpointFailed = v['checkpointFailed'] == true;
+        if (status == 'ready' && profile.isIsolated) {
+          // The platform page may have reached the other notebook provider
+          // through a link rather than an explicit Dart navigation.
+          final reached = _siteFor('https://$host');
+          if (reached != null) site = reached;
+        }
         back = v['back'];
         forward = v['forward'];
       }
       notifyListeners();
     });
-    unawaited(command('load', url));
+    // If Flutter later creates another native view for this same tab, it
+    // should attempt its existing secure route, not reset to the initial URL.
+    final shouldRestore = restoreCheckpoint && profile.isIsolated;
+    restoreCheckpoint = true;
+    unawaited(command(shouldRestore ? 'restore' : 'load', url));
   }
 
   Future<void> command(String action, [String? address]) async {
@@ -172,6 +201,7 @@ class BrowserTab extends ChangeNotifier {
           throw const FormatException();
         url = address;
         site = _siteFor(address) ?? site;
+        if (_channel == null) restoreCheckpoint = false;
       }
       final channel = _channel;
       if (channel == null) throw StateError('No page');
@@ -197,11 +227,18 @@ class BrowserTab extends ChangeNotifier {
   }
 }
 
-// Keep platform views mounted until explicit close. Only safe site selectors,
-// not browsing history or credentials, belong in the workspace checkpoint.
+// Keep platform views mounted until explicit close or OS memory pressure.
+// Workspace stores only site/opaque tab IDs, never private URLs or credentials.
+// The native page restores an allow-listed notebook GET route from Keychain.
 class BrowserDeck extends ChangeNotifier {
-  BrowserDeck(this.storage, this.profiles, {this.chatOnly = false}) {
+  BrowserDeck(
+    this.storage,
+    this.profiles, {
+    this.chatOnly = false,
+    this.owner = PhoneProfile.one,
+  }) {
     if (chatOnly) return;
+    final restoredIds = <String>{};
     for (final row in storage.data.browserTabs) {
       final p = profiles
           .where((p) => p.id == row['profile'] && p.isIsolated)
@@ -209,14 +246,41 @@ class BrowserDeck extends ChangeNotifier {
       final site = sites[row['site']];
       if (p == null || site == null || tabs.length >= 6) continue;
       if (row['selected'] == true) index = tabs.length;
-      tabs.add(BrowserTab(p, site)..resident = false);
+      final id = row['routeId'];
+      final validId =
+          validBrowserCheckpointId(id) && restoredIds.add(id as String);
+      _track(
+        BrowserTab(
+          p,
+          site,
+          routeId: validId ? id : null,
+          restore: validId,
+        )..resident = false,
+      );
     }
   }
   static const sites = {
     'colab': 'https://colab.research.google.com/',
-    'kaggle': 'https://www.kaggle.com/code'
+    'kaggle': 'https://www.kaggle.com/code',
   };
   final bool chatOnly;
+  final PhoneProfile owner;
+  String? checkpointWarning;
+  bool _disposed = false;
+  final _lastSites = <BrowserTab, String>{};
+
+  // Save provider changes observed by the native view, but not every status
+  // callback. This also keeps the current tab's selection stable.
+  void _track(BrowserTab tab) {
+    tabs.add(tab);
+    _lastSites[tab] = tab.site;
+    tab.addListener(() {
+      if (_lastSites[tab] == tab.site) return;
+      _lastSites[tab] = tab.site;
+      checkpoint();
+    });
+  }
+
   final WorkspaceStorage storage;
   final List<BrowserSessionProfile> profiles;
   final tabs = <BrowserTab>[];
@@ -230,7 +294,12 @@ class BrowserDeck extends ChangeNotifier {
       ..clear()
       ..addAll([
         for (final t in tabs)
-          {'profile': t.profile.id, 'site': t.site, 'selected': t == current}
+          {
+            'profile': t.profile.id,
+            'site': t.site,
+            'selected': t == current,
+            'routeId': t.routeId,
+          },
       ]);
     unawaited(storage.save());
   }
@@ -239,7 +308,7 @@ class BrowserDeck extends ChangeNotifier {
     if (profile.isIsolated == chatOnly ||
         (chatOnly && profile.id != 'browser-chat') ||
         tabs.length >= 6) return false;
-    tabs.add(BrowserTab(profile, url));
+    _track(BrowserTab(profile, url));
     select(tabs.length - 1);
     return true;
   }
@@ -257,12 +326,42 @@ class BrowserDeck extends ChangeNotifier {
   void minimize() {
     if (!visible) return;
     visible = false;
+    checkpoint();
     notifyListeners();
+  }
+
+  void resume() {
+    // A minimized resident view can have its content process terminated
+    // while the app is suspended. Don't create, reload or rerun a healthy tab.
+    if (tabs.isNotEmpty && current.resident) current.recover();
+  }
+
+  Future<void> _forgetCheckpoint(BrowserTab tab) async {
+    try {
+      final ok = await BrowserBridge.control
+          .invokeMethod<bool>('forgetCheckpoint', {
+            'profile': owner.key(tab.profile.id),
+            'checkpoint': tab.routeId,
+          })
+          .timeout(const Duration(seconds: 3));
+      if (ok != true) throw StateError('Checkpoint not removed');
+    } catch (_) {
+      // The tab itself is closed and no URL is in the workspace. Report any
+      // unknown secure-deletion outcome; account reset can remove all records.
+      if (!_disposed) {
+        checkpointWarning =
+            'أُغلق التبويب، لكن تعذّر تأكيد حذف رابط الاستعادة. امسح بيانات هذا الحساب عند الحاجة.';
+        notifyListeners();
+      }
+    }
   }
 
   void close() {
     if (tabs.isEmpty) return;
-    tabs.removeAt(index).dispose();
+    final tab = tabs.removeAt(index);
+    _lastSites.remove(tab);
+    if (tab.profile.isIsolated) unawaited(_forgetCheckpoint(tab));
+    tab.dispose();
     if (tabs.isEmpty) {
       visible = false;
       index = 0;
@@ -283,6 +382,7 @@ class BrowserDeck extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     for (final t in tabs) {
       t.dispose();
     }

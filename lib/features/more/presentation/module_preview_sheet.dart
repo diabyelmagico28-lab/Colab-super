@@ -7,8 +7,11 @@ import '../../../core/widgets/circle_icon_button.dart';
 import '../../../core/widgets/info_banner_card.dart';
 import '../../agent_factory/presentation/agent_control_panel.dart';
 import '../../browser/presentation/browser_profiles_panel.dart';
+import '../../extensions/extension_page.dart';
+import '../../extensions/extension_backend.dart';
 import '../../projects/presentation/projects_panel.dart';
 import '../../sessions/presentation/gpu_sessions_panel.dart';
+import '../../sessions/presentation/model_library.dart';
 import '../../video_studio/presentation/video_studio_panel.dart';
 
 /// Thin container sheet routing each module to its own isolated feature panel.
@@ -28,8 +31,7 @@ class ModulePreviewSheet extends StatelessWidget {
       listenable: coordinator,
       builder: (context, _) {
         final isDark = Theme.of(context).brightness == Brightness.dark;
-        final sheetBg =
-            isDark ? AppColors.darkSheetBg : AppColors.lightSheetBg;
+        final sheetBg = isDark ? AppColors.darkSheetBg : AppColors.lightSheetBg;
         final cardBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
         final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
         final primaryText =
@@ -109,6 +111,14 @@ class ModulePreviewSheet extends StatelessWidget {
           primaryText: primaryText,
           secondaryText: secondaryText,
         );
+      case WorkspaceModuleId.modelStore:
+        return Builder(
+            builder: (context) => FilledButton.icon(
+                  onPressed: () =>
+                      ModelLibrary.open(context, coordinator.sessions),
+                  icon: const Icon(Icons.storefront_outlined),
+                  label: const Text('فتح متجر النماذج'),
+                ));
       case WorkspaceModuleId.videoStudio:
         return VideoStudioPanel(
           coordinator: coordinator,
@@ -143,6 +153,14 @@ class ModulePreviewSheet extends StatelessWidget {
           primaryText: primaryText,
           secondaryText: secondaryText,
         );
+      case WorkspaceModuleId.extensions:
+        return Builder(
+            builder: (context) => FilledButton(
+                onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                        builder: (_) => ExtensionPage(
+                            RuntimeExtensionBackend(coordinator.sessions)))),
+                child: const Text('فتح الإضافات')));
       case WorkspaceModuleId.scheduledTasks:
       case WorkspaceModuleId.customize:
         return InfoBannerCard(

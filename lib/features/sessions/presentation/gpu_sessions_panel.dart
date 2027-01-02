@@ -59,11 +59,8 @@ class GpuSessionsPanel extends StatelessWidget {
         ServerControls(coordinator.sessions),
         OutlinedButton.icon(
           icon: const Icon(Icons.library_books_outlined),
-          label: const Text('مكتبة النماذج المحلية'),
-          onPressed: () => showDialog<void>(
-            context: context,
-            builder: (_) => ModelLibrary(coordinator.sessions),
-          ),
+          label: const Text('متجر النماذج'),
+          onPressed: () => ModelLibrary.open(context, coordinator.sessions),
         ),
         for (final node in coordinator.gpuPool.nodes)
           Container(

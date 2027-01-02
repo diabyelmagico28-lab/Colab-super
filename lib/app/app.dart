@@ -203,10 +203,7 @@ class _ColabSuperAppState extends State<ColabSuperApp>
           _coordinator.sessions.hosts.contains(grant.host)) {
         // Like the earlier workflow, take the user directly to the actual
         // connected host's model manager, not an optimistic offline catalog.
-        await showDialog<void>(
-          context: c,
-          builder: (_) => ModelManager(_coordinator.sessions, grant.host),
-        );
+        await ModelManager.open(c, _coordinator.sessions, grant.host);
       }
     } finally {
       _presentingPairing = false;

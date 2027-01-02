@@ -1,4 +1,6 @@
 import 'factory_panel.dart';
+import '../../extensions/extension_page.dart';
+import '../../extensions/extension_backend.dart';
 import 'agent_tasks.dart';
 import 'application_plan_panel.dart';
 import 'package:flutter/material.dart';
@@ -138,8 +140,21 @@ class AgentControlPanel extends StatelessWidget {
             if (isExecute)
               ApplicationPlanPanel(
                   coordinator.sessions, coordinator.activeProjectId,
-                  note: coordinator.agentMessages.where((m) => m.isUser).lastOrNull?.text,
-                  key: ValueKey(('application-plan', coordinator.activeProjectId))),
+                  note: coordinator.agentMessages
+                      .where((m) => m.isUser)
+                      .lastOrNull
+                      ?.text,
+                  key: ValueKey(
+                      ('application-plan', coordinator.activeProjectId))),
+            if (isExecute)
+              OutlinedButton.icon(
+                icon: const Icon(Icons.extension_outlined),
+                label: const Text('متجر ومصنع الإضافات'),
+                onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                        builder: (_) => ExtensionPage(
+                            RuntimeExtensionBackend(coordinator.sessions)))),
+              ),
             if (isExecute)
               FactoryPanel(coordinator,
                   key: ValueKey(

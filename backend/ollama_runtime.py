@@ -105,12 +105,16 @@ class OllamaRuntime:
         self.base = _validate_loopback_url(raw_base)
         self.pool = pool
         self.models_dir = Path(models_dir)
+        self.daemon_models_dir: Path | None = None
         self.process = None
         self.progress: dict = {}
         self.active_model: str | None = None
         self.installed_models: list[dict] = []
         self.running_models: list[dict] = []
         self.running = False
+        self.ps_known = False
+        self.lease = None
+        self.managed_activation = False
         self._last_refresh = 0.0
 
     def binary_path(self) -> str | None:
@@ -127,9 +131,10 @@ class OllamaRuntime:
         return {
             "installed": bool(self.binary_path()),
             "running": self.running,
-            "active": self.active_model,
-            "models": list(self.installed_models),
-            "runningModels": list(self.running_models),
+            "active": self.active_model if self.running and self.ps_known else None,
+            "models": list(self.installed_models) if self.running else [],
+            "runningModels": list(self.running_models) if self.running and self.ps_known else [],
+            "stateKnown": self.running and self.ps_known,
             "vramMiB": vram_bytes // (1024 * 1024),
         }
 
@@ -139,6 +144,7 @@ class OllamaRuntime:
             return self.snapshot()
         self._last_refresh = now
         timeout = aiohttp.ClientTimeout(total=2.0, sock_connect=0.5)
+        self.ps_known = False
         try:
             async with client.get(
                 self.base + "/api/tags", allow_redirects=False, timeout=timeout
@@ -166,6 +172,7 @@ class OllamaRuntime:
                 ) as ps_res:
                     if ps_res.status == 200:
                         ps_data = await ps_res.json()
+                        self.ps_known = isinstance(ps_data.get("models"), list)
                         for row in ps_data.get("models") or []:
                             if not isinstance(row, dict) or not isinstance(row.get("name"), str):
                                 continue
@@ -181,7 +188,11 @@ class OllamaRuntime:
             self.running = True
             self.installed_models = installed
             self.running_models = running_rows
-            self.active_model = running_rows[0]["name"] if running_rows else None
+            if self.ps_known:
+                self.active_model = running_rows[0]["name"] if running_rows else None
+                if not running_rows and self.lease:
+                    self.pool.release(self.lease)
+                    self.lease = None
         except (aiohttp.ClientError, TimeoutError, ValueError, OSError):
             self.running = False
             self.running_models = []
@@ -260,6 +271,7 @@ class OllamaRuntime:
             OLLAMA_FLASH_ATTENTION="1",
             OLLAMA_KEEP_ALIVE="10m",
         )
+        self.daemon_models_dir = self.models_dir
         self.process = await asyncio.create_subprocess_exec(
             binary,
             "serve",
@@ -277,7 +289,7 @@ class OllamaRuntime:
             await asyncio.sleep(0.5)
         raise ValueError("ollama_start_failed")
 
-    async def pull(self, tag: str, client):
+    async def pull(self, tag: str, client, *, expected_size=None):
         tag = validate_ollama_tag(tag)
         self.progress = {
             "active": True,
@@ -292,6 +304,8 @@ class OllamaRuntime:
         }
         started = time.monotonic()
         last_bytes = 0
+        succeeded = False
+        completed_layers = {}
         timeout = aiohttp.ClientTimeout(total=None, sock_connect=20, sock_read=120)
         try:
             async with client.post(
@@ -315,9 +329,15 @@ class OllamaRuntime:
                     if event.get("error"):
                         raise ValueError("ollama_pull_failed")
                     status = str(event.get("status") or "")
+                    succeeded = succeeded or status.strip().lower() == "success"
                     completed = int(event.get("completed") or 0)
                     total = int(event.get("total") or 0)
                     digest = str(event.get("digest") or "")
+                    if total > 0 and digest:
+                        completed_layers[digest] = min(total, max(completed, completed_layers.get(digest, 0)))
+                    if expected_size and digest:
+                        completed = min(expected_size, sum(completed_layers.values()))
+                        total = expected_size
                     if completed > 0:
                         elapsed = max(0.05, time.monotonic() - started)
                         speed = int(completed / elapsed) if completed >= last_bytes else self.progress.get("speed", 0)
@@ -341,10 +361,19 @@ class OllamaRuntime:
                         "etaSeconds": eta,
                         "digest": digest,
                     }
+            if not succeeded:
+                raise ValueError("ollama_pull_failed")
+            snap = await self.refresh(client, force=True)
+            if not snap["running"] or not any(
+                r["name"] == tag or r["name"] == tag + ":latest" or r["name"] + ":latest" == tag
+                for r in snap["models"]
+            ):
+                raise ValueError("ollama_pull_failed")
+            if expected_size:
+                self.progress.update(received=expected_size, size=expected_size)
             self.progress["percent"] = 100
             self.progress["stage"] = "done"
             self.progress["stageAr"] = "اكتمل التحميل على السيرفر"
-            await self.refresh(client, force=True)
         except asyncio.CancelledError:
             self.progress = {}
             raise
@@ -352,56 +381,93 @@ class OllamaRuntime:
             self.progress = {}
             raise
 
-    async def start(self, tag: str, client, jobs):
+    async def start(self, tag: str, client, jobs, *, allowed=None):
         tag = validate_ollama_tag(tag)
         snap = await self.refresh(client, force=True)
-        if not snap["running"]:
+        if not snap["running"] or not snap["stateKnown"]:
             raise ValueError("ollama_not_running")
+        cards = set(self.pool.cards)
+        # An independently running daemon controls its CUDA placement. Until it
+        # supports per-request device restrictions, never start it when another
+        # role has excluded/reserved a device on this host.
+        if not cards or (allowed is not None and cards - set(allowed)) or self.pool.occupied() or snap["runningModels"]:
+            raise ValueError("insufficient_vram")
+        self.lease = self.pool.acquire(sorted(cards), duration=float("inf"))
         provider = Provider("ollama", "", tag)
         provider.base = self.base + "/api"
         provider.keep_alive = "10m"
-        await provider.verify(client)
-        timeout = aiohttp.ClientTimeout(total=180)
-        async with client.post(
-            self.base + "/api/generate",
-            json={"model": tag, "prompt": "", "keep_alive": "10m", "stream": False},
-            allow_redirects=False,
-            timeout=timeout,
-        ) as resp:
-            if resp.status != 200:
-                raise ValueError("ollama_start_failed")
-        provider.devices = list(self.pool.cards)
-        self.active_model = tag
-        jobs.providers["ollama"] = provider
-        jobs.locks.setdefault("ollama", asyncio.Lock())
-        self.pool.publish("ollama", jobs.describe(provider))
-        await self.refresh(client, force=True)
+        attempted = False
+        try:
+            await provider.verify(client)
+            timeout = aiohttp.ClientTimeout(total=180)
+            attempted = True
+            async with client.post(
+                self.base + "/api/generate",
+                json={"model": tag, "prompt": "", "keep_alive": "10m", "stream": False,
+                      "options": {"num_ctx": 4096}},
+                allow_redirects=False,
+                timeout=timeout,
+            ) as resp:
+                if resp.status != 200 or (await resp.json()).get("done") is not True:
+                    raise ValueError("ollama_start_failed")
+            snap = await self.refresh(client, force=True)
+            running = next((r for r in snap["runningModels"] if
+                            r["name"] == tag or r["name"] == tag + ":latest" or r["name"] + ":latest" == tag), None)
+            if (not snap["stateKnown"] or not running or running["size"] <= 0
+                    or running["sizeVram"] < running["size"]
+                    or self.lease not in self.pool.claims):
+                raise ValueError("gpu_offload_unverified")
+            provider.devices = sorted(cards)
+            self.active_model = running["name"]
+            self.managed_activation = True
+            jobs.providers["ollama"] = provider
+            jobs.locks.setdefault("ollama", asyncio.Lock())
+            self.pool.publish("ollama", jobs.describe(provider))
+        except BaseException:
+            provider.verified = False
+            if attempted:
+                # A lost result is not proof that GPU memory was released.
+                try:
+                    await self.unload(client, jobs)
+                except (ValueError, OSError, aiohttp.ClientError, TimeoutError):
+                    pass
+            elif self.lease:
+                self.pool.release(self.lease)
+                self.lease = None
+            raise
 
     async def unload(self, client, jobs):
         snap = await self.refresh(client, force=True)
+        if not snap["running"] or not snap["stateKnown"]:
+            if self.lease:
+                raise ValueError("ollama_stop_failed")
+            return
         names = {r["name"] for r in snap["runningModels"]}
         if self.active_model:
             names.add(self.active_model)
-        if snap["running"]:
-            timeout = aiohttp.ClientTimeout(total=30)
-            for name in sorted(names):
-                try:
-                    async with client.post(
-                        self.base + "/api/generate",
-                        json={"model": name, "prompt": "", "keep_alive": 0, "stream": False},
-                        allow_redirects=False,
-                        timeout=timeout,
-                    ):
-                        pass
-                except (aiohttp.ClientError, TimeoutError, OSError):
-                    pass
+        timeout = aiohttp.ClientTimeout(total=30)
+        for name in sorted(names):
+            async with client.post(
+                self.base + "/api/generate",
+                json={"model": name, "prompt": "", "keep_alive": 0, "stream": False},
+                allow_redirects=False,
+                timeout=timeout,
+            ) as resp:
+                if resp.status != 200:
+                    raise ValueError("ollama_stop_failed")
+        snap = await self.refresh(client, force=True)
+        if not snap["stateKnown"] or snap["runningModels"]:
+            raise ValueError("ollama_stop_failed")
         self.active_model = None
+        self.managed_activation = False
+        if self.lease:
+            self.pool.release(self.lease)
+            self.lease = None
         provider = jobs.providers.get("ollama")
         if provider is not None:
             provider.verified = False
             provider.devices = []
             self.pool.publish("ollama", jobs.describe(provider))
-        await self.refresh(client, force=True)
 
     async def delete(self, tag: str, client, jobs):
         tag = validate_ollama_tag(tag)

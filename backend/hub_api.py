@@ -19,11 +19,12 @@ from .gpu_compat import (
     live_cards_snapshot,
     pick_recommended_variant,
 )
-from .hub import Catalog, Engine, allocation
+from .hub import Catalog, Engine, allocation, validate_entry
 from .model_catalog import extended_catalog
 from .model_engine_setup import prepare as prepare_llama_engine
 from .model_library import approved_models, preview
 from .ollama_runtime import OllamaRuntime, validate_ollama_tag
+from .model_preflight import plan, verify_gguf_source, ollama_manifest
 
 _REPO_RE = re.compile(r"^[\w-]+/[\w.-]+$")
 _SHARD_RE = re.compile(r"^(.+)-(\d{5})-of-(\d{5})\.gguf$")
@@ -126,14 +127,20 @@ def _build_variants(raw_files: list[dict], pool=None, allowed=None) -> list[dict
         path = item["path"]
         size = int(item.get("size") or 0)
         sha = str(item.get("sha256") or "")
-        if size <= 4 or not path.endswith(".gguf"):
+        if size <= 4 or not path.endswith(".gguf") or not re.fullmatch(r"[0-9a-f]{64}", sha):
             continue
         base_name = PurePosixPath(path).name
         if base_name.lower().startswith("mmproj"):
             continue
         shard_match = _SHARD_RE.match(base_name)
+        try:
+            name = _safe_local_filename(path)
+        except ValueError:
+            continue
+        if ".." in name:
+            continue
         file_rec = {
-            "name": _safe_local_filename(path),
+            "name": name,
             "remotePath": path,
             "size": size,
             "sha256": sha if re.fullmatch(r"[0-9a-f]{64}", sha) else "",
@@ -196,6 +203,22 @@ def _disk_free_bytes(path: Path) -> int:
         return 0
 
 
+def _same_ollama_tag(left, right):
+    if not left or not right:
+        return False
+    return left == right or left + ":latest" == right or right + ":latest" == left
+
+
+def _installed_ollama(snapshot, tag):
+    if not snapshot.get("running"):
+        return None
+    found = next((model for model in snapshot.get("models") or []
+                  if _same_ollama_tag(model["name"], tag)), None)
+    if found:
+        return dict(found, digest=str(found.get("digest", "")).removeprefix("sha256:"))
+    return None
+
+
 class Manager:
     def __init__(self, engine, jobs):
         self.engine = engine
@@ -206,6 +229,7 @@ class Manager:
         self.ollama = OllamaRuntime(self.pool, self.storage_dir / "ollama")
         self.ollama_snapshot = self.ollama.snapshot()
         self.task = None
+        self.request_lock = asyncio.Lock()
         self.action = self.item = self.error = None
         self.stage = self.stage_ar = self.runtime_kind = None
 
@@ -218,6 +242,12 @@ class Manager:
             self.ollama_snapshot = await self.ollama.refresh(client, force=force)
         except Exception:
             self.ollama_snapshot = self.ollama.snapshot()
+        if self.ollama.managed_activation and not self.ollama_snapshot.get("active"):
+            provider = self.jobs.providers.get("ollama")
+            if provider is not None:
+                provider.verified = False
+                provider.devices = []
+                self.pool.publish("ollama", self.jobs.describe(provider))
 
     def _build_progress(self) -> dict:
         if not self.action:
@@ -305,8 +335,22 @@ class Manager:
                     **compat,
                     "installed": is_installed,
                     "active": is_active,
+                    "sourceVerified": False,
                 }
             )
+        existing_names = {r["repoOrTag"] for r in out}
+        for model in self.ollama_snapshot.get("models") or []:
+            tag = model["name"]
+            if tag in existing_names or (tag.endswith(":latest") and tag[:-7] in existing_names):
+                continue
+            size = int(model.get("size") or 0)
+            if size <= 0:
+                continue
+            compat = evaluate_compatibility(self.pool, estimate_gguf_required_mib(size), allowed)
+            out.append(dict(id="installed-ollama-" + hashlib.sha256(tag.encode()).hexdigest()[:12],
+                            name=tag, source="ollama", runtime="ollama", repoOrTag=tag,
+                            category="custom", quant="غير محدد", sizeBytes=size,
+                            installed=True, active=_same_ollama_tag(active_name, tag), **compat))
         return out
 
     def _common_status(self, allowed=None) -> dict:
@@ -457,25 +501,37 @@ class Manager:
         except Exception:
             self.error = "operation_failed"
 
-    async def execute_ollama(self, action: str, tag: str, client):
+    async def execute_ollama(self, action: str, tag: str, client, expected_digest=None, allowed=None, expected_size=None):
         try:
             if action in ("ollama_pull", "ollama_install_start"):
                 if not (await self.ollama.refresh(client, force=True))["running"]:
                     raise ValueError("ollama_not_running")
                 self.stage, self.stage_ar = "downloading", "جارٍ سحب النموذج من Ollama إلى السيرفر"
-                await self.ollama.pull(tag, client)
+                await self.ollama.pull(tag, client, expected_size=expected_size)
+                installed = _installed_ollama(self.ollama.snapshot(), tag)
+                if not installed or installed.get("digest") != expected_digest:
+                    raise ValueError("model_manifest_changed")
                 if action == "ollama_install_start":
                     self.stage, self.stage_ar = "loading", "جارٍ تحميل النموذج على كرت الشاشة (VRAM)"
-                    await self.ollama.start(tag, client, self.jobs)
+                    fresh = await self.check_ollama(tag, client, allowed, installed_only=True)
+                    if (not fresh.get("verified") or fresh.get("digest") != expected_digest):
+                        raise ValueError("model_manifest_changed")
+                    if not fresh.get("resourcesFit") or not fresh.get("startReady"):
+                        raise ValueError("insufficient_vram")
+                    async with self.jobs.locks.setdefault("ollama", asyncio.Lock()):
+                        await self.ollama.start(tag, client, self.jobs, allowed=allowed)
             elif action == "ollama_start":
                 self.stage, self.stage_ar = "loading", "جارٍ تحميل النموذج على كرت الشاشة (VRAM)"
-                await self.ollama.start(tag, client, self.jobs)
+                async with self.jobs.locks.setdefault("ollama", asyncio.Lock()):
+                    await self.ollama.start(tag, client, self.jobs, allowed=allowed)
             elif action == "ollama_stop":
                 self.stage, self.stage_ar = "stopping", "جارٍ تفريغ نموذج Ollama من كرت الشاشة"
-                await self.ollama.unload(client, self.jobs)
+                async with self.jobs.locks.setdefault("ollama", asyncio.Lock()):
+                    await self.ollama.unload(client, self.jobs)
             elif action == "ollama_delete":
                 self.stage, self.stage_ar = "deleting", "جارٍ حذف نموذج Ollama من قرص السيرفر"
-                await self.ollama.delete(tag, client, self.jobs)
+                async with self.jobs.locks.setdefault("ollama", asyncio.Lock()):
+                    await self.ollama.delete(tag, client, self.jobs)
             self.ollama_snapshot = self.ollama.snapshot()
         except asyncio.CancelledError:
             self.error = "operation_cancelled"
@@ -501,7 +557,150 @@ class Manager:
             raise web.HTTPBadRequest()
         return ids
 
+    async def public_entry(self, data, client):
+        repo = data.get("repo", "")
+        source = data.get("source", "huggingface")
+        if source not in ("huggingface", "modelscope"):
+            raise web.HTTPBadRequest()
+        if not isinstance(repo, str) or not _REPO_RE.fullmatch(repo.strip()) or ".." in repo:
+            raise web.HTTPBadRequest()
+        repo = repo.strip()
+        allowed = self.selected(data)
+        info = await inspect_public_repo(client, repo, source=source, pool=self.pool, allowed=allowed)
+        wanted = data.get("file")
+        variants = info["variants"]
+        variant = next((v for v in variants if v["file"] == wanted), None)
+        if variant is None:
+            raise web.HTTPBadRequest(text="variant_not_found")
+        if data.get("revision") is not None and data["revision"] != info["revision"]:
+            raise web.HTTPConflict(text="model_manifest_changed")
+        kv, overhead = _estimate_entry_params(variant["size"])
+        short_hash = hashlib.sha256(f"{source}:{repo}:{info['revision']}:{variant['file']}".encode()).hexdigest()[:8]
+        slug = re.sub(r"[^A-Za-z0-9_-]+", "-", PurePosixPath(variant["file"]).stem).strip("-")[:40] or "model"
+        entry_id = f"{slug}-{short_hash}"
+        entry = {
+            "id": entry_id,
+            "name": f"{repo.split('/')[-1]} ({variant['quant']})",
+            "repo": repo,
+            "revision": info["revision"],
+            "license": info["license"],
+            "category": "chat",
+            "language": "multilingual",
+            "quant": variant["quant"],
+            "source": source,
+            "uncensored": info["uncensored"],
+            "context": 4096,
+            "kvBytesPerToken": kv,
+            "overheadMiB": overhead,
+            "files": variant["files"],
+            "dynamic": True,
+        }
+        validate_entry(entry)
+        return entry, allowed
+
+    async def check_entry(self, entry, client, allowed):
+        store = self.engine.store if self.engine else None
+        familiar = store and entry["id"] in store.entries
+        state = store.status(entry) if familiar else {"present": False, "received": 0}
+        required = estimate_gguf_required_mib(
+            sum(f["size"] for f in entry["files"]), entry["context"], entry["kvBytesPerToken"], entry["overheadMiB"]
+        )
+        size = sum(f["size"] for f in entry["files"])
+        result = plan(self.pool, allowed, size, _disk_free_bytes(self.storage_dir),
+                      state["received"], required, installed=state["present"])
+        try:
+            if any(not re.fullmatch(r"[0-9a-f]{64}", f.get("sha256", "")) for f in entry["files"]):
+                raise ValueError("unverified_model_files")
+            # A local size match plus pinned source hash is metadata only.
+            # Engine.load and Catalog.download verify full SHA256 inside the
+            # tracked background operation; don't re-hash huge models on every
+            # metadata request, especially after client timeout.
+            if not state["present"]:
+                await verify_gguf_source(client, entry)
+            result.update(verified=True, engineReady=self.engine is not None,
+                          verificationKind="local_size_manifest" if state["present"] else "remote_range_metadata",
+                          revision=entry["revision"], source=entry.get("source", "huggingface"),
+                          license=entry["license"],
+                          startReady=bool(self.engine and not self.engine.provider.verified))
+        except (ValueError, OSError) as exc:
+            result.update(verified=False, error=_classify_error(exc))
+        return result
+
+    async def check_ollama(self, tag, client, allowed, *, installed_only=False):
+        tag = validate_ollama_tag(tag)
+        await self.refresh_ollama(client, force=True)
+        installed = _installed_ollama(self.ollama_snapshot, tag)
+        if installed_only and not installed:
+            return {"verified": False, "error": "model_not_installed", "resourcesFit": False}
+        try:
+            # An installed local model may be used offline after actual daemon
+            # metadata confirms it; for pulling, always inspect the live registry.
+            if installed_only:
+                digest = installed.get("digest", "")
+                size = int(installed.get("size") or 0)
+                if size <= 0 or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                    raise ValueError("unverified_model_files")
+                manifest = dict(size=size, digest=digest)
+            else:
+                manifest = await ollama_manifest(client, tag)
+            size = manifest["size"]
+            if installed and not installed_only and installed.get("digest") != manifest["digest"]:
+                raise ValueError("model_manifest_changed")
+            hint = next((r["requiredMiB"] for r in extended_catalog() if _same_ollama_tag(r["repoOrTag"], tag)), 0)
+            configured_dir = os.environ.get("OLLAMA_MODELS", "").strip()
+            actual_dir = self.ollama.daemon_models_dir or (Path(configured_dir) if configured_dir else None)
+            disk = _disk_free_bytes(actual_dir) if actual_dir else 0
+            result = plan(self.pool, allowed, size, disk,
+                          required=max(hint, estimate_gguf_required_mib(size)),
+                          installed=bool(installed and installed.get("digest") == manifest["digest"]))
+            cards = set(self.pool.cards)
+            can_start = bool(cards and not self.pool.occupied() and
+                             (allowed is None or cards <= set(allowed)) and
+                             self.ollama_snapshot.get("stateKnown") and
+                             not self.ollama_snapshot.get("runningModels"))
+            return dict(result, verified=True, digest=manifest["digest"], source="ollama",
+                        engineReady=bool(self.ollama_snapshot.get("running")), startReady=can_start,
+                        storageKnown=bool(actual_dir), storageLocation=str(actual_dir) if actual_dir else None)
+        except (ValueError, OSError) as exc:
+            return {"verified": False, "error": _classify_error(exc), "resourcesFit": False}
+
+    async def preflight(self, data, client):
+        allowed = self.selected(data)
+        if data.get("tag") is not None:
+            try:
+                return await self.check_ollama(data["tag"], client, allowed, installed_only=data.get("installedOnly") is True)
+            except ValueError:
+                raise web.HTTPBadRequest()
+        if data.get("repo") is not None:
+            entry, allowed = await self.public_entry(data, client)
+        else:
+            if not self.engine or not isinstance(data.get("id"), str):
+                raise web.HTTPBadRequest()
+            entry = self.engine.store.entries.get(data["id"])
+            if not entry:
+                raise web.HTTPBadRequest()
+        return await self.check_entry(entry, client, allowed)
+
+    @staticmethod
+    def require_preflight(info, expected=None, *, key="revision"):
+        if not info.get("verified"):
+            raise web.HTTPConflict(text=info.get("error", "unverified_model_files"))
+        if expected is not None and info.get(key) != expected:
+            raise web.HTTPConflict(text="model_manifest_changed")
+        if not info.get("resourcesFit"):
+            raise web.HTTPConflict(text="insufficient_disk" if not info.get("diskFits") else "insufficient_vram")
+
     async def request(self, data, client):
+        if self.request_lock.locked():
+            raise web.HTTPConflict(text="model_operation_busy")
+        async with self.request_lock:
+            try:
+                async with asyncio.timeout(30):
+                    return await self._request(data, client)
+            except TimeoutError:
+                raise web.HTTPServiceUnavailable(text="model_source_unreachable")
+
+    async def _request(self, data, client):
         if data.get("epoch") != self.pool.epoch:
             raise web.HTTPConflict()
         action = data.get("action")
@@ -524,7 +723,7 @@ class Manager:
             return
 
         if action == "unload_all":
-            if self.task:
+            if self.task or (self.jobs.locks.get("ollama") and self.jobs.locks["ollama"].locked()):
                 raise web.HTTPConflict()
             if self.engine and (self.engine.provider.verified or self.engine.lease):
                 if self.jobs.locks["llama"].locked():
@@ -574,7 +773,7 @@ class Manager:
             return
 
         if action in ("ollama_pull", "ollama_install_start", "ollama_start", "ollama_stop", "ollama_delete"):
-            if self.task:
+            if self.task or (action != "ollama_pull" and self.jobs.locks.get("ollama") and self.jobs.locks["ollama"].locked()):
                 raise web.HTTPConflict()
             tag = ""
             if action != "ollama_stop":
@@ -586,10 +785,19 @@ class Manager:
                 snap = await self.ollama.refresh(client, force=True)
                 if not snap["running"]:
                     raise web.HTTPConflict(text="ollama_not_running")
+            expected_digest = None
+            expected_size = None
+            if action in ("ollama_pull", "ollama_install_start", "ollama_start"):
+                info = await self.check_ollama(tag, client, self.selected(data), installed_only=action == "ollama_start")
+                self.require_preflight(info, data.get("digest"), key="digest")
+                if action != "ollama_pull" and not info.get("startReady"):
+                    raise web.HTTPConflict(text="insufficient_vram")
+                expected_digest = info["digest"]
+                expected_size = info["size"]
             self.action, self.item, self.error = action, tag or "ollama", None
             self.runtime_kind = "ollama"
             self.stage, self.stage_ar = action, "جارٍ تنفيذ أمر Ollama على السيرفر"
-            self.task = asyncio.create_task(self.execute_ollama(action, tag, client))
+            self.task = asyncio.create_task(self.execute_ollama(action, tag, client, expected_digest, self.selected(data), expected_size))
             self.task.add_done_callback(self.clear)
             return
 
@@ -598,44 +806,7 @@ class Manager:
                 raise web.HTTPConflict(text="llama_engine_not_configured")
             if self.task or self.jobs.locks["llama"].locked():
                 raise web.HTTPConflict()
-            repo = data.get("repo", "")
-            source = data.get("source", "huggingface")
-            if source not in ("huggingface", "modelscope"):
-                raise web.HTTPBadRequest()
-            if not isinstance(repo, str) or not _REPO_RE.fullmatch(repo.strip()) or ".." in repo:
-                raise web.HTTPBadRequest()
-            repo = repo.strip()
-            allowed = self.selected(data)
-            info = await inspect_public_repo(client, repo, source=source, pool=self.pool, allowed=allowed)
-            wanted = data.get("file")
-            variants = info["variants"]
-            if wanted:
-                variant = next((v for v in variants if v["file"] == wanted or v["name"] == wanted), None)
-            else:
-                variant = next((v for v in variants if v["recommended"]), variants[0] if variants else None)
-            if variant is None:
-                raise web.HTTPBadRequest()
-            kv, overhead = _estimate_entry_params(variant["size"])
-            short_hash = hashlib.sha256(f"{source}:{repo}:{info['revision']}:{variant['file']}".encode()).hexdigest()[:8]
-            slug = re.sub(r"[^A-Za-z0-9_-]+", "-", PurePosixPath(variant["file"]).stem).strip("-")[:40] or "model"
-            entry_id = f"{slug}-{short_hash}"
-            entry = {
-                "id": entry_id,
-                "name": f"{repo.split('/')[-1]} ({variant['quant']})",
-                "repo": repo,
-                "revision": info["revision"],
-                "license": info["license"],
-                "category": "chat",
-                "language": "multilingual",
-                "quant": variant["quant"],
-                "source": source,
-                "uncensored": info["uncensored"],
-                "context": 4096,
-                "kvBytesPerToken": kv,
-                "overheadMiB": overhead,
-                "files": variant["files"],
-                "dynamic": True,
-            }
+            entry, allowed = await self.public_entry(data, client)
             active = self.engine.provider.model if self.engine.provider.verified else None
             if active and action == "hf_install_start":
                 raise web.HTTPConflict()
@@ -643,6 +814,8 @@ class Manager:
                 allocation(self.engine.pool, entry, allowed)
             except ValueError:
                 raise web.HTTPConflict()
+            info = await self.check_entry(entry, client, allowed)
+            self.require_preflight(info, data.get("revision"))
             registered = self.engine.store.register(entry)
             self.action, self.item, self.error = action, registered["id"], None
             self.runtime_kind = "llama"
@@ -677,6 +850,9 @@ class Manager:
                 allocation(self.engine.pool, store.entries[name], allowed)
             except ValueError:
                 raise web.HTTPConflict()
+        if action in ("download", "install_start", "start"):
+            info = await self.check_entry(store.entries[name], client, allowed)
+            self.require_preflight(info)
         self.action, self.item, self.error = action, name, None
         self.runtime_kind = "llama"
         self.task = asyncio.create_task(self.execute(action, store.entries[name], client, allowed))
@@ -744,6 +920,14 @@ _KNOWN_ERRORS = {
     "invalid_ollama_tag",
     "variant_not_found",
     "repo_inspect_failed",
+    "model_source_unavailable",
+    "model_source_unreachable",
+    "unverified_model_files",
+    "unsupported_model_manifest",
+    "unsupported_ollama_registry",
+    "model_not_installed",
+    "model_manifest_changed",
+    "ollama_stop_failed",
 }
 
 
@@ -765,6 +949,8 @@ async def search_public(client, query, *, source="huggingface", preset=None):
         raise web.HTTPBadRequest()
     if source == "modelscope":
         return await _search_modelscope(client, cleaned)
+    if source != "huggingface":
+        raise web.HTTPBadRequest()
     params = dict(search=cleaned, filter="gguf", limit=20, full="true")
     kwargs = {"params": params, "allow_redirects": False, "timeout": 12}
     headers = _hf_headers()
@@ -801,43 +987,37 @@ async def search_public(client, query, *, source="huggingface", preset=None):
 
 
 async def _search_modelscope(client, query: str):
-    params = {"PageSize": 20, "PageNumber": 1, "Search": query}
+    params = {"page_size": 20, "page_number": 1, "search": query}
     try:
         async with client.get(
-            "https://modelscope.cn/api/v1/models",
-            params=params,
-            allow_redirects=False,
-            timeout=12,
+            "https://modelscope.cn/openapi/v1/models",
+            params=params, allow_redirects=False, timeout=12,
         ) as response:
             if response.status != 200:
                 raise web.HTTPBadGateway()
             payload = await response.json()
-        models = ((payload.get("Data") or {}).get("Models") or []) if isinstance(payload, dict) else []
+        if payload.get("success") is not True:
+            raise web.HTTPBadGateway()
+        models = payload["data"]["models"]
+        if not isinstance(models, list):
+            raise web.HTTPBadGateway()
         result = []
-        for row in models:
+        for row in models[:20]:
             if not isinstance(row, dict):
                 continue
-            path = str(row.get("Path") or "").strip()
-            name = str(row.get("Name") or "").strip()
-            repo_id = f"{path}/{name}" if path and name else ""
-            if not repo_id or not _REPO_RE.fullmatch(repo_id):
+            repo_id = row.get("id")
+            if not isinstance(repo_id, str) or not _REPO_RE.fullmatch(repo_id) or ".." in repo_id:
                 continue
-            if "gguf" not in repo_id.lower() and "gguf" not in str(row.get("Description") or "").lower():
+            tags = [str(t) for t in (row.get("tags") or [])][:40]
+            if "gguf" not in repo_id.lower() and "library:gguf" not in tags:
                 continue
-            tags = [str(t) for t in (row.get("Tags") or [])][:40]
-            result.append(
-                dict(
-                    id=repo_id,
-                    revision="master",
-                    task=str(row.get("Tasks") or "text-generation"),
-                    tags=tags,
-                    files=[],
-                    source="modelscope",
-                    uncensored=_is_uncensored(repo_id, tags),
-                )
-            )
+            tasks = row.get("tasks") or []
+            result.append(dict(
+                id=repo_id, revision=None, task=str(tasks[0]) if tasks else "text-generation",
+                tags=tags, files=[], source="modelscope", uncensored=_is_uncensored(repo_id, tags),
+            ))
         return result
-    except (TimeoutError, OSError, ValueError, TypeError, KeyError, AttributeError):
+    except (TimeoutError, OSError, ValueError, TypeError, KeyError, AttributeError, aiohttp.ClientError):
         raise web.HTTPBadGateway()
 
 
@@ -899,34 +1079,50 @@ async def inspect_public_repo(client, repo, *, source="huggingface", pool=None, 
 
 async def _inspect_modelscope_repo(client, repo: str, *, pool=None, allowed=None) -> dict:
     try:
-        url = f"https://modelscope.cn/api/v1/models/{quote(repo, safe='/')}/repo/files?Recursive=True"
-        async with client.get(url, allow_redirects=False, timeout=12) as resp:
+        base = f"https://modelscope.cn/api/v1/models/{quote(repo, safe='/')}"
+        async with client.get(base + "/revisions", allow_redirects=False, timeout=10) as resp:
+            if resp.status != 200:
+                raise web.HTTPBadGateway()
+            revisions = await resp.json()
+        branches = revisions["Data"]["RevisionMap"]["Branches"]
+        default = next((branch for branch in branches if branch.get("Revision") == "master"), None)
+        if not default:
+            default = next((branch for branch in branches if branch.get("Revision") == "main"), None)
+        revision = (default or {}).get("Sha", "")
+        if not re.fullmatch(r"[0-9a-f]{40}", revision):
+            raise web.HTTPBadGateway()
+        async with client.get(base + "/repo/files", params={"Revision": revision, "Recursive": "True"},
+                              allow_redirects=False, timeout=10) as resp:
             if resp.status != 200:
                 raise web.HTTPBadGateway()
             payload = await resp.json()
-        files = ((payload.get("Data") or {}).get("Files") or []) if isinstance(payload, dict) else []
+        if payload.get("Code") != 200:
+            raise web.HTTPBadGateway()
+        files = payload["Data"]["Files"]
         raw_files = []
-        revision = "master"
         for f in files:
             if not isinstance(f, dict) or f.get("Type") != "blob":
                 continue
             path = str(f.get("Path") or f.get("Name") or "")
             if not path.endswith(".gguf"):
                 continue
-            rev = str(f.get("Revision") or "")
-            if rev and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", rev):
-                revision = rev
             sha = str(f.get("Sha256") or "")
             raw_files.append({"path": path, "size": int(f.get("Size") or 0), "sha256": sha})
         variants = _build_variants(raw_files, pool=pool, allowed=allowed)
+        # The model's public license is metadata; it is not inferred from name.
+        async with client.get(base, allow_redirects=False, timeout=10) as resp:
+            if resp.status != 200:
+                raise web.HTTPBadGateway()
+            meta = (await resp.json())["Data"]
+        tags = [str(t) for t in (meta.get("Tags") or [])][:40]
         return {
             "id": repo,
             "source": "modelscope",
             "revision": revision,
             "task": "text-generation",
-            "license": "community",
-            "tags": [],
-            "uncensored": _is_uncensored(repo, []),
+            "license": str(meta.get("License") or "غير محدد")[:48],
+            "tags": tags,
+            "uncensored": _is_uncensored(repo, tags),
             "variants": variants,
         }
     except web.HTTPException:

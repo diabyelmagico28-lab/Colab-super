@@ -59,7 +59,7 @@ String gpuTierLabel(String tier) {
     case 'l4_24g':
       return 'L4 (24GB)';
     case 'dual_t4_30g':
-      return 'Kaggle T4×2 (≤30GB)';
+      return 'ذاكرة مجمعة تقديرية ≤30GB';
     case 'a100_40g':
       return 'A100 (40–80GB)';
     default:
@@ -80,19 +80,19 @@ const taskCategoryLabels = <String, String>{
   switch (status) {
     case 'optimal':
       return (
-        label: 'ممتاز لكرتك',
+        label: 'تقدير مناسب لكرتك',
         color: const Color(0xFF1F9D63),
         icon: Icons.check_circle_outline,
       );
     case 'tight':
       return (
-        label: 'ضيق (يشتغل بحذر)',
+        label: 'تقدير VRAM ضيق',
         color: const Color(0xFFD98A00),
         icon: Icons.warning_amber_rounded,
       );
     case 'multi_gpu':
       return (
-        label: 'يحتاج كرتين (T4×2)',
+        label: 'تقدير تقسيم على نفس السيرفر',
         color: const Color(0xFF2563EB),
         icon: Icons.memory_rounded,
       );
@@ -109,4 +109,37 @@ const taskCategoryLabels = <String, String>{
         icon: Icons.help_outline,
       );
   }
+}
+
+const modelSizeLabels = <String, String>{
+  'all': 'كل الأحجام',
+  'under4': 'أقل من 4 GiB',
+  'under8': 'أقل من 8 GiB',
+  'under16': 'أقل من 16 GiB',
+  'large': '16 GiB فأكثر',
+};
+
+bool matchesModelSize(String filter, num size) {
+  if (filter == 'all') return true;
+  if (size <= 0) return false;
+  final gib = size / 1073741824;
+  return switch (filter) {
+    'under4' => gib < 4,
+    'under8' => gib < 8,
+    'under16' => gib < 16,
+    'large' => gib >= 16,
+    _ => false,
+  };
+}
+
+/// Source metadata categorization; not proof of engine capability.
+String modelCategory(Map<String, dynamic> row) {
+  final text = [row['id'], row['task'], row['tags']].join(' ').toLowerCase();
+  if (text.contains('image-text') || text.contains('vision')) return 'vision';
+  if (text.contains('coder') ||
+      text.contains('coding') ||
+      text.contains('code')) return 'coding';
+  if (text.contains('reasoning') || text.contains('deepseek-r1'))
+    return 'reasoning';
+  return 'chat';
 }

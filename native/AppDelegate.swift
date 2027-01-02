@@ -3,10 +3,12 @@ import UIKit
 import UserNotifications
 import AVFoundation
 import VisionKit
+import UniformTypeIdentifiers
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let taskPresenter = TaskNoticePresenter()
+  private let extensionPicker = ExtensionFilePicker()
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -18,6 +20,16 @@ import VisionKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let browser = engineBridge.pluginRegistry.registrar(forPlugin: "ProfileBrowser") {
       browser.register(ProfileBrowserFactory(browser.messenger()), withId: "colab_super/page")
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ExtensionFilePicker") {
+      let channel = FlutterMethodChannel(name: "colab_super/extension_file", binaryMessenger: registrar.messenger())
+      channel.setMethodCallHandler { [weak self] call, result in
+        guard call.method == "pick" else { result(FlutterMethodNotImplemented); return }
+        DispatchQueue.main.async {
+          guard let self = self else { result(nil); return }
+          self.extensionPicker.pick(result)
+        }
+      }
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "TaskNotices") {
       let channel = FlutterMethodChannel(name: "colab_super/notices", binaryMessenger: registrar.messenger())
@@ -55,6 +67,76 @@ import VisionKit
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "SessionVault") {
       let channel = FlutterMethodChannel(name: "colab_super/vault", binaryMessenger: registrar.messenger())
       channel.setMethodCallHandler(SessionVault.handle)
+    }
+  }
+}
+
+// File selection only: the bundle is transferred to the selected server, never executed on iOS.
+@MainActor
+private final class ExtensionFilePicker: NSObject, UIDocumentPickerDelegate {
+  private var completion: FlutterResult?
+  private let maximum = 8 * 1024 * 1024
+
+  @MainActor func pick(_ reply: @escaping FlutterResult) {
+    guard completion == nil else {
+      reply(FlutterError(code: "busy", message: nil, details: nil)); return
+    }
+    let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .filter { $0.activationState == .foregroundActive }
+      .flatMap { $0.windows }.filter { $0.isKeyWindow }
+    guard windows.count == 1, let root = windows.first?.rootViewController,
+          root.viewIfLoaded?.window != nil, root.presentedViewController == nil else {
+      reply(FlutterError(code: "unavailable", message: nil, details: nil)); return
+    }
+    completion = reply
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: false)
+    picker.allowsMultipleSelection = false
+    picker.delegate = self
+    root.present(picker, animated: true)
+  }
+
+  @MainActor private func finish(_ value: Any?) {
+    guard let reply = completion else { return }
+    completion = nil
+    reply(value)
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    finish(nil)
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    guard urls.count == 1, let url = urls.first,
+          url.isFileURL, url.pathExtension.lowercased() == "mcpb" else {
+      finish(FlutterError(code: "invalid_bundle_file", message: nil, details: nil)); return
+    }
+    let maximum = self.maximum
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let access = url.startAccessingSecurityScopedResource()
+      defer { if access { url.stopAccessingSecurityScopedResource() } }
+      do {
+        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true,
+              let size = info.fileSize, size > 0, size <= maximum else {
+          DispatchQueue.main.async { self?.finish(FlutterError(code: "invalid_bundle_size", message: nil, details: nil)) }
+          return
+        }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var bytes = Data()
+        while let block = try file.read(upToCount: min(32768, maximum + 1 - bytes.count)), !block.isEmpty {
+          bytes.append(block)
+          if bytes.count > maximum { break }
+        }
+        if bytes.count != size || bytes.count > maximum {
+          DispatchQueue.main.async { self?.finish(FlutterError(code: "invalid_bundle_size", message: nil, details: nil)) }
+        } else {
+          let result = FlutterStandardTypedData(bytes: bytes)
+          DispatchQueue.main.async { self?.finish(result) }
+        }
+      } catch {
+        DispatchQueue.main.async { self?.finish(FlutterError(code: "invalid_bundle_file", message: nil, details: nil)) }
+      }
     }
   }
 }
@@ -151,6 +233,101 @@ private func safePage(_ url: URL) -> Bool {
   return domain != "accounts.google.com" && !domain.hasSuffix(".accounts.google.com")
 }
 
+// Separate device-only Keychain records for browser return routes. Neither
+// runtime connection credentials nor arbitrary browsing history enter this vault.
+private enum BrowserCheckpoints {
+  private struct Entry: Codable {
+    let route: String
+    let updated: Date
+  }
+  static func validID(_ raw: String) -> Bool {
+    raw.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil &&
+      raw.utf8.count == 32
+  }
+  static func canonical(_ url: URL) -> URL? {
+    guard safePage(url), let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+          let host = parts.host?.lowercased(), parts.port == nil else { return nil }
+    let path = parts.percentEncodedPath.isEmpty ? "/" : parts.percentEncodedPath
+    guard path.utf8.count <= 1024, !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
+      else { return nil }
+    let pattern: String
+    let origin: String
+    if host == "colab.research.google.com" {
+      origin = host
+      pattern = "^/(?:drive/[a-zA-Z0-9_-]+/?|github/[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+/blob/[a-zA-Z0-9_-]+/(?:[a-zA-Z0-9_.-]+/)*[a-zA-Z0-9_.-]+[.]ipynb)?$"
+    } else if host == "www.kaggle.com" || host == "kaggle.com" {
+      origin = "www.kaggle.com"
+      pattern = "^/(?:code(?:/[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+(?:/edit)?)?/?)?$"
+    } else { return nil }
+    guard path.range(of: pattern, options: .regularExpression) != nil,
+          !path.contains("\n"), !path.contains("\r") else { return nil }
+    // Reopen only an allow-listed document GET, never the original request,
+    // credentials, search query, fragment, form contents or OAuth redirect.
+    return URL(string: "https://" + origin + path)
+  }
+  private static func key(_ partition: UUID) -> [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "colabsuper") + ".browser.routes",
+      kSecAttrAccount as String: partition.uuidString
+    ]
+  }
+  private static func read(_ partition: UUID) throws -> [String: Entry] {
+    var query = key(partition)
+    query[kSecReturnData as String] = true
+    var raw: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &raw)
+    if status == errSecItemNotFound { return [:] }
+    guard status == errSecSuccess, let data = raw as? Data, data.count <= 65536 else {
+      throw NSError(domain: "BrowserCheckpoint", code: Int(status))
+    }
+    let entries = try JSONDecoder().decode([String: Entry].self, from: data)
+    guard entries.count <= 32 else { throw NSError(domain: "BrowserCheckpoint", code: 1) }
+    return entries
+  }
+  private static func write(_ partition: UUID, _ entries: [String: Entry]) throws {
+    let query = key(partition)
+    if entries.isEmpty {
+      let status = SecItemDelete(query as CFDictionary)
+      guard status == errSecSuccess || status == errSecItemNotFound else {
+        throw NSError(domain: "BrowserCheckpoint", code: Int(status))
+      }
+      return
+    }
+    let data = try JSONEncoder().encode(entries)
+    let fields: [String: Any] = [
+      kSecValueData as String: data,
+      kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    ]
+    let update = SecItemUpdate(query as CFDictionary, fields as CFDictionary)
+    let status = update == errSecItemNotFound
+      ? SecItemAdd(query.merging(fields) { _, new in new } as CFDictionary, nil) : update
+    guard status == errSecSuccess else { throw NSError(domain: "BrowserCheckpoint", code: Int(status)) }
+  }
+  static func restore(_ partition: UUID, _ tab: String) throws -> URL? {
+    guard validID(tab), let entry = try read(partition)[tab],
+          let raw = URL(string: entry.route), let route = canonical(raw),
+          route.absoluteString == entry.route else { return nil }
+    return route
+  }
+  static func save(_ partition: UUID, _ tab: String, _ url: URL) throws {
+    guard validID(tab), let route = canonical(url) else { return }
+    var entries = try read(partition)
+    if entries[tab]?.route == route.absoluteString { return }
+    entries[tab] = Entry(route: route.absoluteString, updated: Date())
+    // Limit any crash-orphaned records. Normal explicit tab close removes them.
+    for stale in entries.sorted(by: { $0.value.updated < $1.value.updated }).prefix(max(0, entries.count - 32)) {
+      entries.removeValue(forKey: stale.key)
+    }
+    try write(partition, entries)
+  }
+  static func remove(_ partition: UUID, _ tab: String) throws {
+    var entries = try read(partition)
+    if entries.removeValue(forKey: tab) != nil { try write(partition, entries) }
+  }
+  static func clear(_ partition: UUID) throws { try write(partition, [:]) }
+}
+
 @available(iOS 16.0, *)
 private final class PairQRScannerController: UIViewController, DataScannerViewControllerDelegate {
   private let scanner = DataScannerViewController(
@@ -240,9 +417,9 @@ private final class ProfileBrowserFactory: NSObject, FlutterPlatformViewFactory 
       }
       if call.method == "safari" {
         let sites = ["colab": "https://colab.research.google.com/",
-                     "colab-notebook": "https://colab.research.google.com/github/diabyelmagico28-lab/Colab-super/blob/b52337f026d7881f95b8d252b6e4a26c38ffff32/notebooks/ColabSuper_Compact.ipynb",
-                     "kaggle-notebook": "https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/b52337f026d7881f95b8d252b6e4a26c38ffff32/notebooks/KaggleSuper_Compact.ipynb",
-                     "owned-notebook": "https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/b52337f026d7881f95b8d252b6e4a26c38ffff32/notebooks/SelfHosted_QuickConnect.ipynb",
+                     "colab-notebook": "https://colab.research.google.com/github/diabyelmagico28-lab/Colab-super/blob/872e32368bd247b10ae20a1bc487a561d8eafc44/notebooks/ColabSuper_Compact.ipynb",
+                     "kaggle-notebook": "https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/872e32368bd247b10ae20a1bc487a561d8eafc44/notebooks/KaggleSuper_Compact.ipynb",
+                     "owned-notebook": "https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/872e32368bd247b10ae20a1bc487a561d8eafc44/notebooks/SelfHosted_QuickConnect.ipynb",
                      "kaggle": "https://www.kaggle.com/code",
                      "kaggle-api-settings": "https://www.kaggle.com/settings/api",
                      "chat": "https://www.google.com/"]
@@ -265,6 +442,20 @@ private final class ProfileBrowserFactory: NSObject, FlutterPlatformViewFactory 
         return
       }
       guard #available(iOS 17.0, *) else { reply(browserError("unsupported")); return }
+      if call.method == "forgetCheckpoint" {
+        guard let args = call.arguments as? [String: String], args.count == 2,
+              let profile = args["profile"], profile.contains("browser-isolated-"),
+              let raw = partitions[profile], let id = UUID(uuidString: raw),
+              let tab = args["checkpoint"], BrowserCheckpoints.validID(tab) else {
+          reply(browserError("invalid")); return
+        }
+        // A closing view may still deliver a navigation callback; disable its
+        // checkpoint first so a late didFinish cannot recreate a revoked route.
+        self.active[id]?.allObjects.forEach { $0.forgetCheckpoint(tab) }
+        do { try BrowserCheckpoints.remove(id, tab); reply(true) }
+        catch { reply(browserError("checkpoint_clear")) }
+        return
+      }
       guard let profile = call.arguments as? String, let raw = partitions[profile],
             let id = UUID(uuidString: raw) else { reply(browserError("invalid")); return }
       guard !self.clearing.contains(id) else { reply(browserError("busy")); return }
@@ -276,6 +467,7 @@ private final class ProfileBrowserFactory: NSObject, FlutterPlatformViewFactory 
         Task { @MainActor in
           defer { self.clearing.remove(id) }
           do {
+            try BrowserCheckpoints.clear(id)
             let identifiers = await WKWebsiteDataStore.allDataStoreIdentifiers
             if identifiers.contains(id) { try await WKWebsiteDataStore.remove(forIdentifier: id) }
             let remaining = await WKWebsiteDataStore.allDataStoreIdentifiers
@@ -322,10 +514,23 @@ private final class ProfileBrowserFactory: NSObject, FlutterPlatformViewFactory 
     FlutterStandardMessageCodec.sharedInstance()
   }
   func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?) -> FlutterPlatformView {
-    guard #available(iOS 17.0, *), let profile = args as? String,
-          let raw = partitions[profile], let id = UUID(uuidString: raw),
+    guard #available(iOS 17.0, *) else { return BlockedPage() }
+    let profile: String
+    var checkpoint: String?
+    var restore = false
+    if let legacy = args as? String {
+      profile = legacy
+    } else if let values = args as? [String: Any], values.count == 3,
+              let name = values["profile"] as? String, name.contains("browser-isolated-"),
+              let tab = values["checkpoint"] as? String, BrowserCheckpoints.validID(tab),
+              let resume = values["restore"] as? Bool {
+      profile = name
+      checkpoint = tab
+      restore = resume
+    } else { return BlockedPage() }
+    guard let raw = partitions[profile], let id = UUID(uuidString: raw),
           !clearing.contains(id) else { return BlockedPage() }
-    let page = ProfilePage(frame, viewId, id, messenger)
+    let page = ProfilePage(frame, viewId, id, messenger, checkpoint, restore)
     let pages = active[id] ?? NSHashTable<ProfilePage>.weakObjects()
     pages.add(page)
     active[id] = pages
@@ -482,9 +687,21 @@ private final class ProfilePage: NSObject, FlutterPlatformView, WKNavigationDele
     }
   }
   private var safeReturn: URL?
+  private let partition: UUID
+  private var checkpoint: String?
+  private var restoreCheckpoint: Bool
+  private var checkpointFailed = false
+  private var checkpointObservation: NSKeyValueObservation?
   private let channel: FlutterMethodChannel
+  func forgetCheckpoint(_ tab: String) {
+    if checkpoint == tab { checkpoint = nil; restoreCheckpoint = false }
+  }
   @available(iOS 17.0, *)
-  init(_ frame: CGRect, _ viewId: Int64, _ id: UUID, _ messenger: FlutterBinaryMessenger) {
+  init(_ frame: CGRect, _ viewId: Int64, _ id: UUID, _ messenger: FlutterBinaryMessenger,
+       _ checkpoint: String?, _ restore: Bool) {
+    self.partition = id
+    self.checkpoint = checkpoint
+    self.restoreCheckpoint = restore
     let config = WKWebViewConfiguration()
     config.websiteDataStore = WKWebsiteDataStore(forIdentifier: id)
     web = WKWebView(frame: frame, configuration: config)
@@ -492,6 +709,17 @@ private final class ProfilePage: NSObject, FlutterPlatformView, WKNavigationDele
     super.init()
     web.navigationDelegate = self
     web.allowsBackForwardNavigationGestures = true
+    if checkpoint != nil {
+      // Kaggle and Colab can use same-document History API navigation.
+      // Observe visible URL changes in an already rendered document, without
+      // running JS, polling, holding a background task or touching a runtime.
+      checkpointObservation = web.observe(\.url, options: [.new]) { [weak self] page, _ in
+        guard let self = self, let displayed = self.pageURL,
+              !page.isLoading, let current = page.url, current.host == displayed.host,
+              let route = BrowserCheckpoints.canonical(current) else { return }
+        self.recordCheckpoint(route)
+      }
+    }
     channel.setMethodCallHandler { [weak self] call, reply in
       guard let self = self else { reply(browserError("closed")); return }
       let page = self.web
@@ -501,13 +729,27 @@ private final class ProfilePage: NSObject, FlutterPlatformView, WKNavigationDele
           reply(browserError("scope")); return
         }
         self.chatStep(call.arguments, reply)
-      case "load":
+      case "load", "restore":
         guard let raw = call.arguments as? String, raw.utf8.count <= 4096,
               let url = URL(string: raw), safePage(url) else { reply(browserError("invalid")); return }
-        if let host = url.host, ["colab.research.google.com", "www.kaggle.com"].contains(host) {
-          self.safeReturn = URL(string: "https://"+host+"/")
+        var destination = url
+        let shouldRestore = call.method == "restore" && self.restoreCheckpoint
+        self.restoreCheckpoint = false
+        if shouldRestore, let tab = self.checkpoint {
+          do {
+            if let restored = try BrowserCheckpoints.restore(id, tab) { destination = restored }
+          } catch {
+            self.checkpointFailed = true
+            self.send("failed")
+            reply(browserError("checkpoint_read")); return
+          }
         }
-        reply(page.load(URLRequest(url: url, timeoutInterval: 30)) != nil)
+        if let host = destination.host?.lowercased(),
+           ["colab.research.google.com", "www.kaggle.com", "kaggle.com"].contains(host) {
+          self.safeReturn = BrowserCheckpoints.canonical(destination) ??
+            URL(string: "https://" + host + "/")
+        }
+        reply(page.load(URLRequest(url: destination, timeoutInterval: 30)) != nil)
       case "recover":
         // Never replay a submitted form or an authentication redirect.
         guard let url = self.safeReturn else { reply(false); return }
@@ -522,6 +764,7 @@ private final class ProfilePage: NSObject, FlutterPlatformView, WKNavigationDele
   }
   func view() -> UIView { web }
   deinit {
+    checkpointObservation?.invalidate()
     channel.setMethodCallHandler(nil)
     web.navigationDelegate = nil
     web.stopLoading()
@@ -531,6 +774,7 @@ private final class ProfilePage: NSObject, FlutterPlatformView, WKNavigationDele
     pageURL = status == "ready" ? web.url : nil
     channel.invokeMethod("state", arguments: [
       "document": document,
+      "checkpointFailed": checkpointFailed,
       "status": status, "host": web.url?.host ?? "", "back": web.canGoBack, "forward": web.canGoForward
     ])
   }
@@ -560,13 +804,19 @@ private final class ProfilePage: NSObject, FlutterPlatformView, WKNavigationDele
   }
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { send("loading") }
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    if let url = webView.url, safePage(url), let host = url.host,
-       ["colab.research.google.com", "www.kaggle.com"].contains(host),
-       url.query == nil, url.fragment == nil, url.port == nil,
-       url.path.range(of: "^/(drive/[a-zA-Z0-9_-]+|code(/[a-zA-Z0-9_-]+){0,2})?/?$", options: .regularExpression) != nil {
-      safeReturn = url
+    if let url = webView.url, let route = BrowserCheckpoints.canonical(url) {
+      recordCheckpoint(route)
     }
     send("ready")
+  }
+  private func recordCheckpoint(_ route: URL) {
+    safeReturn = route
+    if let tab = checkpoint {
+      do {
+        try BrowserCheckpoints.save(partition, tab, route)
+        checkpointFailed = false
+      } catch { checkpointFailed = true }
+    }
   }
   private func failed(_ error: Error) {
     let e = error as NSError

@@ -4,6 +4,7 @@ import '../../../core/runtime/model_library_data.dart';
 import '../../../core/runtime/runtime_sessions.dart';
 import 'model_compat.dart';
 import 'model_manager.dart';
+import 'model_store_filters.dart';
 
 /// Unified offline catalog covering verified GGUF, Ollama, and Uncensored models.
 /// Only a connected server may download or run a model. Local estimates are never
@@ -11,6 +12,15 @@ import 'model_manager.dart';
 class ModelLibrary extends StatefulWidget {
   const ModelLibrary(this.sessions, {super.key});
   final RuntimeSessions sessions;
+
+  static Future<void> open(BuildContext context, RuntimeSessions sessions) {
+    final hosts = sessions.hosts.toList(growable: false);
+    if (hosts.length == 1)
+      return ModelManager.open(context, sessions, hosts.single);
+    return Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => ModelLibrary(sessions),
+    ));
+  }
 
   @override
   State<ModelLibrary> createState() => _ModelLibraryState();
@@ -23,10 +33,12 @@ class _ModelLibraryState extends State<ModelLibrary> {
   String tierFilter = 'all';
   String? server;
   bool singleCard = false;
+  String sizeFilter = 'all';
+  bool guide = false;
 
   static const sourceLabels = {
     'all': 'الكل',
-    'gguf': 'المعتمدة (GGUF)',
+    'gguf': 'مرجع GGUF',
     'ollama': 'Ollama',
     'uncensored': 'Uncensored',
   };
@@ -77,109 +89,96 @@ class _ModelLibraryState extends State<ModelLibrary> {
           (sourceFilter == 'uncensored' && isUnc);
       final matchesTier = tierFilter == 'all' || tier == tierFilter;
       final matchesSingle = !singleCard || req <= 13000;
-      final matchesQuery = needle.isEmpty ||
-          m.values.join(' ').toLowerCase().contains(needle);
-      return matchesCategory &&
+      final matchesQuery =
+          needle.isEmpty || m.values.join(' ').toLowerCase().contains(needle);
+      final size = (m['sizeBytes'] as num?) ?? (m['size'] as num?) ?? 0;
+      return matchesModelSize(sizeFilter, size) &&
+          matchesCategory &&
           matchesSource &&
           matchesTier &&
           matchesSingle &&
           matchesQuery;
     }).toList(growable: false);
 
-    return AlertDialog(
-      title: const Text('مكتبة النماذج المحلية'),
-      scrollable: true,
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text(
-              'تصفّح المكتبة دون إنترنت. التنزيل والتشغيل على السيرفر المتصل فقط (وليس على الهاتف)، ولا يتم تنزيل أي نموذج تلقائيًا.'),
-          if (hosts.isEmpty)
-            const Text('لا يوجد سيرفر متصل. اتصل أولًا لإدارة النماذج.')
-          else ...[
-            DropdownButton<String>(
-              isExpanded: true,
-              value: selected,
-              hint: const Text('اختر السيرفر'),
-              items: hosts
-                  .map((h) => DropdownMenuItem(value: h, child: Text(h)))
-                  .toList(),
-              onChanged: (h) => setState(() => server = h),
-            ),
-            FilledButton(
-              onPressed: selected == null
-                  ? null
-                  : () {
-                      showDialog<void>(
-                        context: context,
-                        builder: (_) => ModelManager(widget.sessions, selected),
-                      );
-                    },
-              child: const Text('إدارة النماذج على السيرفر المختار'),
-            ),
-          ],
-          const SizedBox(height: 8),
-          TextField(
-            key: const ValueKey('local-library-search'),
-            decoration: const InputDecoration(labelText: 'ابحث في النماذج'),
-            onChanged: (v) => setState(() => query = v.trim()),
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 4,
-            runSpacing: 4,
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('متجر النماذج')),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             children: [
-              for (final item in sourceLabels.entries)
-                ChoiceChip(
-                  label: Text(item.value),
-                  selected: sourceFilter == item.key,
-                  onSelected: (_) => setState(() => sourceFilter = item.key),
+              const Text(
+                  'اختر السيرفر لاستكشاف المصادر مباشرة. المقترحات أدناه دليل مرجعي غير متحقق الآن، وليست إثبات إتاحة للتنزيل.'),
+              if (hosts.isEmpty)
+                const Text('لا يوجد سيرفر متصل. اتصل أولًا لإدارة النماذج.')
+              else ...[
+                DropdownButton<String>(
+                  isExpanded: true,
+                  value: selected,
+                  hint: const Text('اختر السيرفر'),
+                  items: hosts
+                      .map((h) => DropdownMenuItem(value: h, child: Text(h)))
+                      .toList(),
+                  onChanged: (h) => setState(() => server = h),
                 ),
+                FilledButton(
+                  onPressed: selected == null
+                      ? null
+                      : () {
+                          ModelManager.open(context, widget.sessions, selected);
+                        },
+                  child: const Text('إدارة النماذج على السيرفر المختار'),
+                ),
+              ],
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                icon: Icon(guide
+                    ? Icons.visibility_off_outlined
+                    : Icons.library_books_outlined),
+                onPressed: () => setState(() => guide = !guide),
+                label: Text(
+                    guide ? 'إخفاء الدليل المرجعي' : 'استعراض دليل دون اتصال'),
+              ),
+              if (guide) ...[
+                const SizedBox(height: 8),
+                TextField(
+                  key: const ValueKey('local-library-search'),
+                  decoration:
+                      const InputDecoration(labelText: 'ابحث في النماذج'),
+                  onChanged: (v) => setState(() => query = v.trim()),
+                ),
+                const SizedBox(height: 6),
+                ModelStoreFilters(
+                  groups: [
+                    ModelFilterGroup('source', 'المصدر', sourceLabels,
+                        sourceFilter, (v) => setState(() => sourceFilter = v)),
+                    ModelFilterGroup('task', 'المهمة', taskCategoryLabels,
+                        category, (v) => setState(() => category = v)),
+                    ModelFilterGroup(
+                        'memory',
+                        'ذاكرة الكروت',
+                        offlineTierLabels,
+                        tierFilter,
+                        (v) => setState(() => tierFilter = v)),
+                    ModelFilterGroup('size', 'حجم الملفات', modelSizeLabels,
+                        sizeFilter, (v) => setState(() => sizeFilter = v)),
+                  ],
+                  extra: FilterChip(
+                    label: const Text('تقدير يناسب كارت 16GB'),
+                    selected: singleCard,
+                    onSelected: (v) => setState(() => singleCard = v),
+                  ),
+                ),
+                const Text(
+                    'تقدير الذاكرة للنموذج وسياق 4096 فقط. القرار الفعلي يعتمد على الكروت الموثوقة والحجز والذاكرة الحرة في السيرفر.'),
+                if (rows.isEmpty) const Text('لا توجد نماذج مطابقة'),
+                for (final row in rows) _buildCard(row),
+              ],
             ],
           ),
-          const SizedBox(height: 4),
-          Wrap(
-            spacing: 4,
-            runSpacing: 4,
-            children: [
-              for (final item in taskCategoryLabels.entries)
-                ChoiceChip(
-                  label: Text(item.value),
-                  selected: category == item.key,
-                  onSelected: (_) => setState(() => category = item.key),
-                ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Wrap(
-            spacing: 4,
-            runSpacing: 4,
-            children: [
-              for (final item in offlineTierLabels.entries)
-                ChoiceChip(
-                  label: Text(item.value),
-                  selected: tierFilter == item.key,
-                  onSelected: (_) => setState(() => tierFilter = item.key),
-                ),
-            ],
-          ),
-          FilterChip(
-            label: const Text('تقدير يناسب كارت 16GB'),
-            selected: singleCard,
-            onSelected: (v) => setState(() => singleCard = v),
-          ),
-          const Text(
-              'تقدير الذاكرة للنموذج وسياق 4096 فقط. القرار الفعلي يعتمد على الكروت الموثوقة والحجز والذاكرة الحرة في السيرفر.'),
-          if (rows.isEmpty) const Text('لا توجد نماذج مطابقة'),
-          for (final row in rows) _buildCard(row),
-        ],
+        ),
       ),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('إغلاق')),
-      ],
     );
   }
 
@@ -199,7 +198,7 @@ class _ModelLibraryState extends State<ModelLibrary> {
         subtitle: Text(
           '${taskCategoryLabels[row['category']] ?? row['category']} · ${row['quant']} · ${formatBytes(sizeBytes)}\n'
           'VRAM تقديري ${formatMiB(reqMiB)} · ${gpuTierLabel(tier)}'
-          '${isUnc ? ' · Uncensored' : ''}',
+          '${isUnc ? ' · Uncensored' : ''}\nغير متحقق الآن',
         ),
         children: [
           Padding(
@@ -218,7 +217,7 @@ class _ModelLibraryState extends State<ModelLibrary> {
                   textDirection: TextDirection.ltr,
                 ),
                 const Text(
-                    'Metadata موثقة. لا يُعتبر النموذج منزلًا أو مجربًا من مجرد ظهوره.'),
+                    'اقتراح غير متحقق الآن. افحص المصدر والملفات على السيرفر قبل التنزيل.'),
               ],
             ),
           ),

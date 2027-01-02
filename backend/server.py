@@ -22,6 +22,9 @@ from .browser_agent import decide
 from .remote_reader import RemoteReader
 from .contract import Contract, API
 from .notebook_pairing import NotebookGrants
+from .plugin_store import PluginStore
+from .plugin_remote import PluginError
+from .plugin_bundle import BundleError
 from .chat_jobs import ChatJobs
 from .task_notices import TaskPublisher
 from .hub_api import Manager, configured, inspect_public_repo, search_public
@@ -46,6 +49,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
     notices = TaskPublisher()
     jobs = ChatJobs(pool, providers, locks, allow_generation, database, notify=notices.enqueue)
     manager = Manager(engine, jobs)
+    extensions = PluginStore(host, pool.epoch, database)
     sockets = set()
     # Expiring, bounded per-process challenges. Replays never renew a challenge.
     challenges = {}
@@ -132,6 +136,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
         await agent.close()
         await jobs.close()
         await manager.close()
+        extensions.close()
         for socket in tuple(sockets):
             await socket.close(code=1001)
 
@@ -322,6 +327,12 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
                     source=payload.get('source') or 'huggingface',
                     preset=payload.get('preset'),
                 ))
+            if payload.get("action") == "model_preflight" and payload.get("epoch") == pool.epoch:
+                try:
+                    async with asyncio.timeout(30):
+                        return reply(**await manager.preflight(payload, client))
+                except TimeoutError:
+                    raise web.HTTPServiceUnavailable(text="model_source_unreachable")
             if payload.get('action')=='hf_inspect' and payload.get('epoch')==pool.epoch:
                 return reply(**await inspect_public_repo(
                     client,
@@ -362,6 +373,21 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
             raise web.HTTPServiceUnavailable()
 
     app.router.add_post("/v1/agent/factory", factory_request)
+
+    async def extension_request(request):
+        # Add-ons require the existing authenticated v3 session, not a legacy token.
+        if not secrets.compare_digest(request.headers.get("Authorization", "").encode(), contract.bearer):
+            raise web.HTTPForbidden()
+        payload = await body(request)
+        try:
+            return reply(**await extensions.handle(payload))
+        except (PluginError, BundleError) as error:
+            return reply(error=str(error))
+        except (OSError, ValueError, TypeError, RecursionError):
+            return reply(error="invalid_or_unavailable_extension_request")
+
+    app.router.add_post("/v1/extensions", extension_request)
+
 
     async def agent_task(request):
         try:

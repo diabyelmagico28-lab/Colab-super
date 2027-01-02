@@ -210,6 +210,21 @@ class _HubSessions extends RuntimeSessions {
   @override
   Future<Json> modelRequest(String host, Json payload) async {
     extendedCalls.add(payload);
+    if (payload['action'] == 'model_preflight') {
+      return {
+        'verified': true,
+        'resourcesFit': true,
+        'engineReady': true,
+        'startReady': true,
+        'diskFits': true,
+        'size': 5000000000,
+        'requiredMiB': 6800,
+        'availableMiB': 12000,
+        'devices': [0],
+        'revision': payload['revision'] ?? 'a' * 40,
+        'digest': 'b' * 64,
+      };
+    }
     if (payload['action'] == 'setup_engine' && payload['engine'] == 'llama') {
       configured = true;
     } else if (payload['action'] == 'setup_engine' &&
@@ -231,12 +246,35 @@ void main() {
     await tester.pumpAndSettle();
     expect(extendedModelCatalogRows.length, greaterThanOrEqualTo(30));
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Uncensored'));
+    await tester.tap(find.text('استعراض دليل دون اتصال'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('تصفية النماذج'));
+    await tester.pumpAndSettle();
+    final source = find.byKey(const ValueKey('model-filter-source'));
+    await tester.ensureVisible(source);
+    await tester.tap(source);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Uncensored').last);
+    await tester.pumpAndSettle();
+    final memory = find.byKey(const ValueKey('model-filter-memory'));
+    await tester.ensureVisible(memory);
+    await tester.scrollUntilVisible(
+        find.textContaining('Dolphin 3 8B (Uncensored)'), 160,
+        scrollable: find
+            .descendant(
+                of: find.byType(ListView), matching: find.byType(Scrollable))
+            .first);
     expect(find.textContaining('Dolphin 3 8B (Uncensored)'), findsOneWidget);
     expect(find.text('Qwen2.5-Coder-7B'), findsNothing);
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'A100 40GB+'));
+    await tester.scrollUntilVisible(memory, -160,
+        scrollable: find
+            .descendant(
+                of: find.byType(ListView), matching: find.byType(Scrollable))
+            .first);
+    await tester.tap(memory);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('A100 40GB+').last);
     await tester.pumpAndSettle();
     expect(find.textContaining('Dolphin 3 8B (Uncensored)'), findsNothing);
   });
@@ -248,6 +286,8 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: ModelManager(s, 'hub')));
     await tester.pumpAndSettle();
 
+    await tester.tap(find.text('الموارد'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('Tesla T4'), findsOneWidget);
     expect(find.text('HF_TOKEN مفعّل'), findsOneWidget);
     expect(find.text('حفظ على Google Drive'), findsOneWidget);
@@ -295,23 +335,45 @@ void main() {
     await tester.ensureVisible(find.byKey(const ValueKey('search')));
     await tester.enterText(find.byKey(const ValueKey('search')), 'qwen3');
     await tester.pump();
-    await tester.ensureVisible(find.text('إرسال البحث إلى Hugging Face فقط'));
-    await tester.tap(find.text('إرسال البحث إلى Hugging Face فقط'));
+    await tester.ensureVisible(find.text('بحث Hugging Face'));
+    await tester.tap(find.text('بحث Hugging Face'));
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.text('huihui-ai/Qwen3-Abliterated-GGUF'));
-    await tester.tap(find.text('huihui-ai/Qwen3-Abliterated-GGUF'));
+    await tester.scrollUntilVisible(
+        find.text('huihui-ai/Qwen3-Abliterated-GGUF').hitTestable(), 140,
+        scrollable: find
+            .descendant(
+                of: find.byType(ListView), matching: find.byType(Scrollable))
+            .first);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('عرض ملفات GGUF والتحميل'));
-    await tester.tap(find.text('عرض ملفات GGUF والتحميل'));
+    await tester
+        .tap(find.text('huihui-ai/Qwen3-Abliterated-GGUF').hitTestable());
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+        find.text('عرض ملفات GGUF والتحميل').hitTestable(), 130,
+        scrollable: find
+            .descendant(
+                of: find.byType(ListView), matching: find.byType(Scrollable))
+            .first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('عرض ملفات GGUF والتحميل').hitTestable());
     await tester.pumpAndSettle();
 
-    expect(find.text('⭐ الأنسب لكرتك'), findsOneWidget);
-    expect(find.text('ممتاز لكرتك'), findsWidgets);
-    await tester.ensureVisible(find.text('تحميل وتشغيل على السيرفر').first);
+    expect(find.text('⭐ أفضل تقدير للكرت'), findsOneWidget);
+    expect(find.text('تقدير مناسب لكرتك'), findsWidgets);
+    await tester.scrollUntilVisible(
+        find.text('تحميل وتشغيل على السيرفر').first.hitTestable(), 130,
+        scrollable: find
+            .descendant(
+                of: find.byType(ListView), matching: find.byType(Scrollable))
+            .first);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('تحميل وتشغيل على السيرفر').first);
     await tester.pumpAndSettle();
-
+    expect(s.extendedCalls.last['action'], 'model_preflight');
+    await tester.tap(
+        find.widgetWithText(FilledButton, 'تحميل وتشغيل على السيرفر').last);
+    await tester.pumpAndSettle();
     expect(s.extendedCalls.last['action'], 'hf_install_start');
     expect(s.extendedCalls.last['repo'], 'huihui-ai/Qwen3-Abliterated-GGUF');
     expect(s.extendedCalls.last['file'], 'qwen3-Q4_K_M.gguf');
@@ -331,10 +393,14 @@ void main() {
     await tester.enterText(find.byType(TextField).last, 'dolphin3:8b');
     await tester.tap(find.text('تنزيل وتشغيل على السيرفر'));
     await tester.pumpAndSettle();
-
+    expect(s.extendedCalls.last['action'], 'model_preflight');
+    await tester.tap(
+        find.widgetWithText(FilledButton, 'تحميل وتشغيل على السيرفر').last);
+    await tester.pumpAndSettle();
     expect(s.extendedCalls.last, {
       'action': 'ollama_install_start',
       'tag': 'dolphin3:8b',
+      'digest': 'b' * 64,
     });
   });
 
@@ -345,12 +411,32 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: ModelManager(s, 'hub')));
     await tester.pumpAndSettle();
 
+    await tester.scrollUntilVisible(
+        find.textContaining('Llama 3.3 70B (A100)'), 180,
+        scrollable: find
+            .descendant(
+                of: find.byType(ListView), matching: find.byType(Scrollable))
+            .first);
     expect(find.textContaining('Llama 3.3 70B (A100)'), findsOneWidget);
-    await tester
-        .ensureVisible(find.widgetWithText(ChoiceChip, 'المتوافق مع كرتي'));
-    await tester.tap(find.widgetWithText(ChoiceChip, 'المتوافق مع كرتي'));
+    await tester.scrollUntilVisible(find.text('تصفية النماذج'), -180,
+        scrollable: find
+            .descendant(
+                of: find.byType(ListView), matching: find.byType(Scrollable))
+            .first);
+    await tester.tap(find.text('تصفية النماذج'));
     await tester.pumpAndSettle();
-
+    final memory = find.byKey(const ValueKey('model-filter-memory'));
+    await tester.ensureVisible(memory);
+    await tester.tap(memory);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('المتوافق مع كرتي').last);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+        find.textContaining('Dolphin 3 8B (Uncensored)'), 140,
+        scrollable: find
+            .descendant(
+                of: find.byType(ListView), matching: find.byType(Scrollable))
+            .first);
     expect(find.textContaining('Dolphin 3 8B (Uncensored)'), findsOneWidget);
     expect(find.textContaining('Llama 3.3 70B (A100)'), findsNothing);
   });

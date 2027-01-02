@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../models/runtime_connection.dart';
+import '../runtime/browser_checkpoint.dart';
 import '../models/chat_models.dart';
 import 'workspace_storage.dart';
 
@@ -123,6 +124,7 @@ WorkspaceData decodeWorkspace(String source) {
   // A broken checkpoint must not discard a readable conversation or trigger a request.
   final tabs = root['browserTabs'];
   if (tabs is List && tabs.length <= 6) {
+    final routeIds = <String>{};
     for (final row in tabs) {
       if (row is! _Row ||
           !const {'browser-isolated-1', 'browser-isolated-2'}
@@ -131,7 +133,10 @@ WorkspaceData decodeWorkspace(String source) {
       data.browserTabs.add({
         'profile': row['profile'],
         'site': row['site'],
-        'selected': row['selected'] == true
+        'selected': row['selected'] == true,
+        if (validBrowserCheckpointId(row['routeId']) &&
+            routeIds.add(row['routeId'] as String))
+          'routeId': row['routeId'],
       });
     }
   }

@@ -207,8 +207,13 @@ void main() {
       if (m.method == 'create') {
         final args = m.arguments;
         expect(args['viewType'], 'colab_super/page');
-        created.add(const StandardMessageCodec().decodeMessage(
-            ByteData.sublistView(args['params'] as Uint8List)) as String);
+        final params = const StandardMessageCodec().decodeMessage(
+            ByteData.sublistView(args['params'] as Uint8List)) as Map;
+        expect(params.keys,
+            unorderedEquals(['profile', 'checkpoint', 'restore']));
+        expect(params['checkpoint'], matches(r'^[a-f0-9]{32}$'));
+        expect(params['restore'], isFalse);
+        created.add(params['profile'] as String);
         final page = MethodChannel('colab_super/tab/${args['id']}');
         channels.add(page);
         messenger.setMockMethodCallHandler(page, (call) async {
@@ -533,7 +538,7 @@ void main() {
     expect(pages, hasLength(2));
     await press(find.byTooltip('استعادة المتصفح'));
     expect(pages, hasLength(3));
-    expect(actions.last, 'load');
+    expect(actions.last, 'restore');
     expect(find.text(profiles[2].label.split(' · ').first), findsOneWidget);
     await press(find.byTooltip('إغلاق التبويب'));
     await press(find.byTooltip('إغلاق التبويب'));
@@ -645,5 +650,50 @@ void main() {
     final decoded = decodeWorkspace(snapshot);
     expect(decoded.browserTabs.first['site'], 'colab');
     expect(decoded.browserTabs, hasLength(6));
+  });
+  testWidgets('app resume recovers a terminated minimized view exactly once', (
+    t,
+  ) async {
+    final deck = c.browserDeck;
+    final pages = <MethodChannel>[], calls = <String>[];
+    addTearDown(() {
+      for (final page in pages) {
+        messenger.setMockMethodCallHandler(page, null);
+      }
+    });
+    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
+      m,
+    ) async {
+      if (m.method == 'create') {
+        final page = MethodChannel('colab_super/tab/${m.arguments['id']}');
+        pages.add(page);
+        messenger.setMockMethodCallHandler(page, (call) async {
+          calls.add(call.method);
+          return true;
+        });
+      }
+      return null;
+    });
+    await panel(t);
+    deck.add(profiles[1], BrowserDeck.sites['colab']!);
+    await t.pumpAndSettle();
+    deck.minimize();
+    await t.pumpAndSettle();
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    final page = pages.single;
+    await messenger.handlePlatformMessage(
+      page.name,
+      page.codec.encodeMethodCall(MethodCall('state', state('terminated'))),
+      null,
+    );
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pumpAndSettle();
+    expect(deck.visible, isFalse);
+    expect(calls, ['load', 'recover']);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pumpAndSettle();
+    expect(calls, ['load', 'recover']);
+    expect(pages, hasLength(1));
   });
 }

@@ -34,6 +34,7 @@ _MODELSCOPE_DOWNLOAD_HOSTS = {
     "modelscope.cn",
     "www.modelscope.cn",
     "cdn-lfs.modelscope.cn",
+    "cdn-lfs-cn-1.modelscope.cn",  # Verified ModelScope signed LFS object endpoint.
     "modelscope.oss-cn-beijing.aliyuncs.com",
 }
 

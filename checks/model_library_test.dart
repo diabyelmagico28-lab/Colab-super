@@ -20,6 +20,24 @@ class _LibrarySessions extends RuntimeSessions {
   }
 }
 
+Future<void> _openGuide(WidgetTester t) async {
+  await t.tap(find.text('استعراض دليل دون اتصال'));
+  await t.pumpAndSettle();
+}
+
+Future<void> _chooseFilter(WidgetTester t, String filter, String value) async {
+  final group = find.byKey(const ValueKey('model-store-filters'));
+  await t.ensureVisible(group);
+  await t.tap(find.text('تصفية النماذج'));
+  await t.pumpAndSettle();
+  final dropdown = find.byKey(ValueKey('model-filter-$filter'));
+  await t.ensureVisible(dropdown);
+  await t.tap(dropdown);
+  await t.pumpAndSettle();
+  await t.tap(find.text(value).last);
+  await t.pumpAndSettle();
+}
+
 void main() {
   testWidgets('offline library is searchable without touching any server',
       (t) async {
@@ -29,6 +47,7 @@ void main() {
     expect(modelLibraryRows.length, greaterThanOrEqualTo(16));
     expect(find.text('لا يوجد سيرفر متصل. اتصل أولًا لإدارة النماذج.'),
         findsOneWidget);
+    await _openGuide(t);
     await t.enterText(
         find.byKey(const ValueKey('local-library-search')), 'phi-4');
     await t.pumpAndSettle();
@@ -46,14 +65,36 @@ void main() {
     final sessions = _LibrarySessions([]);
     await t.pumpWidget(MaterialApp(home: ModelLibrary(sessions)));
     await t.pumpAndSettle();
-    await t.tap(find.widgetWithText(ChoiceChip, 'برمجة'));
-    await t.pumpAndSettle();
+    await _openGuide(t);
+    await _chooseFilter(t, 'task', 'برمجة');
     expect(find.text('Phi-4 14B'), findsNothing);
+    await t.ensureVisible(
+        find.widgetWithText(FilterChip, 'تقدير يناسب كارت 16GB'));
     await t.tap(find.widgetWithText(FilterChip, 'تقدير يناسب كارت 16GB'));
     await t.pumpAndSettle();
     expect(find.text('Qwen2.5-Coder-32B'), findsNothing);
+    await t.scrollUntilVisible(find.text('تصفية النماذج').hitTestable(), -140,
+        scrollable: find
+            .descendant(
+                of: find.byType(ListView), matching: find.byType(Scrollable))
+            .first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('تصفية النماذج').hitTestable());
+    await t.pumpAndSettle();
+    await t.scrollUntilVisible(
+        find.byKey(const ValueKey('local-library-search')).hitTestable(), -140,
+        scrollable: find
+            .descendant(
+                of: find.byType(ListView), matching: find.byType(Scrollable))
+            .first);
+    await t.pumpAndSettle();
     await t.enterText(find.byKey(const ValueKey('local-library-search')), '7b');
     await t.pumpAndSettle();
+    await t.scrollUntilVisible(find.text('Qwen2.5-Coder-7B'), 180,
+        scrollable: find
+            .descendant(
+                of: find.byType(ListView), matching: find.byType(Scrollable))
+            .first);
     expect(find.text('Qwen2.5-Coder-7B'), findsOneWidget);
     expect(sessions.calls, isEmpty);
   });
@@ -78,6 +119,9 @@ void main() {
     await t.pumpAndSettle();
     expect(sessions.calls, ['b-server:null:null']);
     expect(find.textContaining('مدير النماذج · b-server'), findsOneWidget);
+    expect(find.text('تجهيز المحركات على السيرفر'), findsOneWidget);
+    await t.tap(find.text('الموارد'));
+    await t.pumpAndSettle();
     expect(find.textContaining('جهّز محرك النموذج'), findsOneWidget);
   });
 }

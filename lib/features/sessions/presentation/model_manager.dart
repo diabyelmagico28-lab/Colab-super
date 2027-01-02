@@ -3,16 +3,26 @@ import 'package:flutter/material.dart';
 import '../../../core/runtime/runtime_sessions.dart';
 import '../../../core/runtime/session_transport.dart';
 import 'model_compat.dart';
+import 'model_preflight_dialog.dart';
+import 'model_store_filters.dart';
 
 class ModelManager extends StatefulWidget {
   const ModelManager(this.sessions, this.host, {super.key});
   final RuntimeSessions sessions;
   final String host;
+
+  static Future<void> open(
+          BuildContext context, RuntimeSessions sessions, String host) =>
+      Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => ModelManager(sessions, host),
+      ));
+
   @override
   State<ModelManager> createState() => _ModelManagerState();
 }
 
-class _ModelManagerState extends State<ModelManager> {
+class _ModelManagerState extends State<ModelManager>
+    with WidgetsBindingObserver {
   Json? data;
   final controller = TextEditingController();
   int generation = 0;
@@ -24,6 +34,8 @@ class _ModelManagerState extends State<ModelManager> {
   String sourceFilter = 'all';
   String tierFilter = 'all';
   String taskFilter = 'all';
+  String sizeFilter = 'all';
+  String section = 'explore';
   String? searchSource;
   String? expandedRepo;
   Json? inspectedRepo;
@@ -45,7 +57,9 @@ class _ModelManagerState extends State<ModelManager> {
 
   static const _sourceChips = {
     'all': 'الكل',
-    'gguf': 'المعتمدة',
+    'gguf': 'GGUF',
+    'huggingface': 'Hugging Face',
+    'modelscope': 'ModelScope',
     'ollama': 'Ollama',
     'uncensored': 'Uncensored',
     'installed': 'المثبّتة',
@@ -54,14 +68,21 @@ class _ModelManagerState extends State<ModelManager> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     refresh();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     timer?.cancel();
     controller.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) refresh();
   }
 
   Future<void> _syncProvidersQuietly() async {
@@ -78,11 +99,29 @@ class _ModelManagerState extends State<ModelManager> {
       error = null;
     });
     try {
+      final target = widget.sessions.lookup(widget.host);
       final value =
           await widget.sessions.manage(widget.host, action: action, id: id);
       if (!mounted) return;
+      if (widget.sessions.lookup(widget.host) != target) {
+        data = null;
+        error = 'تغيرت جلسة السيرفر أثناء الطلب. أعد تحديث الحالة.';
+        return;
+      }
       final prevAction = data?['action'];
       data = value;
+      if (value['error'] == null &&
+          value['action'] == null &&
+          (prevAction != null ||
+              ['start', 'install_start', 'download'].contains(action)) &&
+          ((value['models'] as List?)
+                      ?.any((m) => m is Json && m['present'] == true) ==
+                  true ||
+              (value['catalog'] as List?)
+                      ?.any((m) => m is Json && m['installed'] == true) ==
+                  true)) {
+        section = 'installed';
+      }
       if (value['action'] != null) {
         timer = Timer(const Duration(seconds: 2), () => refresh());
       } else if (prevAction != null ||
@@ -107,9 +146,26 @@ class _ModelManagerState extends State<ModelManager> {
       error = null;
     });
     try {
+      final target = widget.sessions.lookup(widget.host);
       final value = await widget.sessions.modelRequest(widget.host, payload);
       if (!mounted) return;
+      if (widget.sessions.lookup(widget.host) != target) {
+        data = null;
+        error = 'تغيرت جلسة السيرفر أثناء الطلب. أعد تحديث الحالة.';
+        return;
+      }
       data = value;
+      if (value['error'] == null &&
+          value['action'] == null &&
+          const [
+            'ollama_start',
+            'ollama_install_start',
+            'ollama_pull',
+            'hf_install_start',
+            'hf_download'
+          ].contains(payload['action'])) {
+        section = 'installed';
+      }
       if (value['action'] != null) {
         timer = Timer(const Duration(seconds: 2), () => refresh());
       } else {
@@ -136,6 +192,10 @@ class _ModelManagerState extends State<ModelManager> {
       searching = true;
       searchError = null;
       searchSource = source;
+      public = null;
+      if (sourceFilter != 'all' &&
+          sourceFilter != 'gguf' &&
+          sourceFilter != 'uncensored') sourceFilter = source;
       inspectedRepo = null;
       expandedRepo = null;
     });
@@ -175,7 +235,8 @@ class _ModelManagerState extends State<ModelManager> {
 
   Future<void> inspectRepo(String repo, String source) async {
     final target = widget.sessions.lookup(widget.host);
-    if (target == null || inspectingRepo || waiting) return;
+    if (target == null || inspectingRepo || waiting || searching) return;
+    final request = ++generation;
     setState(() {
       inspectingRepo = true;
       searchError = null;
@@ -190,12 +251,32 @@ class _ModelManagerState extends State<ModelManager> {
         'source': source,
         'devices': widget.sessions.modelDevices(widget.host),
       });
-      if (!mounted || expandedRepo != repo) return;
+      if (!mounted ||
+          expandedRepo != repo ||
+          generation != request ||
+          widget.sessions.lookup(widget.host) != target) return;
+      if (result['id'] != repo ||
+          result['source'] != source ||
+          result['revision'] is! String ||
+          result['variants'] is! List) {
+        throw const FormatException('Invalid model metadata');
+      }
+      for (final v in result['variants'] as List) {
+        if (v is! Json ||
+            v['file'] is! String ||
+            v['name'] is! String ||
+            v['size'] is! num ||
+            v['requiredMiB'] is! num) {
+          throw const FormatException('Invalid variant');
+        }
+      }
       inspectedRepo = result;
     } catch (_) {
-      if (mounted) searchError = 'تعذّر قراءة ملفات GGUF من المستودع';
+      if (mounted && generation == request)
+        searchError = 'تعذّر قراءة ملفات GGUF من المستودع';
     } finally {
-      if (mounted) setState(() => inspectingRepo = false);
+      if (mounted && generation == request)
+        setState(() => inspectingRepo = false);
     }
   }
 
@@ -205,50 +286,117 @@ class _ModelManagerState extends State<ModelManager> {
       builder: (_) => const _CustomOllamaDialog(),
     );
     if (chosen == null || !mounted) return;
-    await sendExtended({
-      'action': chosen.start ? 'ollama_install_start' : 'ollama_pull',
-      'tag': chosen.tag,
+    await confirmOllama(
+      chosen.start ? 'ollama_install_start' : 'ollama_pull',
+      {'repoOrTag': chosen.tag},
+      chosen.start ? 'تحميل وتشغيل على السيرفر' : 'تنزيل فقط',
+    );
+  }
+
+  Future<Json?> _preflight(String model, String actionLabel, Json payload,
+      {bool requiresStart = false}) async {
+    final target = widget.sessions.lookup(widget.host);
+    if (target == null || !mounted) {
+      if (mounted)
+        setState(() => error = 'السيرفر غير متصل. أعد الاتصال ثم الفحص.');
+      return null;
+    }
+    final check = widget.sessions.modelRequest(widget.host, {
+      'action': 'model_preflight',
+      ...payload,
     });
+    final decision = await showDialog<Json>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ModelPreflightDialog(
+        host: widget.host,
+        model: model,
+        actionLabel: actionLabel,
+        check: check,
+        requiresStart: requiresStart,
+      ),
+    );
+    if (!mounted || widget.sessions.lookup(widget.host) != target) return null;
+    return decision;
+  }
+
+  Future<bool> _confirmDelete(String target) async {
+    final decision = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('حذف النموذج من السيرفر؟'),
+        content: Text(target, textDirection: TextDirection.ltr),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('رجوع')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('حذف الملفات')),
+        ],
+      ),
+    );
+    return decision == true && mounted;
   }
 
   Future<void> confirm(String action, Json entry, String label) async {
-    final ok = await showDialog<bool>(
-        context: context,
-        builder: (c) => AlertDialog(
-                title: Text('$label · ${entry["id"]}'),
-                content: Text(
-                    '${entry["repo"]}\n${entry["revision"]}\nترخيص ${entry["license"]}\n'
-                    '${action == "install_start" ? "سيُنزّل الملفات الموثقة على قرص السيرفر، ثم يتحقق من النموذج ويشغله على الكروت الحرة (VRAM). لا يتم تنزيل أي شيء على الهاتف." : action == "download" ? "سيُنزّل السيرفر الملفات من Hugging Face على قرصه. تأكد من حقك في استخدامها." : action == "delete" ? "سيتم حذف الملفات الكاملة والجزئية لهذا الإصدار من قرص السيرفر." : "يستخدم التشغيل كروت السيرفر ويجري اختبار توليد محلي."}'),
-                actions: [
-                  TextButton(
-                      onPressed: () => Navigator.pop(c, false),
-                      child: const Text('رجوع')),
-                  FilledButton(
-                      onPressed: () => Navigator.pop(c, true),
-                      child: Text(label))
-                ]));
-    if (ok == true && mounted) await refresh(action, entry['id']);
+    final target = widget.sessions.lookup(widget.host);
+    if (action == 'delete') {
+      if (await _confirmDelete(entry['id'] as String) &&
+          widget.sessions.lookup(widget.host) == target) {
+        await refresh(action, entry['id']);
+      }
+      return;
+    }
+    final check = await _preflight(
+      (entry['name'] ?? entry['id']) as String,
+      label,
+      {'id': entry['id']},
+      requiresStart: action != 'download',
+    );
+    if (check != null) await refresh(action, entry['id']);
   }
 
   Future<void> confirmOllama(String action, Json entry, String label) async {
     final tag = entry['repoOrTag'] as String;
-    final ok = await showDialog<bool>(
-        context: context,
-        builder: (c) => AlertDialog(
-              title: Text('$label · $tag'),
-              content: Text(action == 'ollama_delete'
-                  ? 'سيتم حذف $tag من قرص السيرفر لتحرير المساحة.'
-                  : 'سيُحمَّل $tag داخل السيرفر ويُشغَّل مباشرة على كرت الشاشة (VRAM) — ولا ينزل أي ملف على الهاتف.'),
-              actions: [
-                TextButton(
-                    onPressed: () => Navigator.pop(c, false),
-                    child: const Text('رجوع')),
-                FilledButton(
-                    onPressed: () => Navigator.pop(c, true), child: Text(label)),
-              ],
-            ));
-    if (ok == true && mounted) {
-      await sendExtended({'action': action, 'tag': tag});
+    final target = widget.sessions.lookup(widget.host);
+    if (action == 'ollama_delete') {
+      if (await _confirmDelete(tag) &&
+          widget.sessions.lookup(widget.host) == target) {
+        await sendExtended({'action': action, 'tag': tag});
+      }
+      return;
+    }
+    final check = await _preflight(
+        tag,
+        label,
+        {
+          'tag': tag,
+          if (action == 'ollama_start') 'installedOnly': true,
+        },
+        requiresStart: action != 'ollama_pull');
+    if (check == null) return;
+    await sendExtended(
+        {'action': action, 'tag': tag, 'digest': check['digest']});
+  }
+
+  Future<void> confirmPublic(String action, Json repo, Json variant) async {
+    final info = inspectedRepo;
+    if (info == null || info['id'] != repo['id']) return;
+    final payload = <String, dynamic>{
+      'repo': repo['id'],
+      'file': variant['file'],
+      'source': info['source'],
+      'revision': info['revision'],
+    };
+    final check = await _preflight(
+      variant['name'] as String,
+      action == 'hf_install_start' ? 'تحميل وتشغيل على السيرفر' : 'تنزيل فقط',
+      payload,
+      requiresStart: action == 'hf_install_start',
+    );
+    if (check != null && info['revision'] == check['revision']) {
+      await sendExtended({'action': action, ...payload});
     }
   }
 
@@ -287,8 +435,7 @@ class _ModelManagerState extends State<ModelManager> {
     final storage = data?['storage'] as Json?;
     final ollama = data?['ollama'] as Json?;
     final ollamaRunning = ollama?['running'] == true;
-    final hasAnyActive =
-        data?['active'] != null || ollama?['active'] != null;
+    final hasAnyActive = data?['active'] != null || ollama?['active'] != null;
     final driveMounted = storage?['driveMounted'] == true;
     final usingDrive = storage?['usingDrive'] == true;
     final diskFree = (storage?['diskFreeBytes'] as num?) ?? 0;
@@ -349,20 +496,25 @@ class _ModelManagerState extends State<ModelManager> {
               children: [
                 if (hasAnyActive)
                   OutlinedButton.icon(
-                    onPressed: waiting || data?['action'] != null
+                    onPressed: waiting ||
+                            error != null ||
+                            data == null ||
+                            data?['action'] != null
                         ? null
                         : () => sendExtended({'action': 'unload_all'}),
-                    icon: const Icon(Icons.cleaning_services_outlined, size: 16),
+                    icon:
+                        const Icon(Icons.cleaning_services_outlined, size: 16),
                     label: const Text('تفريغ الـ VRAM'),
                   ),
                 if (driveMounted)
                   FilterChip(
                     label: const Text('حفظ على Google Drive'),
                     selected: usingDrive,
-                    onSelected: waiting || data?['action'] != null || hasAnyActive
-                        ? null
-                        : (v) => sendExtended(
-                            {'action': 'set_storage', 'useDrive': v}),
+                    onSelected:
+                        waiting || data?['action'] != null || hasAnyActive
+                            ? null
+                            : (v) => sendExtended(
+                                {'action': 'set_storage', 'useDrive': v}),
                   ),
               ],
             ),
@@ -445,7 +597,10 @@ class _ModelManagerState extends State<ModelManager> {
               children: [
                 if (!llamaConfigured)
                   FilledButton.icon(
-                    onPressed: waiting || data?['action'] != null
+                    onPressed: waiting ||
+                            error != null ||
+                            data == null ||
+                            data?['action'] != null
                         ? null
                         : () => sendExtended(
                             {'action': 'setup_engine', 'engine': 'llama'}),
@@ -454,7 +609,10 @@ class _ModelManagerState extends State<ModelManager> {
                   ),
                 if (needsOllama)
                   OutlinedButton.icon(
-                    onPressed: waiting || data?['action'] != null
+                    onPressed: waiting ||
+                            error != null ||
+                            data == null ||
+                            data?['action'] != null
                         ? null
                         : () => sendExtended(
                             {'action': 'setup_engine', 'engine': 'ollama'}),
@@ -477,8 +635,12 @@ class _ModelManagerState extends State<ModelManager> {
     required bool isInstalled,
     required String sourceKey,
     required String searchText,
+    required num size,
   }) {
-    if (sourceFilter == 'gguf' && sourceKey != 'gguf') return false;
+    if (sourceFilter == 'gguf' && sourceKey == 'ollama') return false;
+    if (sourceFilter == 'huggingface' && sourceKey != 'huggingface')
+      return false;
+    if (sourceFilter == 'modelscope' && sourceKey != 'modelscope') return false;
     if (sourceFilter == 'ollama' && sourceKey != 'ollama') return false;
     if (sourceFilter == 'uncensored' && !isUncensored) return false;
     if (sourceFilter == 'installed' && !isInstalled) return false;
@@ -486,11 +648,16 @@ class _ModelManagerState extends State<ModelManager> {
         !const ['optimal', 'tight', 'multi_gpu'].contains(compat)) {
       return false;
     }
-    if (tierFilter != 'all' && tierFilter != 'compatible' && tier != tierFilter) {
+    if (tierFilter != 'all' &&
+        tierFilter != 'compatible' &&
+        tier != tierFilter) {
       return false;
     }
     if (taskFilter != 'all' && category != taskFilter) return false;
-    if (query.isNotEmpty && !searchText.toLowerCase().contains(query)) {
+    if (!matchesModelSize(sizeFilter, size)) return false;
+    if (section == 'explore' &&
+        query.isNotEmpty &&
+        !searchText.toLowerCase().contains(query)) {
       return false;
     }
     return true;
@@ -506,8 +673,8 @@ class _ModelManagerState extends State<ModelManager> {
     final size = (m['size'] as num?) ?? 1;
     final received = (m['received'] as num?) ?? 0;
     final progress = size > 0 ? received / size : 0.0;
-    final compat = (m['compatibility'] as String?) ??
-        (fits ? 'optimal' : 'incompatible');
+    final compat =
+        (m['compatibility'] as String?) ?? (fits ? 'optimal' : 'incompatible');
     final tier = (m['gpuTier'] as String?) ?? '';
     final eta = formatEta(m['etaSeconds'] as num?);
     final isUnc = m['uncensored'] == true;
@@ -520,13 +687,19 @@ class _ModelManagerState extends State<ModelManager> {
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(
                   '${m["name"] ?? m["id"]} · ${m["quant"]} · ${m["language"]}'),
+              if (!present)
+                const Text('مرشح للتنزيل · يلزم فحص ملفات المصدر أولًا'),
+              Text(
+                  'حجم الملفات: ${formatBytes(size)} · VRAM تقديري: ${formatMiB((m['requiredMiB'] as num?) ?? 0)}'),
               Wrap(
                 spacing: 4,
                 runSpacing: 4,
                 children: [
                   _compatBadge(compat),
-                  if (tier.isNotEmpty) _pill(gpuTierLabel(tier), Colors.blueGrey),
-                  _pill(sourceName == 'modelscope' ? 'ModelScope' : 'GGUF', Colors.teal),
+                  if (tier.isNotEmpty)
+                    _pill(gpuTierLabel(tier), Colors.blueGrey),
+                  _pill(sourceName == 'modelscope' ? 'ModelScope' : 'GGUF',
+                      Colors.teal),
                   if (isUnc) _pill('Uncensored', Colors.deepOrange),
                 ],
               ),
@@ -547,8 +720,13 @@ class _ModelManagerState extends State<ModelManager> {
                     'القياس غير متاح. راجع اتصال كروت النموذج ودورها وانشغال الخدمة.'),
               Wrap(spacing: 4, children: [
                 if (data!['item'] == m['id'] &&
-                    ['start', 'download', 'install_start', 'hf_download', 'hf_install_start']
-                        .contains(data!['action']))
+                    [
+                      'start',
+                      'download',
+                      'install_start',
+                      'hf_download',
+                      'hf_install_start'
+                    ].contains(data!['action']))
                   TextButton(
                       onPressed:
                           waiting ? null : () => refresh('cancel', m['id']),
@@ -610,6 +788,9 @@ class _ModelManagerState extends State<ModelManager> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('${m["name"]} · ${m["quant"]}'),
+            if (!installed)
+              const Text('مرشح · بيانات الحجم من الدليل حتى التحقق من السجل'),
+            Text('VRAM تقديري: ${formatMiB((m['requiredMiB'] as num?) ?? 0)}'),
             Wrap(
               spacing: 4,
               runSpacing: 4,
@@ -641,15 +822,16 @@ class _ModelManagerState extends State<ModelManager> {
                 if (!isActive && installed)
                   FilledButton(
                     onPressed: idle && ollamaRunning && canFit
-                        ? () => confirmOllama('ollama_start', m, 'تشغيل على GPU')
+                        ? () =>
+                            confirmOllama('ollama_start', m, 'تشغيل على GPU')
                         : null,
                     child: const Text('تشغيل على GPU'),
                   ),
                 if (!isActive && !installed)
                   FilledButton(
                     onPressed: idle && ollamaRunning && canFit
-                        ? () => confirmOllama(
-                            'ollama_install_start', m, 'تحميل وتشغيل على السيرفر')
+                        ? () => confirmOllama('ollama_install_start', m,
+                            'تحميل وتشغيل على السيرفر')
                         : null,
                     child: const Text('تحميل وتشغيل على السيرفر'),
                   ),
@@ -663,7 +845,8 @@ class _ModelManagerState extends State<ModelManager> {
                 if (!isActive && installed)
                   TextButton(
                     onPressed: idle && ollamaRunning
-                        ? () => confirmOllama('ollama_delete', m, 'حذف من السيرفر')
+                        ? () =>
+                            confirmOllama('ollama_delete', m, 'حذف من السيرفر')
                         : null,
                     child: const Text('حذف من السيرفر'),
                   ),
@@ -685,15 +868,19 @@ class _ModelManagerState extends State<ModelManager> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-            'نتائج $srcLabel GGUF — اختر ملفًا لتحميله وتشغيله مباشرة على السيرفر/GPU.'),
+        Text('نتائج $srcLabel • اختر المستودع للتحقق من الملفات قبل التنزيل'),
         TextField(
             decoration: const InputDecoration(
                 labelText: 'فلترة بالمهمة أو اللغة أو الضغط أو الترخيص'),
             onChanged: (s) => setState(() => filter = s.toLowerCase().trim())),
         if (public!.isEmpty) const Text('لا توجد نتائج'),
         for (final r in public!)
-          if (r.values.join(' ').toLowerCase().contains(filter))
+          if (r.values.join(' ').toLowerCase().contains(filter) &&
+              (sourceFilter == 'all' ||
+                  sourceFilter == 'gguf' ||
+                  sourceFilter == r['source'] ||
+                  (sourceFilter == 'uncensored' && r['uncensored'] == true)) &&
+              (taskFilter == 'all' || modelCategory(r) == taskFilter))
             Card(
               child: ExpansionTile(
                 title: Row(
@@ -734,89 +921,92 @@ class _ModelManagerState extends State<ModelManager> {
                         if (expandedRepo == r['id'] &&
                             inspectedRepo != null) ...[
                           const SizedBox(height: 6),
+                          const Text(
+                              'بيانات الملفات من المصدر · افحص الإتاحة والموارد قبل التنزيل'),
+                          if ((inspectedRepo!['variants'] as List).isEmpty)
+                            const Text(
+                                'لا توجد ملفات GGUF كاملة وموثقة البصمة قابلة للفحص'),
                           if (!llamaConfigured)
                             const Text(
                                 'جهّز محرك llama.cpp (CUDA) أعلاه أولًا لبدء تحميل ملفات GGUF على السيرفر.'),
-                          for (final v in ((inspectedRepo!['variants'] as List?) ??
-                                  const [])
-                              .cast<Json>())
-                            Container(
-                              margin: const EdgeInsets.only(top: 6),
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                border: Border.all(
-                                  color: v['recommended'] == true
-                                      ? const Color(0xFF1F9D63)
-                                      : Colors.grey.withValues(alpha: 0.3),
+                          for (final v
+                              in ((inspectedRepo!['variants'] as List?) ??
+                                      const [])
+                                  .cast<Json>())
+                            if (matchesModelSize(
+                                    sizeFilter, (v['size'] as num?) ?? 0) &&
+                                (tierFilter != 'compatible' ||
+                                    const ['optimal', 'tight', 'multi_gpu']
+                                        .contains(v['compatibility'])))
+                              Container(
+                                margin: const EdgeInsets.only(top: 6),
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  border: Border.all(
+                                    color: v['recommended'] == true
+                                        ? const Color(0xFF1F9D63)
+                                        : Colors.grey.withValues(alpha: 0.3),
+                                  ),
+                                  borderRadius: BorderRadius.circular(8),
                                 ),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Wrap(
-                                    spacing: 4,
-                                    runSpacing: 4,
-                                    children: [
-                                      Text(
-                                        '${v["quant"]} · ${formatBytes((v["size"] as num?) ?? 0)}',
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Wrap(
+                                      spacing: 4,
+                                      runSpacing: 4,
+                                      children: [
+                                        Text(
+                                          '${v["quant"]} · ${formatBytes((v["size"] as num?) ?? 0)}',
+                                          textDirection: TextDirection.ltr,
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.w600),
+                                        ),
+                                        if (v['recommended'] == true)
+                                          _pill('⭐ أفضل تقدير للكرت',
+                                              const Color(0xFF1F9D63)),
+                                        _compatBadge(
+                                            (v['compatibility'] as String?) ??
+                                                'unknown'),
+                                      ],
+                                    ),
+                                    Text(
+                                        'VRAM تقديري: ${formatMiB((v['requiredMiB'] as num?) ?? 0)}'),
+                                    Text(v['name'] as String,
                                         textDirection: TextDirection.ltr,
-                                        style: const TextStyle(
-                                            fontWeight: FontWeight.w600),
-                                      ),
-                                      if (v['recommended'] == true)
-                                        _pill('⭐ الأنسب لكرتك',
-                                            const Color(0xFF1F9D63)),
-                                      _compatBadge(
-                                          (v['compatibility'] as String?) ??
-                                              'unknown'),
-                                    ],
-                                  ),
-                                  Text(v['name'] as String,
-                                      textDirection: TextDirection.ltr,
-                                      style: const TextStyle(fontSize: 11)),
-                                  if (v['reasonAr'] != null)
-                                    Text(v['reasonAr'] as String,
                                         style: const TextStyle(fontSize: 11)),
-                                  Wrap(
-                                    spacing: 6,
-                                    children: [
-                                      FilledButton(
-                                        onPressed: idle &&
-                                                llamaConfigured &&
-                                                const [
-                                                  'optimal',
-                                                  'tight',
-                                                  'multi_gpu'
-                                                ].contains(v['compatibility'])
-                                            ? () => sendExtended({
-                                                  'action': 'hf_install_start',
-                                                  'repo': r['id'],
-                                                  'file': v['file'],
-                                                  'source':
-                                                      inspectedRepo!['source'],
-                                                })
-                                            : null,
-                                        child: const Text(
-                                            'تحميل وتشغيل على السيرفر'),
-                                      ),
-                                      TextButton(
-                                        onPressed: idle && llamaConfigured
-                                            ? () => sendExtended({
-                                                  'action': 'hf_download',
-                                                  'repo': r['id'],
-                                                  'file': v['file'],
-                                                  'source':
-                                                      inspectedRepo!['source'],
-                                                })
-                                            : null,
-                                        child: const Text('تنزيل فقط'),
-                                      ),
-                                    ],
-                                  ),
-                                ],
+                                    if (v['reasonAr'] != null)
+                                      Text(v['reasonAr'] as String,
+                                          style: const TextStyle(fontSize: 11)),
+                                    Wrap(
+                                      spacing: 6,
+                                      children: [
+                                        FilledButton(
+                                          onPressed: idle &&
+                                                  llamaConfigured &&
+                                                  const [
+                                                    'optimal',
+                                                    'tight',
+                                                    'multi_gpu'
+                                                  ].contains(v['compatibility'])
+                                              ? () => confirmPublic(
+                                                  'hf_install_start', r, v)
+                                              : null,
+                                          child: const Text(
+                                              'تحميل وتشغيل على السيرفر'),
+                                        ),
+                                        TextButton(
+                                          onPressed: idle && llamaConfigured
+                                              ? () => confirmPublic(
+                                                  'hf_download', r, v)
+                                              : null,
+                                          child: const Text('تنزيل فقط'),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ),
                         ],
                       ],
                     ),
@@ -827,6 +1017,84 @@ class _ModelManagerState extends State<ModelManager> {
       ],
     );
   }
+
+  Widget _buildSearchBox() => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            key: const ValueKey('search'),
+            controller: controller,
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.search),
+              border: const OutlineInputBorder(),
+              labelText: 'اسم النموذج أو المستودع',
+              counterText: '',
+              suffixIcon: PopupMenuButton<String>(
+                tooltip: 'مصطلحات البحث',
+                onSelected: (value) {
+                  controller.text = value;
+                  setState(() {
+                    query = value;
+                    generation++;
+                    searching = false;
+                    inspectingRepo = false;
+                    public = null;
+                    inspectedRepo = null;
+                    expandedRepo = null;
+                  });
+                  search(source: 'huggingface', preset: value);
+                },
+                itemBuilder: (_) => [
+                  for (final preset in _quickPresets)
+                    PopupMenuItem(value: preset.$1, child: Text(preset.$2))
+                ],
+              ),
+            ),
+            maxLength: 100,
+            onChanged: (value) => setState(() {
+              generation++;
+              searching = false;
+              inspectingRepo = false;
+              searchError = null;
+              filter = '';
+              query = value.trim().toLowerCase();
+              public = null;
+              inspectedRepo = null;
+              expandedRepo = null;
+            }),
+          ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              OutlinedButton(
+                onPressed: waiting ||
+                        searching ||
+                        query.isEmpty ||
+                        data?['action'] != null
+                    ? null
+                    : () => search(source: 'huggingface'),
+                child: const Text('بحث Hugging Face'),
+              ),
+              OutlinedButton(
+                onPressed: waiting ||
+                        searching ||
+                        query.isEmpty ||
+                        data?['action'] != null
+                    ? null
+                    : () => search(source: 'modelscope'),
+                child: const Text('بحث ModelScope'),
+              ),
+              TextButton(
+                onPressed: waiting || data?['action'] != null
+                    ? null
+                    : openCustomOllamaDialog,
+                child: const Text('سحب نموذج Ollama بالاسم'),
+              ),
+            ],
+          ),
+        ],
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -843,8 +1111,10 @@ class _ModelManagerState extends State<ModelManager> {
                   ? 'optimal'
                   : 'incompatible'),
           isUncensored: m['uncensored'] == true,
-          isInstalled: m['present'] == true || ((m['received'] as num?) ?? 0) > 0,
-          sourceKey: 'gguf',
+          isInstalled:
+              m['present'] == true || ((m['received'] as num?) ?? 0) > 0,
+          sourceKey: (m['source'] as String?) ?? 'huggingface',
+          size: (m['size'] as num?) ?? 0,
           searchText: m.values.join(' '),
         ))
           m,
@@ -859,189 +1129,182 @@ class _ModelManagerState extends State<ModelManager> {
           isUncensored: m['uncensored'] == true,
           isInstalled: m['installed'] == true,
           sourceKey: 'ollama',
+          size: (m['sizeBytes'] as num?) ?? 0,
           searchText: m.values.join(' '),
         ))
           m,
     ];
 
-    return AlertDialog(
-        title: Text('مدير النماذج · ${widget.host}'),
-        scrollable: true,
-        content: Column(
-            mainAxisSize: MainAxisSize.min,
+    final running = data?['ollama']?['running'] == true;
+    final configured = data?['configured'] == true;
+    final installedSection = section == 'installed';
+    final guide = section == 'resources';
+    final visibleStored = visibleLlama.where((m) =>
+        installedSection ==
+        (m['present'] == true || ((m['received'] as num?) ?? 0) > 0));
+    final visibleOllama = visibleCatalog
+        .where((m) => installedSection == (m['installed'] == true));
+    final summary = data?['gpuSummary'] as Json?;
+    final storage = data?['storage'] as Json?;
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('متجر النماذج'),
+          actions: [
+            IconButton(
+              tooltip: 'تحديث',
+              onPressed: waiting ? null : () => refresh(),
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+        body: SafeArea(
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (waiting || searching) const LinearProgressIndicator(),
-              if (searchError != null) Text(searchError!),
-              if (error != null) Text(error!),
-              if (data?['error'] != null)
-                Text('فشلت العملية · ${data!["error"]}'),
-              _buildGpuBar(),
-              _buildEngineSetupBanner(),
-              _buildProgressCard(),
-              TextField(
-                  key: const ValueKey('search'),
-                  controller: controller,
-                  decoration: const InputDecoration(
-                      labelText: 'اسم النموذج أو المستودع',
-                      counterText: ''),
-                  maxLength: 100,
-                  onChanged: (s) => setState(() {
-                        generation++;
-                        searching = false;
-                        searchError = null;
-                        filter = '';
-                        query = s.toLowerCase().trim();
-                        public = null;
-                        inspectedRepo = null;
-                        expandedRepo = null;
-                      })),
-              Wrap(
-                spacing: 4,
-                runSpacing: 2,
-                children: [
-                  TextButton(
-                      style: TextButton.styleFrom(
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          visualDensity: VisualDensity.compact),
-                      onPressed: waiting ||
-                              searching ||
-                              query.isEmpty ||
-                              data?['action'] != null
-                          ? null
-                          : () => search(source: 'huggingface'),
-                      child: const Text('إرسال البحث إلى Hugging Face فقط')),
-                  TextButton(
-                      style: TextButton.styleFrom(
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          visualDensity: VisualDensity.compact),
-                      onPressed: waiting ||
-                              searching ||
-                              query.isEmpty ||
-                              data?['action'] != null
-                          ? null
-                          : () => search(source: 'modelscope'),
-                      child: const Text('بحث ModelScope (GGUF)')),
-                  TextButton(
-                      style: TextButton.styleFrom(
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          visualDensity: VisualDensity.compact),
-                      onPressed: waiting || data?['action'] != null
-                          ? null
-                          : openCustomOllamaDialog,
-                      child: const Text('سحب نموذج Ollama بالاسم')),
-                ],
-              ),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    for (final preset in _quickPresets)
-                      Padding(
-                        padding: const EdgeInsetsDirectional.only(end: 4),
-                        child: ActionChip(
-                          visualDensity: VisualDensity.compact,
-                          label: Text(preset.$2),
-                          onPressed:
-                              waiting || searching || data?['action'] != null
-                                  ? null
-                                  : () {
-                                      controller.text = preset.$1;
-                                      setState(() {
-                                        query = preset.$1;
-                                        public = null;
-                                        inspectedRepo = null;
-                                        expandedRepo = null;
-                                      });
-                                      search(
-                                          source: 'huggingface',
-                                          preset: preset.$1);
-                                    },
-                        ),
-                      ),
+                    Text('مدير النماذج · ${widget.host}',
+                        style: Theme.of(context).textTheme.titleMedium,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
+                    Text(
+                      summary != null && storage != null
+                          ? 'ذاكرة متاحة ${formatMiB((summary["usableMiB"] as num?) ?? 0)} · قرص ${formatBytes((storage["diskFreeBytes"] as num?) ?? 0)}'
+                          : 'التنزيل على السيرفر المختار فقط، لا على الهاتف.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 8),
+                    SegmentedButton<String>(
+                      showSelectedIcon: false,
+                      segments: const [
+                        ButtonSegment(
+                            value: 'explore',
+                            label: Text('استكشاف'),
+                            icon: Icon(Icons.storefront_outlined, size: 16)),
+                        ButtonSegment(
+                            value: 'installed',
+                            label: Text('المثبتة'),
+                            icon: Icon(Icons.download_done, size: 16)),
+                        ButtonSegment(
+                            value: 'resources',
+                            label: Text('الموارد'),
+                            icon: Icon(Icons.memory, size: 16)),
+                      ],
+                      selected: {section},
+                      onSelectionChanged: (selected) => setState(() {
+                        section = selected.single;
+                        if (sourceFilter == 'installed' &&
+                            section != 'installed') sourceFilter = 'all';
+                      }),
+                    ),
                   ],
                 ),
               ),
-              _buildPublicResults(),
-              if (data != null &&
-                  llamaModels.length + catalogModels.length > 1) ...[
-                const SizedBox(height: 6),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (final item in _sourceChips.entries)
-                        Padding(
-                          padding: const EdgeInsetsDirectional.only(end: 4),
-                          child: ChoiceChip(
-                            visualDensity: VisualDensity.compact,
-                            label: Text(item.value),
-                            selected: sourceFilter == item.key,
-                            onSelected: (_) =>
-                                setState(() => sourceFilter = item.key),
+              if (waiting || searching) const LinearProgressIndicator(),
+              if (searchError != null)
+                Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Text(searchError!)),
+              if (error != null)
+                Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Text(error!)),
+              if (data?['error'] != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Text(
+                      'فشلت العملية · ${modelErrorMessage(data!["error"])}'),
+                ),
+              if (data?['action'] != null)
+                Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: _buildProgressCard()),
+              Expanded(
+                child: ListView(
+                  key: ValueKey('model-store-$section'),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+                  children: [
+                    if (guide) ...[
+                      _buildGpuBar(),
+                      _buildEngineSetupBanner(),
+                    ] else ...[
+                      if (!installedSection) ...[
+                        if (!configured || !running)
+                          Card(
+                            child: ListTile(
+                              leading:
+                                  const Icon(Icons.settings_suggest_outlined),
+                              title: const Text('تجهيز المحركات على السيرفر'),
+                              subtitle: const Text(
+                                  'راجع الجاهزية والقرص والكروت قبل التنزيل'),
+                              trailing: const Icon(Icons.chevron_left),
+                              onTap: () =>
+                                  setState(() => section = 'resources'),
+                            ),
                           ),
+                        _buildSearchBox(),
+                      ],
+                      ModelStoreFilters(groups: [
+                        ModelFilterGroup(
+                            'source',
+                            'المصدر',
+                            _sourceChips,
+                            sourceFilter,
+                            (v) => setState(() => sourceFilter = v)),
+                        ModelFilterGroup('task', 'المهمة', taskCategoryLabels,
+                            taskFilter, (v) => setState(() => taskFilter = v)),
+                        ModelFilterGroup(
+                            'memory',
+                            'توافق الكروت',
+                            gpuTierLabels,
+                            tierFilter,
+                            (v) => setState(() => tierFilter = v)),
+                        ModelFilterGroup('size', 'حجم الملفات', modelSizeLabels,
+                            sizeFilter, (v) => setState(() => sizeFilter = v)),
+                      ]),
+                      if (!installedSection) _buildPublicResults(),
+                      if (visibleStored.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                            installedSection
+                                ? 'ملفات GGUF على السيرفر'
+                                : 'GGUF · مرشحات من الدليل',
+                            style: Theme.of(context).textTheme.titleMedium),
+                        for (final m in visibleStored) tile(m),
+                      ],
+                      if (visibleOllama.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                            installedSection
+                                ? 'نماذج Ollama المثبتة'
+                                : 'Ollama · مرشحات من الدليل',
+                            style: Theme.of(context).textTheme.titleMedium),
+                        for (final m in visibleOllama) _ollamaTile(m),
+                      ],
+                      if (visibleStored.isEmpty &&
+                          visibleOllama.isEmpty &&
+                          (installedSection || public == null))
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 24),
+                          child: Center(
+                              child: Text(installedSection
+                                  ? 'لا توجد نماذج مثبتة مطابقة للفلاتر.'
+                                  : 'لا توجد مرشحات مطابقة. ابحث في المصادر أو راجع جاهزية المحركات.')),
                         ),
                     ],
-                  ),
+                  ],
                 ),
-                const SizedBox(height: 2),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (final item in gpuTierLabels.entries)
-                        Padding(
-                          padding: const EdgeInsetsDirectional.only(end: 4),
-                          child: ChoiceChip(
-                            visualDensity: VisualDensity.compact,
-                            label: Text(item.value),
-                            selected: tierFilter == item.key,
-                            onSelected: (_) =>
-                                setState(() => tierFilter = item.key),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 2),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (final item in taskCategoryLabels.entries)
-                        Padding(
-                          padding: const EdgeInsetsDirectional.only(end: 4),
-                          child: ChoiceChip(
-                            visualDensity: VisualDensity.compact,
-                            label: Text(item.value),
-                            selected: taskFilter == item.key,
-                            onSelected: (_) =>
-                                setState(() => taskFilter = item.key),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-              if (data?['configured'] == true && visibleLlama.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                const Text('النماذج المعتمدة على السيرفر'),
-                for (final m in visibleLlama) tile(m),
-              ],
-              if (visibleCatalog.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                const Text('مكتبة Ollama و Uncensored على السيرفر'),
-                for (final m in visibleCatalog) _ollamaTile(m),
-              ],
-            ]),
-        actions: [
-          TextButton(
-              onPressed: waiting ? null : () => refresh(),
-              child: const Text('تحديث')),
-          TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('إغلاق')),
-        ]);
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -1084,8 +1347,7 @@ class _CustomOllamaDialogState extends State<_CustomOllamaDialog> {
               onPressed: () => Navigator.pop(context),
               child: const Text('رجوع')),
           TextButton(
-              onPressed: () => _submit(false),
-              child: const Text('تنزيل فقط')),
+              onPressed: () => _submit(false), child: const Text('تنزيل فقط')),
           FilledButton(
               onPressed: () => _submit(true),
               child: const Text('تنزيل وتشغيل على السيرفر')),

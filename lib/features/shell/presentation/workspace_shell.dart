@@ -6,11 +6,14 @@ import '../../../core/state/workspace_coordinator.dart';
 import '../../../core/widgets/app_bottom_nav.dart';
 import '../../agent_factory/presentation/agent_chat_view.dart';
 import '../../chat/presentation/home_chat_view.dart';
+import '../../extensions/extension_page.dart';
+import '../../extensions/extension_backend.dart';
 import '../../more/presentation/module_preview_sheet.dart';
 import '../../more/presentation/more_grid_view.dart';
 import '../../navigation/presentation/app_sidebar_drawer.dart';
 import '../../navigation/presentation/workspace_search.dart';
 import '../../settings/presentation/settings_sheet.dart';
+import '../../sessions/presentation/model_library.dart';
 import '../../settings/presentation/stage8_panels.dart';
 
 /// Root workspace shell coordinating all tabs, drawer, settings, and module sheets.
@@ -55,6 +58,15 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   void _openModule(WorkspaceModuleItem module) {
     if (module.id == WorkspaceModuleId.customize) {
       _openSettingsSheet();
+      return;
+    }
+    if (module.id == WorkspaceModuleId.modelStore) {
+      ModelLibrary.open(context, _c.sessions);
+      return;
+    }
+    if (module.id == WorkspaceModuleId.extensions) {
+      Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => ExtensionPage(RuntimeExtensionBackend(_c.sessions))));
       return;
     }
     showModalBottomSheet<void>(

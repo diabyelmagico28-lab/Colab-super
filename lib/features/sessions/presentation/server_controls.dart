@@ -176,10 +176,8 @@ class ServerControls extends StatelessWidget {
                   child: const Text('قطع اتصال السيرفر')),
             ]),
             TextButton(
-                onPressed: () => showDialog<void>(
-                    context: context,
-                    builder: (_) => ModelManager(sessions, host)),
-                child: const Text('مدير النماذج')),
+                onPressed: () => ModelManager.open(context, sessions, host),
+                child: const Text('متجر النماذج')),
             for (final card in sessions.offers(host).entries)
               TextButton(
                   onPressed: () async {
@@ -228,9 +226,9 @@ class _ConnectState extends State<_ConnectDialog> {
   String selectedSource = 'colab';
 
   static const kaggleImport =
-      'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/b52337f026d7881f95b8d252b6e4a26c38ffff32/notebooks/KaggleSuper_Compact.ipynb';
+      'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/872e32368bd247b10ae20a1bc487a561d8eafc44/notebooks/KaggleSuper_Compact.ipynb';
   static const kaggleCpuImport =
-      'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/b52337f026d7881f95b8d252b6e4a26c38ffff32/notebooks/KaggleSuper_CPU.ipynb';
+      'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/872e32368bd247b10ae20a1bc487a561d8eafc44/notebooks/KaggleSuper_CPU.ipynb';
 
   void selectSource(String value) {
     if (busy || value == selectedSource) return;
@@ -251,7 +249,8 @@ class _ConnectState extends State<_ConnectDialog> {
       error = openingTime = null;
     });
     try {
-      await Clipboard.setData(ClipboardData(text: cpu ? kaggleCpuImport : kaggleImport));
+      await Clipboard.setData(
+          ClipboardData(text: cpu ? kaggleCpuImport : kaggleImport));
       if (mounted)
         openingTime =
             'تم نسخ رابط الدفتر العام. افتح Kaggle ثم Import Notebook ← Link.';
@@ -280,10 +279,7 @@ class _ConnectState extends State<_ConnectDialog> {
     if (paired == true &&
         mounted &&
         widget.sessions.hosts.contains(grant.host)) {
-      await showDialog<void>(
-        context: context,
-        builder: (_) => ModelManager(widget.sessions, grant.host),
-      );
+      await ModelManager.open(context, widget.sessions, grant.host);
       if (mounted) Navigator.of(context).pop();
     }
   }

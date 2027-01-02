@@ -13,12 +13,14 @@ enum PromptDomain {
 enum WorkspaceModuleId {
   projects,
   gpuSessions,
+  modelStore,
   videoStudio,
   agentFactory,
   chatBrowser,
   isolatedBrowser,
   scheduledTasks,
   customize,
+  extensions,
 }
 
 class WorkspaceModuleItem {
@@ -105,6 +107,22 @@ abstract final class WorkspaceRegistry {
       iconColor: AppColors.iconPurple,
       domain: PromptDomain.chatGeneral,
     ),
+    WorkspaceModuleItem(
+      id: WorkspaceModuleId.modelStore,
+      titleAr: 'متجر النماذج',
+      subtitleAr: 'استكشف النماذج وافحص التوافق ونزّلها على السيرفر',
+      icon: Icons.storefront_outlined,
+      iconColor: AppColors.iconTeal,
+      domain: PromptDomain.chatGeneral,
+    ),
+    WorkspaceModuleItem(
+      id: WorkspaceModuleId.extensions,
+      titleAr: 'الإضافات',
+      subtitleAr: 'إضافات MCP معزولة على السيرفر',
+      icon: Icons.extension_outlined,
+      iconColor: AppColors.iconPurple,
+      domain: PromptDomain.codingAgent,
+    ),
   ];
 
   static Set<String> allowedToolNamespacesFor(PromptDomain domain) {
@@ -114,7 +132,12 @@ abstract final class WorkspaceRegistry {
       case PromptDomain.codingAgent:
         return const {'workspace_fs', 'git_github', 'ci_logs', 'shell_test'};
       case PromptDomain.videoStudio:
-        return const {'audio_tts', 'scene_render_gpu', 'ffmpeg_mux', 'drive_sync'};
+        return const {
+          'audio_tts',
+          'scene_render_gpu',
+          'ffmpeg_mux',
+          'drive_sync'
+        };
     }
   }
 }

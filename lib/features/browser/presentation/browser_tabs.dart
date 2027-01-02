@@ -43,8 +43,15 @@ class _BrowserHostState extends State<BrowserHost> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && deck.visible)
-      deck.current.recover();
+    if (state == AppLifecycleState.resumed) {
+      chat.resume();
+      isolated.resume();
+    } else if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      // This is normal state preservation, not an iOS background keepalive.
+      isolated.checkpoint();
+    }
   }
 
   void minimize() {
@@ -317,10 +324,12 @@ class _BrowserTabsState extends State<BrowserTabs> {
                           icon: const Icon(Icons.stop)),
                   ]),
                   Text(BrowserTab.labels[tab.status]!),
+                  if (tab.checkpointFailed)
+                    const Text('تعذّر حفظ رابط الدفتر للاستعادة الآمنة.'),
                 ])),
         if (tab.profile.isIsolated)
           const Text(
-              'بعد إنهاء التطبيق أو ضغط الذاكرة قد يُعاد فتح الموقع وتُفقد تغييرات غير محفوظة.',
+              'نستعيد رابط الدفتر المحفوظ عند ضغط الذاكرة أو إنهاء التطبيق. قد يفصل مزود الخدمة جلسة التشغيل أو تُفقد تغييرات غير محفوظة.',
               textAlign: TextAlign.center),
         if (tab.profile.isIsolated)
           Wrap(children: [
@@ -341,7 +350,7 @@ class _BrowserTabsState extends State<BrowserTabs> {
               UiKitView(
                   key: ValueKey((t, t.generation)),
                   viewType: 'colab_super/page',
-                  creationParams: ProfileScope.read(context).key(t.profile.id),
+                  creationParams: t.pageArguments(ProfileScope.read(context)),
                   creationParamsCodec: const StandardMessageCodec(),
                   onPlatformViewCreated: t.attachCurrent)
         ])),

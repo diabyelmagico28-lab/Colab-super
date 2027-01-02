@@ -42,7 +42,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'broken');
     await tester.pump();
-    await tester.tap(find.text('إرسال البحث إلى Hugging Face فقط'));
+    await tester.tap(find.text('بحث Hugging Face'));
     await tester.pump();
     s.api.searches['broken']!.complete({
       'results': [
@@ -64,7 +64,7 @@ void main() {
     await tester.pump();
     await tester.enterText(find.byType(TextField), 'beta');
     await tester.pump();
-    await tester.tap(find.text('إرسال البحث إلى Hugging Face فقط'));
+    await tester.tap(find.text('بحث Hugging Face'));
     expect(s.api.searches, isEmpty);
     expect(find.textContaining('download'), findsOneWidget);
     s.downloading = false;
@@ -84,8 +84,13 @@ void main() {
             textDirection: TextDirection.rtl, child: ModelManager(s, 'lab'))));
     await tester.pumpAndSettle();
     final field = find.byType(TextField).first;
-    final button = find.text('إرسال البحث إلى Hugging Face فقط');
+    final button = find.text('بحث Hugging Face');
     Future<void> type(String value) async {
+      await tester.scrollUntilVisible(field, -130,
+          scrollable: find
+              .descendant(
+                  of: find.byType(ListView), matching: find.byType(Scrollable))
+              .first);
       await tester.enterText(field, value);
       await tester.pump();
     }
@@ -111,6 +116,11 @@ void main() {
     await search();
     result('beta', 'beta-current');
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('beta-current'), 150,
+        scrollable: find
+            .descendant(
+                of: find.byType(ListView), matching: find.byType(Scrollable))
+            .first);
     expect(find.text('beta-current'), findsOneWidget);
     await tester.enterText(find.byType(TextField).last, 'hidden');
     await type('');
@@ -118,6 +128,11 @@ void main() {
     await search();
     result('gamma', 'fresh');
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('fresh'), 150,
+        scrollable: find
+            .descendant(
+                of: find.byType(ListView), matching: find.byType(Scrollable))
+            .first);
     expect(find.text('fresh'), findsOneWidget);
     await type('fail');
     await search();

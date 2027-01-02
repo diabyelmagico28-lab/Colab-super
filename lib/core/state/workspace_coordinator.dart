@@ -142,8 +142,8 @@ class WorkspaceCoordinator extends ChangeNotifier {
       Set.unmodifiable(_data.browserDevices[id] ?? <String>{});
   late final chatDeck = BrowserDeck(
       _storage, browserProfiles.where((p) => !p.isIsolated).toList(),
-      chatOnly: true);
-  late final browserDeck = BrowserDeck(_storage, browserProfiles);
+      chatOnly: true, owner: owner);
+  late final browserDeck = BrowserDeck(_storage, browserProfiles, owner: owner);
   bool _closed = false;
   final _clearing = <String, Set<String>>{};
   Future<void> clearProfile(String id, Future<void> Function() erase) async {

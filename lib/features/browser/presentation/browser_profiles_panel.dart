@@ -271,7 +271,7 @@ class _PanelState extends State<BrowserProfilesPanel> {
                 ? 'التصفح المعزول غير متاح على Android في هذه النسخة. استخدم المتصفح الخارجي ثم اربط السيرفر؛ لا يشارك التطبيق بيانات المتصفح.'
                 : widget.showIsolated
                     ? 'افتح Colab أو Kaggle في تبويب الحساب داخل التطبيق. لكل ملف مخزن دائم مستقل على iOS 17+. لو تعذّر دخول Google، شغّل الدفتر في Safari داخل التطبيق ثم اربط السيرفر بالرابط والرمز. Safari خارج عزل الحسابات، فتأكد من الحساب قبل التشغيل.'
-                    : 'متصفح الشات له مخزن دائم مستقل على iOS 17+. الرجوع يغلق التبويبات. Safari داخل التطبيق خارج العزل.',
+                    : 'متصفح الشات له مخزن دائم مستقل على iOS 17+. الرجوع يصغّر التبويبات. Safari داخل التطبيق خارج العزل.',
             cardBg: widget.cardBg,
             border: widget.border,
             textColor: widget.secondaryText),
@@ -283,6 +283,8 @@ class _PanelState extends State<BrowserProfilesPanel> {
                       () => ServerControls.connectDialog(context, c.sessions)),
               child: const Text('ربط سيرفر بالرابط والرمز')),
         if (notice != null) Text(notice!),
+        if (widget.showIsolated && c.browserDeck.checkpointWarning != null)
+          Text(c.browserDeck.checkpointWarning!),
         if (c.storageError.value != null) Text(c.storageError.value!),
         if (!android)
           for (final p in profiles) card(p),
