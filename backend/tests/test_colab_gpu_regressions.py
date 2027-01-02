@@ -35,7 +35,11 @@ class EngineEnvironment(unittest.TestCase):
                     result.stdout = b'build: 13876'; result.stderr = b''
                 return result
 
-            with patch.object(setup, '_download', side_effect=download), \
+            # This is a Colab/Linux x86_64 fixture, not an attempt to
+            # install CUDA on the macOS CI host. Keep the real platform guard.
+            with patch.object(setup.platform, 'system', return_value='Linux'), \
+                 patch.object(setup.platform, 'machine', return_value='x86_64'), \
+                 patch.object(setup, '_download', side_effect=download), \
                  patch.object(setup, '_verified'), patch.object(setup, '_unpack', side_effect=unpack), \
                  patch.object(setup.shutil, 'disk_usage', return_value=MagicMock(free=10**11)), \
                  patch.object(setup.subprocess, 'run', side_effect=execute):
@@ -45,6 +49,15 @@ class EngineEnvironment(unittest.TestCase):
             self.assertEqual(len(paths), 4)
             self.assertTrue(all(Path(p).is_absolute() for p in paths))
             self.assertEqual(observed, [params['LD_LIBRARY_PATH']])
+
+
+    def test_cuda_prepare_rejects_unsupported_host_before_execution(self):
+        with patch.object(setup.platform, 'system', return_value='Darwin'), \
+             patch.object(setup.platform, 'machine', return_value='arm64'), \
+             patch.object(setup.subprocess, 'run') as run:
+            with self.assertRaisesRegex(ValueError, 'unsupported_engine_platform'):
+                setup.prepare(Path('/fixture/engine'), mode='cuda')
+            run.assert_not_called()
 
 
 class GoogleCdn(unittest.IsolatedAsyncioTestCase):

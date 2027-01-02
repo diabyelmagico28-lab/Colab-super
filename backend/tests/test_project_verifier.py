@@ -210,7 +210,15 @@ class ExternalRunnerGuard(unittest.TestCase):
         from tools.flutter_verify_runner import _sandbox,_probe_command
         from pathlib import Path
         sdk=Path("/fixture/sdk");pub=Path("/fixture/pub");root=Path("/tmp/fixture");work=root/"project"
-        args=_sandbox(sdk,pub,root,work,["test","--no-pub"])
+        # Model a Linux namespace identity for portable command inspection.
+        # No unshare/bwrap guard is disabled in production.
+        with patch("tools.flutter_verify_runner.os.readlink", return_value="net:[4026531993]") as net:
+            args=_sandbox(sdk,pub,root,work,["test","--no-pub"])
+            probe=_probe_command(sdk,pub,root,work)
+        self.assertEqual(net.call_count,2)
+        net.assert_called_with("/proc/self/ns/net")
+        self.assertIn("net:[4026531993]",args)
+        self.assertIn("net:[4026531993]",probe)
         self.assertEqual(args[0],"/usr/bin/unshare")
         self.assertIn("--net",args[:args.index("--")])
         self.assertIn("--disable-userns",args)
@@ -218,5 +226,12 @@ class ExternalRunnerGuard(unittest.TestCase):
         self.assertEqual(args[args.index("--cap-drop")+1],"ALL")
         self.assertIn("--clearenv",args)
         self.assertIn("--ro-bind",args)
-        probe=_probe_command(sdk,pub,root,work)
         self.assertEqual(probe[-3],"/usr/bin/python3")
+
+    def test_sandbox_cannot_construct_without_linux_namespace(self):
+        from tools.flutter_verify_runner import _sandbox
+        from pathlib import Path
+        sdk=Path("/fixture/sdk");pub=Path("/fixture/pub");root=Path("/tmp/fixture");work=root/"project"
+        with patch("tools.flutter_verify_runner.os.readlink",side_effect=FileNotFoundError("/proc/self/ns/net")):
+            with self.assertRaises(FileNotFoundError):
+                _sandbox(sdk,pub,root,work,["test","--no-pub"])

@@ -1,6 +1,6 @@
 """Source-only compiler migration guards, sandbox command binding, orchestrator."""
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from backend.tests.test_project_builder import APP,TEST
 from backend.tests.test_project_verifier import INDEPENDENT,evidence
 from backend.project_builder import seal
@@ -53,8 +53,15 @@ class CompilerMigration(unittest.IsolatedAsyncioTestCase):
         from pathlib import Path
         from tools.flutter_verify_runner import _dart_fix_command
         sdk=Path("/fixture/sdk");pub=Path("/fixture/pub");root=Path("/tmp/fixture");work=root/"project"
-        dry=_dart_fix_command(sdk,pub,root,work,apply=False)
-        apply=_dart_fix_command(sdk,pub,root,work,apply=True)
+        # Command construction fixture: macOS has no /proc/self/ns/net.
+        # A real Linux namespace is still required by production execution.
+        with patch("tools.flutter_verify_runner.os.readlink", return_value="net:[4026531993]") as net:
+            dry=_dart_fix_command(sdk,pub,root,work,apply=False)
+            apply=_dart_fix_command(sdk,pub,root,work,apply=True)
+        self.assertEqual(net.call_count, 2)
+        net.assert_called_with("/proc/self/ns/net")
+        self.assertIn("net:[4026531993]", dry)
+        self.assertIn("net:[4026531993]", apply)
         for args in (dry,apply):
             for path in ("test","pubspec.yaml","README.md"):
                 i=args.index("/work/"+path);self.assertEqual(args[i-2],"--ro-bind")
