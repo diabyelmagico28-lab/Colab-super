@@ -50,7 +50,7 @@ class Factory:
             return await self.complex_report(d)
         if isinstance(op, str) and op.startswith("github"):
             async with asyncio.timeout(30), a.lock:
-                if op in ("githubDevice", "githubAccount", "githubLogic"):
+                if op in ("githubDevice", "githubAccount", "githubLogic", "githubPat"):
                     if (
                         a.mode != "write"
                         or d.get("project") != a.review.project

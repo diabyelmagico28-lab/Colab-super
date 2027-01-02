@@ -28,7 +28,7 @@ def upstream(provider, messages, *, system=SYSTEM, schema=None, output_limit=Non
     common = {"model": provider.model, "stream": True,
               "messages": [{"role": "system", "content": system}, *messages]}
     if provider.kind == "ollama":
-        payload = dict(common, options={"num_predict": 2048}, keep_alive=0)
+        payload = dict(common, options={"num_predict": 2048}, keep_alive=getattr(provider, "keep_alive", 0))
         if schema is not None:
             payload["format"] = schema
             payload["options"]["temperature"] = 0

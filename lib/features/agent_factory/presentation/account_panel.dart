@@ -4,6 +4,27 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../../core/runtime/session_transport.dart';
 
+String patErrorMessageAr(String? code) {
+  switch (code) {
+    case 'pat_not_configured':
+      return 'لم يُضَف COLAB_GITHUB_PAT في أسرار Colab/Kaggle بعد.';
+    case 'build_repo_not_set':
+      return 'أضف COLAB_GITHUB_BUILD_REPO (مثل user/my-app-builds) في أسرار Colab/Kaggle.';
+    case 'build_repo_must_be_separate':
+      return 'مستودع البناء يجب أن يكون مستودعًا عامًا منفصلًا عن Colab-super.';
+    case 'build_repo_not_found':
+      return 'تعذر العثور على مستودع البناء أو لا يملك الـ PAT صلاحية الوصول إليه.';
+    case 'build_repo_not_public_writable':
+      return 'مستودع البناء يجب أن يكون عامًا (Public) وغير مؤرشف وبصلاحية كتابة (push).';
+    case 'build_repo_empty_init_readme':
+      return 'مستودع البناء فارغ؛ أنشئ ملف README.md فيه أولًا لتفعيل الفرع الرئيسي.';
+    case 'pat_invalid_or_insufficient_scope':
+      return 'رمز GitHub PAT غير صالح أو ينقصه صلاحية repo/workflow.';
+    default:
+      return 'تعذر الربط عبر GitHub PAT؛ راجع الأسرار وإعدادات المستودع.';
+  }
+}
+
 class AccountPanel extends StatefulWidget {
   const AccountPanel(this.call, {super.key});
   final Future<Json> Function(String, Json) call;
@@ -78,16 +99,27 @@ class _AccountPanelState extends State<AccountPanel> {
       }
       final r = verb == 'start'
           ? await widget.call('Device', {})
-          : verb == 'logic'
-              ? await widget.call('Logic', fields)
-              : await widget.call('Account', {
-                  'handle': device!['handle'],
-                  'verb': verb,
-                  if (workspace != null) 'workspace': workspace!['workspace'],
-                  ...fields
-                });
+          : verb == 'pat'
+              ? await widget.call('Pat', {})
+              : verb == 'logic'
+                  ? await widget.call('Logic', fields)
+                  : await widget.call('Account', {
+                      'handle': device!['handle'],
+                      'verb': verb,
+                      if (workspace != null) 'workspace': workspace!['workspace'],
+                      ...fields
+                    });
       if (!mounted) return;
       switch (verb) {
+        case 'pat':
+          if (r['connected'] == true) {
+            device = {'handle': r['handle']};
+            account = {'login': r['login'], 'user': r['user']};
+            workspace = r['workspace'] as Json?;
+            notice = 'تم الربط عبر GitHub PAT وجاهز للمصنع.';
+          } else {
+            notice = patErrorMessageAr(r['error'] as String?);
+          }
         case 'start':
           if (r['url'] != 'https://github.com/login/device' ||
               !RegExp(r'^[A-Z0-9]{4}-[A-Z0-9]{4}$').hasMatch(r['code']))
@@ -265,7 +297,10 @@ class _AccountPanelState extends State<AccountPanel> {
       'success': 'نجح التشغيل'
     };
     return Column(children: [
-      if (device == null) button('ربط حساب GitHub', () => run('start')),
+      if (device == null) ...[
+        button('ربط حساب GitHub', () => run('start')),
+        button('ربط سريع بـ GitHub PAT', () => run('pat')),
+      ],
       if (device != null) ...[
         if (account == null) ...[
           const Text(

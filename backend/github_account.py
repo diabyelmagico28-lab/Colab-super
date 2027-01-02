@@ -5,10 +5,14 @@ import os
 import re
 import secrets
 import time
+from urllib.parse import quote
 
 from aiohttp import web, ClientError, BasicAuth
 from .github_installation import bounded, check
 from .github_workspace import Workspace
+
+PRIMARY = "diabyelmagico28-lab/colab-super"
+_REPO_RE = re.compile(r"^[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
 
 
 async def exchange(client, path, data, auth=None):
@@ -48,10 +52,119 @@ class Accounts:
             self.prune()
             raise web.HTTPConflict()
 
+    async def ensure_pat_workspace(self, client, *, repo_override=None):
+        """Open or reuse an epoch-scoped PAT workspace on a separate public repo."""
+        self.prune()
+        pat = os.getenv("COLAB_GITHUB_PAT", "").strip()
+        if not pat:
+            return None, None
+        build_repo = (repo_override or os.getenv("COLAB_GITHUB_BUILD_REPO", "")).strip()
+        if not build_repo:
+            return None, "build_repo_not_set"
+        if (
+            not _REPO_RE.fullmatch(build_repo)
+            or build_repo.lower() == PRIMARY
+            or build_repo.lower() == os.getenv("COLAB_GITHUB_REPO", "").lower()
+        ):
+            return None, "build_repo_must_be_separate"
+        epoch = self.agent.jobs.pool.epoch
+        for handle, existing in list(self.sessions.items()):
+            ws = existing.workspace
+            if (
+                existing.is_pat
+                and not existing.revoking
+                and existing.epoch == epoch
+                and ws is not None
+                and ws.repo.lower() == build_repo.lower()
+                and existing.access == pat
+            ):
+                return handle, None
+        if len(self.sessions) >= 8:
+            return None, "pat_connection_failed"
+        session = Session.from_pat(self, pat, epoch)
+        try:
+            await session.identity(client)
+        except (web.HTTPGone, web.HTTPForbidden, web.HTTPBadGateway, ClientError, ValueError, TypeError, KeyError, AttributeError):
+            return None, "pat_invalid_or_insufficient_scope"
+        try:
+            info = await session.get(client, "/repos/" + build_repo)
+        except web.HTTPNotFound:
+            return None, "build_repo_not_found"
+        except (web.HTTPGone, web.HTTPForbidden):
+            return None, "pat_invalid_or_insufficient_scope"
+        except (ClientError, ValueError, TypeError, KeyError, AttributeError, web.HTTPException):
+            return None, "pat_connection_failed"
+        if (
+            info.get("private") is not False
+            or info.get("visibility") != "public"
+            or info.get("archived") is not False
+            or info.get("permissions", {}).get("push") is not True
+        ):
+            return None, "build_repo_not_public_writable"
+        branch = os.getenv("COLAB_GITHUB_BUILD_BRANCH", "").strip() or str(info.get("default_branch") or "main")
+        try:
+            ref = await session.get(client, f"/repos/{info['full_name']}/branches/{quote(branch, safe='')}")
+        except web.HTTPNotFound:
+            return None, "build_repo_empty_init_readme"
+        except (ClientError, ValueError, TypeError, KeyError, AttributeError, web.HTTPException):
+            return None, "pat_connection_failed"
+        try:
+            head_sha = ref["commit"]["sha"]
+            check(isinstance(head_sha, str) and re.fullmatch(r"[0-9a-f]{40}", head_sha))
+            ws = Workspace(session, info, branch, head_sha)
+            ws.installation, ws.page = 0, 1
+            await ws.open(client)
+            session.workspace = ws
+            self.check_epoch(epoch)
+            for old_key, old_sess in list(self.sessions.items()):
+                if old_sess.is_pat and old_sess.workspace and old_sess.workspace.repo.lower() == info["full_name"].lower():
+                    old_sess.clear()
+                    self.sessions.pop(old_key, None)
+            handle = secrets.token_hex(32)
+            self.sessions[handle] = session
+            return handle, None
+        except (ClientError, ValueError, TypeError, KeyError, AttributeError, web.HTTPException):
+            session.clear()
+            return None, "pat_connection_failed"
+
     async def call(self, d, client):
+        self.prune()
+        if d["op"] == "githubPat":
+            pat = os.getenv("COLAB_GITHUB_PAT", "").strip()
+            if not pat:
+                return dict(connected=False, error="pat_not_configured")
+            handle, err = await self.ensure_pat_workspace(client, repo_override=d.get("repo"))
+            if err or not handle:
+                return dict(connected=False, error=err or "pat_connection_failed")
+            session = self.sessions[handle]
+            user = await session.identity(client)
+            return dict(
+                connected=True,
+                handle=handle,
+                login=user["login"],
+                user=user["user"],
+                workspace=session.workspace.summary(),
+                mode="pat",
+            )
+        if d["op"] == "githubAccount":
+            key = d.get("handle")
+            if isinstance(key, str) and key in self.sessions and self.sessions[key].is_pat:
+                session = self.sessions[key]
+                try:
+                    if d["verb"] == "disconnect":
+                        session.revoking = True
+                        session.clear()
+                        self.sessions.pop(key, None)
+                        return dict(disconnected=True)
+                    if session.revoking:
+                        raise web.HTTPForbidden()
+                    result = await session.call(d, client)
+                    self.check_epoch(session.epoch)
+                    return result
+                except (ClientError, ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError):
+                    raise web.HTTPBadGateway() from None
         if not re.fullmatch("[A-Za-z0-9_.-]{4,100}", self.client_id) or not self.secret:
             raise web.HTTPServiceUnavailable()
-        self.prune()
         try:
             if d["op"] == "githubDevice":
                 if len(self.sessions) >= 8:
@@ -104,6 +217,8 @@ class Accounts:
 
 
 class Session:
+    api_base = "https://api.github.com"
+
     def __init__(self, accounts, reply, epoch):
         self.accounts = accounts
         self.epoch = epoch
@@ -115,6 +230,14 @@ class Session:
         self.user = None
         self.workspace = None
         self.revoking = False
+        self.is_pat = False
+
+    @classmethod
+    def from_pat(cls, accounts, token, epoch):
+        session = cls(accounts, {"device_code": None, "expires_in": 28800, "interval": 5}, epoch)
+        session.access = token
+        session.is_pat = True
+        return session
 
     def clear(self, keep_access=False):
         if self.workspace:
@@ -133,7 +256,7 @@ class Session:
             "Authorization": "Bearer " + self.access,
             "X-GitHub-Api-Version": "2026-03-10",
         }
-        async with client.get("https://api.github.com" + path, headers=headers, allow_redirects=False) as r:
+        async with client.get(self.api_base + path, headers=headers, allow_redirects=False) as r:
             if r.status == 401:
                 self.expiry = 0
                 raise web.HTTPGone()
@@ -198,6 +321,21 @@ class Session:
         return dict(login=info["login"], user=self.user)
 
     async def permitted(self, client, installation, page, repo, number):
+        if self.is_pat:
+            info = await self.get(client, "/repos/" + repo)
+            ok = (
+                info.get("id") == number
+                and info.get("full_name") == repo
+                and info.get("private") is False
+                and info.get("visibility") == "public"
+                and info.get("archived") is False
+                and info.get("permissions", {}).get("push") is True
+            )
+            if not ok:
+                if self.workspace:
+                    self.workspace.delivery.pending.clear()
+                raise web.HTTPForbidden()
+            return
         check(type(installation) is int and type(page) is int and 1 <= page <= 10000)
         path = "/user/installations/%d/repositories?per_page=50&page=%d" % (installation, page)
         rows = (await self.get(client, path))["repositories"]

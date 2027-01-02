@@ -2,15 +2,16 @@
 
 import asyncio
 import hashlib
+import json
 import os
 import re
 import secrets
 import shutil
 import socket
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from contextlib import asynccontextmanager
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 import aiohttp
 
@@ -29,11 +30,19 @@ _HF_DOWNLOAD_HOSTS = {
     "us.gcp.cdn.hf.co", # Official GCP CDN, observed from Colab; exact host only.
 }
 
+_MODELSCOPE_DOWNLOAD_HOSTS = {
+    "modelscope.cn",
+    "www.modelscope.cn",
+    "cdn-lfs.modelscope.cn",
+    "modelscope.oss-cn-beijing.aliyuncs.com",
+}
 
-def _trusted_model_url(url):
+
+def _trusted_model_url(url, source="huggingface"):
+    allowed = _MODELSCOPE_DOWNLOAD_HOSTS if source == "modelscope" else _HF_DOWNLOAD_HOSTS
     try:
         p = urlsplit(url)
-        return (p.scheme == "https" and p.hostname in _HF_DOWNLOAD_HOSTS
+        return (p.scheme == "https" and p.hostname in allowed
                 and p.username is None and p.password is None and p.port in (None, 443)
                 and not p.fragment and not re.search(r"[\s\\]", url))
     except ValueError:
@@ -41,13 +50,17 @@ def _trusted_model_url(url):
 
 
 @asynccontextmanager
-async def _model_response(client, url, headers, timeout):
-    # The model repository and revision are manifest-pinned. Follow only
-    # known HTTPS model-CDN redirects, never private/local destinations.
-    for _ in range(5):
-        if not _trusted_model_url(url):
+async def _model_response(client, url, headers, timeout, *, source="huggingface"):
+    # The model repository and revision are pinned or server-resolved. Follow only
+    # known HTTPS model-CDN redirects, never private/local destinations, and strip
+    # Authorization on redirect so optional HF_TOKEN is never sent to CDNs.
+    req_headers = dict(headers) if headers else {}
+    for hop in range(5):
+        if not _trusted_model_url(url, source=source):
             raise ValueError("unsafe_model_redirect")
-        async with client.get(url, headers=headers, timeout=timeout, allow_redirects=False) as response:
+        if hop > 0:
+            req_headers.pop("Authorization", None)
+        async with client.get(url, headers=req_headers, timeout=timeout, allow_redirects=False) as response:
             if response.status in (301, 302, 303, 307, 308):
                 location = response.headers.get("Location")
                 if not location:
@@ -57,6 +70,63 @@ async def _model_response(client, url, headers, timeout):
             yield response
             return
     raise ValueError("download_failed")
+
+
+def _safe_remote_path(remote_path):
+    p = PurePosixPath(remote_path)
+    if (
+        not p.parts
+        or p.is_absolute()
+        or ".." in p.parts
+        or "\\" in remote_path
+        or not remote_path.endswith(".gguf")
+    ):
+        raise ValueError("invalid_file")
+    return remote_path
+
+
+def validate_entry(e, *, allow_unhashed=False):
+    source = e.get("source", "huggingface")
+    if source not in ("huggingface", "modelscope"):
+        raise ValueError("invalid_manifest")
+    rev_ok = (
+        re.fullmatch(r"[0-9a-f]{40}", e["revision"])
+        if source == "huggingface"
+        else re.fullmatch(r"[A-Za-z0-9._-]{1,64}", e["revision"])
+    )
+    if (
+        not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", e["id"])
+        or not re.fullmatch(r"[\w-]+/[\w.-]+", e["repo"])
+        or ".." in e["repo"]
+        or not rev_ok
+        or not e.get("license")
+        or not e.get("files")
+        or e["context"] < 2048
+        or e["kvBytesPerToken"] <= 0
+        or e["overheadMiB"] <= 0
+    ):
+        raise ValueError("invalid_manifest")
+    for i, f in enumerate(e["files"]):
+        sha = f.get("sha256", "")
+        sha_ok = bool(re.fullmatch(r"[0-9a-f]{64}", sha)) or (allow_unhashed and sha == "")
+        if (
+            not re.fullmatch(r"[\w-][\w.-]*\.gguf", f["name"])
+            or ".." in f["name"]
+            or f["size"] <= 4
+            or not sha_ok
+        ):
+            raise ValueError("invalid_file")
+        if f.get("remotePath"):
+            _safe_remote_path(f["remotePath"])
+        match = re.fullmatch(r"(.+)-(\d{5})-of-(\d{5})\.gguf", f["name"])
+        if len(e["files"]) > 1 or match:
+            if (
+                not match
+                or int(match[2]) != i + 1
+                or int(match[3]) != len(e["files"])
+                or match[1] != e["files"][0]["name"][:-20]
+            ):
+                raise ValueError("incomplete_shards")
 
 
 def digest(path):
@@ -92,38 +162,44 @@ class Catalog:
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.entries = {}
         self.speed = {}
+        self.stage = {}
+        self.eta = {}
         for e in entries:
-            if (
-                not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", e["id"])
-                or e["id"] in self.entries
-                or not re.fullmatch(r"[\w-]+/[\w.-]+", e["repo"])
-                or ".." in e["repo"]
-                or not re.fullmatch("[0-9a-f]{40}", e["revision"])
-                or not e["license"]
-                or not e["files"]
-                or e["context"] < 2048
-                or e["kvBytesPerToken"] <= 0
-                or e["overheadMiB"] <= 0
-            ):
+            validate_entry(e)
+            if e["id"] in self.entries:
                 raise ValueError("invalid_manifest")
-            for i, f in enumerate(e["files"]):
-                if (
-                    not re.fullmatch(r"[\w-][\w.-]*\.gguf", f["name"])
-                    or ".." in f["name"]
-                    or f["size"] <= 4
-                    or not re.fullmatch("[0-9a-f]{64}", f["sha256"])
-                ):
-                    raise ValueError("invalid_file")
-                match = re.fullmatch(r"(.+)-(\d{5})-of-(\d{5})\.gguf", f["name"])
-                if len(e["files"]) > 1 or match:
-                    if (
-                        not match
-                        or int(match[2]) != i + 1
-                        or int(match[3]) != len(e["files"])
-                        or match[1] != e["files"][0]["name"][:-20]
-                    ):
-                        raise ValueError("incomplete_shards")
             self.entries[e["id"]] = e
+        dyn_file = self.root / "dynamic_manifest.json"
+        if dyn_file.is_file() and not dyn_file.is_symlink():
+            try:
+                extras = json.loads(dyn_file.read_text())
+                if isinstance(extras, list):
+                    for e in extras:
+                        if isinstance(e, dict) and e.get("id") not in self.entries:
+                            validate_entry(e, allow_unhashed=True)
+                            self.entries[e["id"]] = dict(e, dynamic=True)
+            except (ValueError, OSError, KeyError, TypeError):
+                pass
+
+    def _persist_dynamic(self):
+        extras = [e for e in self.entries.values() if e.get("dynamic")]
+        dyn_file = self.root / "dynamic_manifest.json"
+        if not extras:
+            dyn_file.unlink(missing_ok=True)
+            return
+        tmp = dyn_file.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "w") as out:
+            json.dump(extras, out, ensure_ascii=False, indent=2)
+        tmp.replace(dyn_file)
+
+    def register(self, entry):
+        validate_entry(entry, allow_unhashed=True)
+        if entry["id"] in self.entries and not self.entries[entry["id"]].get("dynamic"):
+            raise ValueError("invalid_manifest")
+        self.entries[entry["id"]] = dict(entry, dynamic=True)
+        self._persist_dynamic()
+        return self.entries[entry["id"]]
 
     def path(self, e, i):
         folder = self.root / e["id"] / e["revision"]
@@ -142,8 +218,11 @@ class Catalog:
     @staticmethod
     def check(file, f):
         with file.open("rb") as src:
-            if src.read(4) != b"GGUF" or file.stat().st_size != f["size"] or digest(file) != f["sha256"]:
+            if src.read(4) != b"GGUF" or file.stat().st_size != f["size"]:
                 raise ValueError("checksum_mismatch")
+        expected = f.get("sha256", "")
+        if expected and digest(file) != expected:
+            raise ValueError("checksum_mismatch")
 
     def status(self, e):
         size = sum(f["size"] for f in e["files"])
@@ -156,30 +235,55 @@ class Catalog:
                 file = file.with_suffix(".part")
             if file.exists():
                 current += file.stat().st_size
-        return dict(size=size, received=current, present=complete, speed=self.speed.get(e["id"], 0))
+        return dict(
+            size=size,
+            received=current,
+            present=complete,
+            speed=self.speed.get(e["id"], 0),
+            stage=self.stage.get(e["id"]),
+            etaSeconds=self.eta.get(e["id"]),
+        )
 
     def delete(self, e):
         for i in range(len(e["files"])):
             path = self.path(e, i)
             for item in (path, path.with_suffix(".part")):
                 item.unlink(missing_ok=True)
+        if e.get("dynamic") and e["id"] in self.entries:
+            del self.entries[e["id"]]
+            self._persist_dynamic()
 
     async def download(self, e, client):
         state = self.status(e)
         if shutil.disk_usage(self.root).free < state["size"] - state["received"] + 2**26:
             raise ValueError("insufficient_disk")
+        source = e.get("source", "huggingface")
+        total_bytes = state["size"]
+        already_done = 0
         for i, f in enumerate(e["files"]):
             file = self.path(e, i)
             if file.exists() and file.stat().st_size == f["size"]:
+                self.stage[e["id"]] = "verifying"
                 await asyncio.to_thread(self.check, file, f)
+                already_done += f["size"]
                 continue
             temp = file.with_suffix(".part")
             offset = temp.stat().st_size if temp.exists() else 0
             if offset < f["size"]:
-                url = f"https://huggingface.co/{e['repo']}/resolve/{e['revision']}/{f['name']}"
-                headers = {"Accept-Encoding": "identity", "Range": f"bytes={offset}-"}
+                remote = _safe_remote_path(f.get("remotePath") or f["name"])
+                remote_q = quote(remote, safe="/")
+                if source == "modelscope":
+                    url = f"https://modelscope.cn/models/{e['repo']}/resolve/{e['revision']}/{remote_q}"
+                    headers = {"Accept-Encoding": "identity", "Range": f"bytes={offset}-"}
+                else:
+                    url = f"https://huggingface.co/{e['repo']}/resolve/{e['revision']}/{remote_q}"
+                    headers = {"Accept-Encoding": "identity", "Range": f"bytes={offset}-"}
+                    hf_token = os.getenv("HF_TOKEN", "").strip()
+                    if hf_token:
+                        headers["Authorization"] = "Bearer " + hf_token
                 timeout = aiohttp.ClientTimeout(total=None, sock_connect=20, sock_read=90)
-                async with _model_response(client, url, headers, timeout) as r:
+                self.stage[e["id"]] = "downloading"
+                async with _model_response(client, url, headers, timeout, source=source) as r:
                     if r.status == 200:
                         offset = 0
                     elif r.status == 206:
@@ -196,17 +300,23 @@ class Catalog:
                             if size > f["size"]:
                                 raise ValueError("unexpected_size")
                             out.write(block)
-                            self.speed[e["id"]] = int((size - offset) / max(0.01, time.monotonic() - start))
+                            speed = int((size - offset) / max(0.01, time.monotonic() - start))
+                            self.speed[e["id"]] = speed
+                            remaining = max(0, total_bytes - (already_done + size))
+                            self.eta[e["id"]] = int(remaining / speed) if speed > 0 else None
             # A short response may end cleanly at a proxy. Resume that prefix
             # later, but never install any file until the entire digest matches.
             if temp.stat().st_size < f["size"]:
                 raise ValueError("download_incomplete")
+            self.stage[e["id"]] = "verifying"
             try:
                 await asyncio.to_thread(self.check, temp, f)
             except ValueError:
                 temp.unlink(missing_ok=True)
                 raise
             temp.replace(file)
+            already_done += f["size"]
+
 
 
 class Engine:

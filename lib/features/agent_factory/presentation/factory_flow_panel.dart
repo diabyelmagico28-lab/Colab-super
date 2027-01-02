@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import '../../../core/runtime/runtime_sessions.dart';
 import '../../../core/runtime/session_transport.dart';
+import 'account_panel.dart' show patErrorMessageAr;
 import 'factory_build_panel.dart';
 
 /// From an approved chat specification to a verified external build.
@@ -27,8 +28,9 @@ class _FactoryFlowPanelState extends State<FactoryFlowPanel> {
   late final ({SessionApi api, String epoch})? target;
   List<Json> repos = [];
   Json? row, state;
-  String? id, notice;
+  String? id, notice, patError;
   bool busy = false, consent = false;
+  bool? patConfigured, githubAppConfigured;
   int repairs = 2;
   Timer? timer;
   static const labels = {
@@ -102,6 +104,9 @@ class _FactoryFlowPanelState extends State<FactoryFlowPanel> {
       }
       if (op == 'repos') {
         repos = (r['rows'] as List).whereType<Json>().toList();
+        patError = r['patError'] as String?;
+        patConfigured = r['patConfigured'] as bool?;
+        githubAppConfigured = r['githubAppConfigured'] as bool?;
       } else {
         if (r['id'] != id ||
             r['plan'] != widget.plan['id'] ||
@@ -209,9 +214,12 @@ class _FactoryFlowPanelState extends State<FactoryFlowPanel> {
               enabled: !busy,
               decoration: const InputDecoration(labelText: 'اسم الحزمة'),
             ),
-            if (repos.isEmpty && !busy)
-              const Text(
-                'اختر مستودع مختبر عام منفصل في قسم حساب GitHub أولًا.',
+            if (patError != null) Text(patErrorMessageAr(patError)),
+            if (repos.isEmpty && !busy && patError == null)
+              Text(
+                patConfigured == false && githubAppConfigured == false
+                    ? 'لربط البناء على GitHub: أضف COLAB_GITHUB_PAT وCOLAB_GITHUB_BUILD_REPO في أسرار Colab/Kaggle، أو سجّل عبر GitHub App من لوحة GitHub.'
+                    : 'اختر مستودع مختبر عام منفصل في قسم حساب GitHub أولًا.',
               ),
             for (final item in repos)
               TextButton(

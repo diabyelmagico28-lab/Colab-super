@@ -93,6 +93,55 @@ class RuntimeSessions {
     );
   }
 
+  Future<Json> modelRequest(String host, Json payload) async {
+    final target = lookup(host);
+    if (target == null) {
+      onDiagnostic?.call(DiagnosticCode.runtimeUnavailable);
+      throw StateError('offline');
+    }
+    final body = <String, Object?>{
+      'epoch': target.epoch,
+      ...payload,
+      if (!payload.containsKey('devices')) 'devices': modelDevices(host),
+    };
+    return target.api.request('models', body: body);
+  }
+
+  Future<void> syncProviders(String host) async {
+    final target = lookup(host);
+    if (target == null || _disposed) return;
+    final info = await target.api.request('sessions');
+    if (_disposed ||
+        _servers[host] != target.api ||
+        info['epoch'] != target.epoch ||
+        info['hostGroupId'] != host) {
+      return;
+    }
+    final channels = info['channels'];
+    if (channels is! Json) return;
+    var dirty = false;
+    for (final key in const ['llama', 'ollama']) {
+      final row = channels[key];
+      if (row is! Json) continue;
+      final state = row['state'];
+      if (state is! Json) continue;
+      final id = '$host:$key';
+      final node = _decode(host, key, state, target.api, allowReplace: true);
+      final existing = _endpoints[id];
+      if (existing == null) {
+        final endpoint = _Endpoint(target.api, key, node);
+        _bind(endpoint, target.epoch, (row['id'] as int?) ?? 0);
+        _endpoints[id] = endpoint;
+        unawaited(endpoint.stream.run());
+        dirty = true;
+      } else {
+        existing.snapshot = node;
+        dirty = true;
+      }
+    }
+    if (dirty && !_disposed) changed();
+  }
+
   final void Function() changed;
   final ResilientTransportConfig config;
   final _servers = <String, SessionApi>{};

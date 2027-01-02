@@ -24,7 +24,7 @@ from .contract import Contract, API
 from .notebook_pairing import NotebookGrants
 from .chat_jobs import ChatJobs
 from .task_notices import TaskPublisher
-from .hub_api import Manager, configured, search_public
+from .hub_api import Manager, configured, inspect_public_repo, search_public
 from .pool import Pool, discover
 from .providers import Provider, ProviderError
 
@@ -313,10 +313,25 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
         if request.method == "POST":
             payload=await body(request)
             if payload.get("action")=="inspect" and payload.get("epoch")==pool.epoch:
+                await manager.refresh_ollama(client, force=False)
                 return reply(**manager.status(manager.selected(payload)))
             if payload.get('action')=='search' and payload.get('epoch')==pool.epoch:
-                return reply(results=await search_public(client,payload.get('query')))
+                return reply(results=await search_public(
+                    client,
+                    payload.get('query'),
+                    source=payload.get('source') or 'huggingface',
+                    preset=payload.get('preset'),
+                ))
+            if payload.get('action')=='hf_inspect' and payload.get('epoch')==pool.epoch:
+                return reply(**await inspect_public_repo(
+                    client,
+                    payload.get('repo'),
+                    source=payload.get('source') or 'huggingface',
+                    pool=pool,
+                    allowed=manager.selected(payload),
+                ))
             await manager.request(payload,client)
+        await manager.refresh_ollama(client, force=False)
         return reply(**manager.status())
 
     app.router.add_get("/v1/models",models)

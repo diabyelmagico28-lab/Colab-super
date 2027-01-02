@@ -70,7 +70,8 @@ class Transport:
         headers={"Authorization":"Bearer "+self.session.access,"Accept":"application/vnd.github+json",
                  "X-GitHub-Api-Version":"2026-03-10"}
         try:
-            async with client.request(method,"https://api.github.com"+self.base+path,headers=headers,
+            api_base = getattr(self.session, "api_base", "https://api.github.com")
+            async with client.request(method,api_base+self.base+path,headers=headers,
                                       json=body,allow_redirects=False) as r:
                 if archive:
                     link=r.headers.get("Location","");u=urlsplit(link)
@@ -292,13 +293,25 @@ class FactoryBuild:
             await self.builder._pin(d)
             if op=="repos":
                 self.accounts.prune()
+                pat_error=None
+                ensure_pat=getattr(self.accounts,"ensure_pat_workspace",None)
+                if ensure_pat is not None and client is not None:
+                    _,pat_error=await ensure_pat(client)
                 rows=[]
                 for s in self.accounts.sessions.values():
                     if s.workspace and s.access and not s.revoking and "contents" in s.workspace.tokens:
                         w=s.workspace
                         if w.repo.lower()!=PRIMARY and w.repo.lower()!=os.getenv("COLAB_GITHUB_REPO","").lower():
-                            rows.append(dict(workspace=w.key,repo=w.repo))
-                return dict(project=d["project"],epoch=d["epoch"],rows=rows)
+                            rows.append(dict(workspace=w.key,repo=w.repo,mode="pat" if getattr(s,"is_pat",False) else "app"))
+                return dict(
+                    project=d["project"],
+                    epoch=d["epoch"],
+                    rows=rows,
+                    patConfigured=bool(os.getenv("COLAB_GITHUB_PAT","").strip()),
+                    githubAppConfigured=bool(os.getenv("COLAB_GITHUB_CLIENT_ID","").strip() and os.getenv("COLAB_GITHUB_CLIENT_SECRET","").strip()),
+                    buildRepo=os.getenv("COLAB_GITHUB_BUILD_REPO","").strip(),
+                    patError=pat_error,
+                )
             key=d["id"]
             if not isinstance(key,str) or not _ID.fullmatch(key):raise web.HTTPBadRequest()
             j=self.lookup(key)

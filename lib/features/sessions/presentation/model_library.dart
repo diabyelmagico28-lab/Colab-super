@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import '../../../core/runtime/extended_model_catalog_data.dart';
 import '../../../core/runtime/model_library_data.dart';
 import '../../../core/runtime/runtime_sessions.dart';
+import 'model_compat.dart';
 import 'model_manager.dart';
 
-/// Catalog metadata is available offline. Only a connected server may own,
-/// download or run a model. Local estimates are never an availability proof.
+/// Unified offline catalog covering verified GGUF, Ollama, and Uncensored models.
+/// Only a connected server may download or run a model. Local estimates are never
+/// an availability proof.
 class ModelLibrary extends StatefulWidget {
   const ModelLibrary(this.sessions, {super.key});
   final RuntimeSessions sessions;
@@ -16,24 +19,73 @@ class ModelLibrary extends StatefulWidget {
 class _ModelLibraryState extends State<ModelLibrary> {
   String query = '';
   String category = 'all';
+  String sourceFilter = 'all';
+  String tierFilter = 'all';
   String? server;
   bool singleCard = false;
 
-  static const categories = {
+  static const sourceLabels = {
     'all': 'الكل',
-    'coding': 'برمجة',
-    'chat': 'محادثة',
-    'reasoning': 'تفكير',
+    'gguf': 'المعتمدة (GGUF)',
+    'ollama': 'Ollama',
+    'uncensored': 'Uncensored',
   };
+
+  static const offlineTierLabels = {
+    'all': 'كل الكروت',
+    'cpu_small': 'خفيف ≤4GB',
+    't4_16g': 'T4 16GB',
+    'l4_24g': 'L4 24GB',
+    'dual_t4_30g': 'T4×2 30GB',
+    'a100_40g': 'A100 40GB+',
+  };
+
+  List<Map<String, Object?>> get _allRows {
+    final rows = <Map<String, Object?>>[];
+    for (final m in modelLibraryRows) {
+      final req = (m['requiredMiB'] as int?) ?? 0;
+      rows.add({
+        ...m,
+        'source': 'gguf',
+        'runtime': 'llama',
+        'uncensored': false,
+        'sizeBytes': m['size'],
+        'gpuTier': classifyRequiredMiB(req),
+        'repoOrTag': m['repo'],
+      });
+    }
+    for (final m in extendedModelCatalogRows) {
+      rows.add(m);
+    }
+    return rows;
+  }
 
   @override
   Widget build(BuildContext context) {
     final hosts = widget.sessions.hosts.toList(growable: false);
     final selected = hosts.contains(server) ? server : null;
-    final rows = modelLibraryRows.where((m) =>
-        (category == 'all' || m['category'] == category) &&
-        (!singleCard || (m['requiredMiB'] as int) <= 13000) &&
-        m.values.join(' ').toLowerCase().contains(query.toLowerCase()));
+    final needle = query.toLowerCase();
+    final rows = _allRows.where((m) {
+      final req = (m['requiredMiB'] as int?) ?? 0;
+      final tier = (m['gpuTier'] as String?) ?? classifyRequiredMiB(req);
+      final src = (m['source'] as String?) ?? 'gguf';
+      final isUnc = m['uncensored'] == true;
+      final matchesCategory = category == 'all' || m['category'] == category;
+      final matchesSource = sourceFilter == 'all' ||
+          (sourceFilter == 'gguf' && src == 'gguf') ||
+          (sourceFilter == 'ollama' && src == 'ollama') ||
+          (sourceFilter == 'uncensored' && isUnc);
+      final matchesTier = tierFilter == 'all' || tier == tierFilter;
+      final matchesSingle = !singleCard || req <= 13000;
+      final matchesQuery = needle.isEmpty ||
+          m.values.join(' ').toLowerCase().contains(needle);
+      return matchesCategory &&
+          matchesSource &&
+          matchesTier &&
+          matchesSingle &&
+          matchesQuery;
+    }).toList(growable: false);
+
     return AlertDialog(
       title: const Text('مكتبة النماذج المحلية'),
       scrollable: true,
@@ -42,7 +94,7 @@ class _ModelLibraryState extends State<ModelLibrary> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const Text(
-              'تصفّح المكتبة دون إنترنت. التنزيل والتشغيل على السيرفر المتصل فقط، ولا يتم تنزيل أي نموذج تلقائيًا.'),
+              'تصفّح المكتبة دون إنترنت. التنزيل والتشغيل على السيرفر المتصل فقط (وليس على الهاتف)، ولا يتم تنزيل أي نموذج تلقائيًا.'),
           if (hosts.isEmpty)
             const Text('لا يوجد سيرفر متصل. اتصل أولًا لإدارة النماذج.')
           else ...[
@@ -59,8 +111,6 @@ class _ModelLibraryState extends State<ModelLibrary> {
               onPressed: selected == null
                   ? null
                   : () {
-                      // The live manager is authoritative and requests explicit
-                      // confirmations before any model download/delete/start.
                       showDialog<void>(
                         context: context,
                         builder: (_) => ModelManager(widget.sessions, selected),
@@ -75,14 +125,42 @@ class _ModelLibraryState extends State<ModelLibrary> {
             decoration: const InputDecoration(labelText: 'ابحث في النماذج'),
             onChanged: (v) => setState(() => query = v.trim()),
           ),
+          const SizedBox(height: 6),
           Wrap(
             spacing: 4,
+            runSpacing: 4,
             children: [
-              for (final item in categories.entries)
+              for (final item in sourceLabels.entries)
+                ChoiceChip(
+                  label: Text(item.value),
+                  selected: sourceFilter == item.key,
+                  onSelected: (_) => setState(() => sourceFilter = item.key),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              for (final item in taskCategoryLabels.entries)
                 ChoiceChip(
                   label: Text(item.value),
                   selected: category == item.key,
                   onSelected: (_) => setState(() => category = item.key),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              for (final item in offlineTierLabels.entries)
+                ChoiceChip(
+                  label: Text(item.value),
+                  selected: tierFilter == item.key,
+                  onSelected: (_) => setState(() => tierFilter = item.key),
                 ),
             ],
           ),
@@ -94,23 +172,7 @@ class _ModelLibraryState extends State<ModelLibrary> {
           const Text(
               'تقدير الذاكرة للنموذج وسياق 4096 فقط. القرار الفعلي يعتمد على الكروت الموثوقة والحجز والذاكرة الحرة في السيرفر.'),
           if (rows.isEmpty) const Text('لا توجد نماذج مطابقة'),
-          for (final row in rows)
-            Card(
-              child: ExpansionTile(
-                title: Text(row['name'] as String,
-                    textDirection: TextDirection.ltr),
-                subtitle: Text(
-                  '${categories[row['category']]} · ${row['quant']} · ${((row['size'] as int) / 1073741824).toStringAsFixed(2)} GiB\n'
-                  'VRAM تقديري ${((row['requiredMiB'] as int) / 1024).toStringAsFixed(1)} GiB · ${row['license']}',
-                ),
-                children: [
-                  SelectableText('${row['baseRepo']}\nGGUF: ${row['repo']}\n${row['revision']}',
-                      textDirection: TextDirection.ltr),
-                  const Text(
-                      'Metadata موثقة. لا يُعتبر النموذج منزلًا أو مجربًا من مجرد ظهوره.'),
-                ],
-              ),
-            ),
+          for (final row in rows) _buildCard(row),
         ],
       ),
       actions: [
@@ -118,6 +180,50 @@ class _ModelLibraryState extends State<ModelLibrary> {
             onPressed: () => Navigator.pop(context),
             child: const Text('إغلاق')),
       ],
+    );
+  }
+
+  Widget _buildCard(Map<String, Object?> row) {
+    final isOllama = row['source'] == 'ollama';
+    final isUnc = row['uncensored'] == true;
+    final name = row['name'] as String;
+    final titleText = isOllama ? '$name · Ollama' : name;
+    final sizeBytes = (row['sizeBytes'] as num?) ?? (row['size'] as num?) ?? 0;
+    final reqMiB = (row['requiredMiB'] as int?) ?? 0;
+    final tier = (row['gpuTier'] as String?) ?? classifyRequiredMiB(reqMiB);
+    final summary = row['summaryAr'] as String?;
+
+    return Card(
+      child: ExpansionTile(
+        title: Text(titleText, textDirection: TextDirection.ltr),
+        subtitle: Text(
+          '${taskCategoryLabels[row['category']] ?? row['category']} · ${row['quant']} · ${formatBytes(sizeBytes)}\n'
+          'VRAM تقديري ${formatMiB(reqMiB)} · ${gpuTierLabel(tier)}'
+          '${isUnc ? ' · Uncensored' : ''}',
+        ),
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (summary != null && summary.isNotEmpty) ...[
+                  Text(summary),
+                  const SizedBox(height: 4),
+                ],
+                SelectableText(
+                  isOllama
+                      ? 'Ollama: ${row['repoOrTag']}\nترخيص: ${row['license']}'
+                      : '${row['baseRepo']}\nGGUF: ${row['repo']}\n${row['revision']}',
+                  textDirection: TextDirection.ltr,
+                ),
+                const Text(
+                    'Metadata موثقة. لا يُعتبر النموذج منزلًا أو مجربًا من مجرد ظهوره.'),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -121,6 +121,64 @@ def notice_env():
     return dict(COLAB_NTFY_ENABLED='1',COLAB_NTFY_URL=url,
                 COLAB_NTFY_TOKEN=value.strip() if isinstance(value,str) else '')
 
+def _opt_secret(*names):
+    for key in names:
+        val=os.getenv(key,'').strip()
+        if not val:
+            try: val=_get_secret(key)
+            except Exception: val=''
+        if val:
+            return val
+    return ''
+
+def _factory_env(root):
+    import re
+    access=os.getenv('COLAB_AGENT_ACCESS','').strip() or 'write'
+    project=os.getenv('COLAB_REVIEW_PROJECT','').strip() or 'proj-colab-super'
+    out=dict(COLAB_AGENT_ACCESS=access,COLAB_REVIEW_PROJECT=project)
+    explicit_root=os.getenv('COLAB_REVIEW_ROOT','').strip()
+    explicit_branch=os.getenv('COLAB_REVIEW_BRANCH','').strip()
+    explicit_commit=os.getenv('COLAB_REVIEW_COMMIT','').strip()
+    if explicit_root or explicit_branch or explicit_commit:
+        for k,v in (('COLAB_REVIEW_ROOT',explicit_root),('COLAB_REVIEW_BRANCH',explicit_branch),('COLAB_REVIEW_COMMIT',explicit_commit)):
+            if v: out[k]=v
+    elif access=='write' and shutil.which('git'):
+        try:
+            ws=Path(root)/'factory-workspace'
+            ws.mkdir(mode=0o700,parents=True,exist_ok=True)
+            git_env={'PATH':os.environ.get('PATH',os.defpath),'HOME':str(ws),'GIT_TERMINAL_PROMPT':'0',
+                     'GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':os.devnull}
+            if not (ws/'.git').is_dir():
+                subprocess.run(['git','init','-b','main'],cwd=ws,env=git_env,check=True,capture_output=True,timeout=15)
+            readme=ws/'README.md'
+            if not readme.exists():
+                readme.write_text('# Colab Super Factory Workspace\n')
+            head=subprocess.run(['git','rev-parse','HEAD'],cwd=ws,env=git_env,capture_output=True,text=True,timeout=10)
+            if head.returncode!=0:
+                subprocess.run(['git','add','README.md'],cwd=ws,env=git_env,check=True,capture_output=True,timeout=10)
+                subprocess.run(['git','-c','user.name=Colab Super','-c','user.email=factory@colab.local','commit','-m','init workspace'],
+                               cwd=ws,env=git_env,check=True,capture_output=True,timeout=15)
+            branch=subprocess.run(['git','rev-parse','--abbrev-ref','HEAD'],cwd=ws,env=git_env,check=True,capture_output=True,text=True,timeout=10).stdout.strip()
+            commit=subprocess.run(['git','rev-parse','HEAD'],cwd=ws,env=git_env,check=True,capture_output=True,text=True,timeout=10).stdout.strip()
+            if branch and re.fullmatch(r'[0-9a-f]{40}',commit):
+                out.update(COLAB_REVIEW_ROOT=str(ws),COLAB_REVIEW_BRANCH=branch,COLAB_REVIEW_COMMIT=commit)
+        except Exception:
+            pass
+    out['COLAB_FACTORY_ROOT']=os.getenv('COLAB_FACTORY_ROOT','').strip() or str(Path(root)/'factory-out')
+    for dest,sources in (
+        ('COLAB_GITHUB_CLIENT_ID',('COLAB_GITHUB_CLIENT_ID',)),
+        ('COLAB_GITHUB_CLIENT_SECRET',('COLAB_GITHUB_CLIENT_SECRET',)),
+        ('COLAB_GITHUB_PAT',('COLAB_GITHUB_PAT','GITHUB_PAT','GITHUB_TOKEN')),
+        ('COLAB_GITHUB_BUILD_REPO',('COLAB_GITHUB_BUILD_REPO',)),
+        ('COLAB_GITHUB_BUILD_BRANCH',('COLAB_GITHUB_BUILD_BRANCH',)),
+    ):
+        val=_opt_secret(*sources)
+        if val: out[dest]=val
+    for key in ('COLAB_GITHUB_REPO','COLAB_GITHUB_READ_TOKEN'):
+        val=os.getenv(key,'').strip()
+        if val: out[key]=val
+    return out
+
 async def launch():
     tunnel=S.get('tunnel_process')
     if tunnel is not None and (tunnel.poll() is not None or S['tunnel_mode']!=os.getenv('COLAB_TUNNEL_MODE','off')
@@ -137,13 +195,19 @@ async def launch():
         sock.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
         sock.bind(('127.0.0.1',port))
     env={k:os.environ[k] for k in ('PATH','HOME','LD_LIBRARY_PATH','CUDA_VISIBLE_DEVICES','LANG','VIRTUAL_ENV','COLAB_MODEL_MANIFEST','COLAB_MODEL_DIR',
-        'COLAB_LLAMA_BIN','COLAB_LLAMA_SHA256','OLLAMA_MODEL') if k in os.environ}
+        'COLAB_USE_DRIVE','COLAB_LLAMA_BIN','COLAB_LLAMA_SHA256','OLLAMA_MODEL','OLLAMA_HOST','OLLAMA_HOST_URL','OLLAMA_MODELS','OLLAMA_SCHED_SPREAD') if k in os.environ}
+    env.setdefault('OLLAMA_SCHED_SPREAD','1')
+    if os.getenv('COLAB_USE_DRIVE')=='1' and 'COLAB_MODEL_DIR' not in env and Path('/content/drive/MyDrive').is_dir():
+        env['COLAB_MODEL_DIR']='/content/drive/MyDrive/ColabSuper/models'
+    hf_tok=_opt_secret('HF_TOKEN')
+    if hf_tok:
+        env['HF_TOKEN']=hf_tok
     for key in ('COLAB_BROWSER_USE_PYTHON','COLAB_BROWSER_USE_CHROME','COLAB_BROWSER_USE_HOSTS',
                 'COLAB_BROWSER_USE_DYNAMIC_HOSTS','COLAB_BROWSER_USE_LIVE_PYTHON','COLAB_BROWSER_USE_LIVE_HOSTS',
-                'COLAB_BROWSER_VISION_MODEL','COLAB_AGENT_COMPLEX_REPAIR','COLAB_AGENT_REPAIR_ATTEMPTS',
-                'COLAB_AGENT_ACCESS','COLAB_REVIEW_PROJECT','COLAB_REVIEW_ROOT','COLAB_REVIEW_BRANCH','COLAB_REVIEW_COMMIT'):
+                'COLAB_BROWSER_VISION_MODEL','COLAB_AGENT_COMPLEX_REPAIR','COLAB_AGENT_REPAIR_ATTEMPTS'):
         if os.getenv(key):
             env[key]=os.environ[key]
+    env.update(_factory_env(root))
     env.update(provider_env())
     env.update(notice_env())
     env.update(COLAB_STATE_DIR=str(root/'state'),COLAB_HOST_ID=S['host'],COLAB_TOKEN=S['token'],PORT=str(port),PYTHONDONTWRITEBYTECODE='1')

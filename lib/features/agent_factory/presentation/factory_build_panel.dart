@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import '../../../core/runtime/runtime_sessions.dart';
 import '../../../core/runtime/session_transport.dart';
+import 'account_panel.dart' show patErrorMessageAr;
 
 /// Publishes only a reviewed source bundle, after explicit public/free build consent.
 class FactoryBuildPanel extends StatefulWidget {
@@ -28,9 +29,10 @@ class _FactoryBuildPanelState extends State<FactoryBuildPanel> {
   late final ({SessionApi api, String epoch})? target;
   List<Json> repos = [];
   Json? row, job;
-  String? id, notice;
+  String? id, notice, patError;
   bool busy = false;
   bool accepted = false;
+  bool? patConfigured, githubAppConfigured;
   Timer? timer;
   static const labels = {
     'preview': 'مراجعة النشر قبل الموافقة',
@@ -107,6 +109,9 @@ class _FactoryBuildPanelState extends State<FactoryBuildPanel> {
       if (op == 'repos') {
         final r = await ask(op, {});
         repos = (r['rows'] as List).whereType<Json>().toList();
+        patError = r['patError'] as String?;
+        patConfigured = r['patConfigured'] as bool?;
+        githubAppConfigured = r['githubAppConfigured'] as bool?;
       } else {
         final r = await ask(op, {
           'id': id,
@@ -223,8 +228,13 @@ class _FactoryBuildPanelState extends State<FactoryBuildPanel> {
               'اختر مستودعًا عامًا مخصصًا للبناء من حساب GitHub المرتبط. لن يتم لمس الفرع الرئيسي، ولن يحدث بناء على Colab.',
             ),
             if (busy) const LinearProgressIndicator(),
-            if (repos.isEmpty && !busy)
-              const Text('اربط حساب GitHub واختر مستودع مختبر منفصلًا أولًا.'),
+            if (patError != null) Text(patErrorMessageAr(patError)),
+            if (repos.isEmpty && !busy && patError == null)
+              Text(
+                patConfigured == false && githubAppConfigured == false
+                    ? 'لربط البناء على GitHub: أضف COLAB_GITHUB_PAT وCOLAB_GITHUB_BUILD_REPO في أسرار Colab/Kaggle، أو سجّل عبر GitHub App من لوحة GitHub.'
+                    : 'اربط حساب GitHub واختر مستودع مختبر منفصلًا أولًا.',
+              ),
             if (job == null)
               for (final item in repos)
                 TextButton(
