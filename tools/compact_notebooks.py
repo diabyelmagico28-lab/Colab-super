@@ -69,7 +69,7 @@ if not shutil.which('nvidia-smi'):
     print('لا يوجد GPU؛ اختر T4 من Runtime ثم أعد التشغيل.')
 else:
     code = await asyncio.to_thread(_read_launcher)
-    marker = 'prepare_models = False #@param {type:"boolean"}'
+    marker = 'prepare_models = False #'+ '@param {type:"boolean"}'
     if code.count(marker) != 1: raise RuntimeError('واجهة المصدر تغيرت')
     code = code.replace(marker, 'prepare_models = '+repr(bool(prepare_models)), 1)
     if '_compact_colab_previous' not in globals():
