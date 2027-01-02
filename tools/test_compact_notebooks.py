@@ -48,7 +48,7 @@ class CompactTests(IsolatedAsyncioTestCase):
             self.assertEqual(len(cells),4 if platform=='Colab' else 3)
             self.assertLess(len(cells[0].source.splitlines()),75)
             if platform=='Colab':
-                self.assertEqual([line.split('=')[0].strip() for line in cells[0].source.splitlines() if '#@param' in line], ['prepare_models','tunnel_provider','private_permitted_gateway'])
+                self.assertEqual([line.split('=')[0].strip() for line in cells[0].source.splitlines() if '#@param' in line], ['prepare_models','tunnel_provider','keep_alive','private_permitted_gateway'])
             for c in cells:self.assertEqual(c.outputs,[]);self.assertIsNone(c.execution_count)
 
     async def test_batch_and_missing_gpu_do_not_fetch_or_start(self):
@@ -94,9 +94,8 @@ class CompactTests(IsolatedAsyncioTestCase):
         self.assertNotIn('prepare_models = False #@param',self.ns['code'])
         self.ns['_lite_boot'].assert_awaited_once()
 
-    async def test_colab_free_never_starts_tunnel_even_stale_env(self):
+    async def test_colab_off_mode_never_starts_tunnel_even_stale_env(self):
         self.env.update(COLAB_TUNNEL_MODE='quick',COLAB_AUTO_PAIR='1',COLAB_PUBLIC_HTTPS_ORIGIN='https://fixture.invalid',COLAB_PAIRING_PRIVATE='1')
-        # Observe the actual launcher entry point without opening a real gateway.
         async def launch():
             self.assertEqual(self.env['COLAB_TUNNEL_MODE'],'off')
             self.assertEqual(self.env['COLAB_AUTO_PAIR'],'0')
@@ -104,8 +103,9 @@ class CompactTests(IsolatedAsyncioTestCase):
             self.assertNotIn('COLAB_PUBLIC_HTTPS_ORIGIN',self.env)
         self.ns['eval']=lambda code,ns:launch()
         self.ns['cs_runtime']={'public':'https://old.invalid','private_confirmed':True}
+        source=self.source('Colab').replace('tunnel_provider = "cloudflared"','tunnel_provider = "off"',1)
         with patch('urllib.request.build_opener',return_value=self.blob('ColabSuper_Launcher.ipynb')):
-            await self.run_cell('Colab')
+            await eval(compile(source,'colab-off','exec',ast.PyCF_ALLOW_TOP_LEVEL_AWAIT),self.ns)
         self.assertIsNone(self.ns['cs_runtime']['public'])
         await self.run_cell('Colab',3)
         self.assertEqual(self.env['COLAB_TUNNEL_MODE'],'quick') # restore caller configuration only
@@ -131,7 +131,7 @@ class CompactTests(IsolatedAsyncioTestCase):
         state['process'].poll.return_value=None;state['token']='fixture-secret-not-for-display'
         def require(ok,msg):
             if not ok:raise RuntimeError(msg)
-        grant=dict(api=2,base=BASE,source=source_hash(),hostGroupId='fixture',epoch='fixture-epoch',origin=state['public'],code='a'*64,expiresIn=60)
+        grant=dict(api=3,base=BASE,source=source_hash(),hostGroupId='fixture',epoch='fixture-epoch',origin=state['public'],code='a'*64,expiresIn=300)
         import time
         ns=dict(S=state,commit=BASE,source=source_hash(),check=AsyncMock(),asyncio=asyncio,require=require,time=time,os=os,base64=base64)
         exec(compile(tree,'public','exec'),ns);ns['quick_grant']=AsyncMock(return_value=grant)

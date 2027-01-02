@@ -33,7 +33,7 @@ def unpack_bundle(packed):
 
 def load_packed():
     if 'bundle' in globals():
-        return base64.b64decode(bundle,validate=True)
+        return base64.b64decode(''.join(bundle.split()),validate=True)
     # Content-addressed blob from the same public repository. No credentials,
     # arbitrary destination, redirects, or execution before digest verification.
     if not re.fullmatch('[0-9a-f]{40}',blob_sha) or not re.fullmatch('[0-9a-f]{64}',bundle_sha) or not 0<bundle_size<=2*1024*1024:
@@ -86,6 +86,7 @@ def detect():
     return cards
 t0=time.monotonic()
 cards=detect()
+S['cards']=cards
 print("GPU probe seconds",round(time.monotonic()-t0,2))
 for i,c in cards.items():print('CUDA:'+str(i),*c,'MiB total/free')
 def dependencies():

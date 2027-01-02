@@ -2,7 +2,7 @@ import hashlib
 import hmac
 from pathlib import Path
 
-API = 2
+API = 3
 BASE = "87b7b49e69b6bc55c1879aeb91470fd44aec6d14"
 
 

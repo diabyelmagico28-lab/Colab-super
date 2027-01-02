@@ -88,7 +88,40 @@ class SessionApi {
     ]);
   }
 
-  Future<Json> handshake(String? expected) async {
+  static bool _isTransientTunnelError(Object error) {
+    if (error is SocketException || error is TimeoutException) return true;
+    if (error is HttpException) {
+      return const {
+        'HTTP 502',
+        'HTTP 503',
+        'HTTP 504',
+        'HTTP 522',
+        'HTTP 524',
+        'HTTP 530',
+      }.contains(error.message);
+    }
+    return false;
+  }
+
+  Future<Json> handshake(
+    String? expected, {
+    int maxAttempts = 4,
+    Duration retryDelay = const Duration(milliseconds: 250),
+  }) async {
+    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await _handshakeOnce(expected);
+      } catch (error) {
+        if (attempt >= maxAttempts || !_isTransientTunnelError(error)) {
+          rethrow;
+        }
+        await Future<void>.delayed(retryDelay * attempt);
+      }
+    }
+    throw StateError('Handshake failed');
+  }
+
+  Future<Json> _handshakeOnce(String? expected) async {
     _session = null;
     final random = Random.secure();
     final nonce = List.generate(
@@ -96,17 +129,21 @@ class SessionApi {
         .join();
     Json hello;
     try {
-      hello = await request('hello', query: {'api': '2', 'nonce': nonce});
+      hello = await request(
+        'hello',
+        query: {'api': '$backendApi', 'nonce': nonce},
+      );
     } on HttpException catch (e) {
-      if (['HTTP 404', 'HTTP 401', 'HTTP 426'].contains(e.message))
+      if (['HTTP 404', 'HTTP 401', 'HTTP 426'].contains(e.message)) {
         throw IncompatibleServer();
+      }
       rethrow;
     }
     final host = hello['hostGroupId'], epoch = hello['epoch'];
-    if (hello['api'] != 2 ||
+    if (hello['api'] != backendApi ||
         hello['base'] != backendBase ||
         hello['source'] != backendSource) throw IncompatibleServer();
-    final scope = '2|$host|$epoch|$backendSource';
+    final scope = '$backendApi|$host|$epoch|$backendSource';
     final challenge = hello['challenge'];
     if (host is! String ||
         epoch is! String ||
@@ -121,7 +158,7 @@ class SessionApi {
       final info = await request('sessions', query: {'challenge': challenge});
       if (info['hostGroupId'] != host ||
           info['epoch'] != epoch ||
-          info['api'] != 2 ||
+          info['api'] != backendApi ||
           info['source'] != backendSource ||
           !(info['capabilities'] as List)
               .toSet()

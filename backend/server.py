@@ -74,7 +74,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
             raise web.HTTPForbidden()
         if request.path == "/v1/hello" and request.method=="GET":
             if request.query.get("api") != str(API):
-                raise web.HTTPUpgradeRequired(headers={"Upgrade": "ColabSuper/2"})
+                raise web.HTTPUpgradeRequired(headers={"Upgrade": f"ColabSuper/{API}"})
             nonce = request.query.get("nonce","")
             if not re.fullmatch("[0-9a-f]{32}",nonce):
                 raise web.HTTPBadRequest()
@@ -85,7 +85,7 @@ def create_app(host, token, *, probe=discover, providers=None, allow_generation=
             if not secrets.compare_digest(supplied, ("Bearer " + token).encode()):
                 raise web.HTTPUnauthorized()
             if strict and request.method != "GET":
-                raise web.HTTPUpgradeRequired(headers={"Upgrade": "ColabSuper/2"})
+                raise web.HTTPUpgradeRequired(headers={"Upgrade": f"ColabSuper/{API}"})
         return await handler(request)
 
     app = web.Application(middlewares=[authenticate], client_max_size=65536)

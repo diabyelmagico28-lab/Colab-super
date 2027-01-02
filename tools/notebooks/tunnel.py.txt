@@ -2,7 +2,7 @@ import platform, threading
 from urllib.parse import urljoin
 from urllib.error import HTTPError
 
-for key in ('tunnel_process','tunnel_mode','tunnel_thread','tunnel_origin','tunnel_error','tunnel_protocol'):
+for key in ('tunnel_process','tunnel_mode','tunnel_thread','tunnel_origin','tunnel_error','tunnel_protocol','tunnel_registered'):
     S.setdefault(key,None)
 S.setdefault('pairing_render_id',0)
 
@@ -79,8 +79,11 @@ def _drain(proc,mode):
     try:
         with proc.stdout as pipe:
             while line:=pipe.readline(16384):
+                text=line.decode('utf8','replace')
+                if S['tunnel_process'] is proc and 'Registered tunnel connection' in text:
+                    S['tunnel_registered']=True
                 if mode=='quick' and S['tunnel_process'] is proc and not S['tunnel_origin']:
-                    for word in line.decode('utf8','replace').split():
+                    for word in text.split():
                         if _quick_url(word):
                             S['tunnel_origin']=word
                             break
@@ -136,7 +139,7 @@ async def start_tunnel(mode,configured,protocol,timeout,*,auto=False):
             proc=S['tunnel_process']=subprocess.Popen(cmd,env=env,cwd=root,stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
             S.update(tunnel_mode=mode,tunnel_origin=configured or None,tunnel_protocol=protocol,
-                     public=None,private_confirmed=False)
+                     tunnel_registered=False,public=None,private_confirmed=False)
             reader=S['tunnel_thread']=threading.Thread(target=_drain,args=(proc,mode),daemon=True)
             reader.start()
         async with asyncio.timeout(timeout):
@@ -154,4 +157,39 @@ async def start_tunnel(mode,configured,protocol,timeout,*,auto=False):
         raise RuntimeError('Cloudflare tunnel check timed out') from None
     except BaseException:
         stop_tunnel()
+        raise
+
+async def session_heartbeat(interval=30, *, max_ticks=None):
+    """ColabDeck-style live monitor for both backend server and Cloudflare tunnel."""
+    if os.getenv('COLAB_KEEP_ALIVE')=='0':
+        return
+    started=time.monotonic()
+    ticks=0
+    print('ℹ️ اترك هذه الخلية تعمل للحفاظ على الجلسة. لإيقاف الخادم والنفق اضغط زر Stop.',flush=True)
+    try:
+        while max_ticks is None or ticks<max_ticks:
+            await asyncio.sleep(interval)
+            ticks+=1
+            elapsed=int((time.monotonic()-started)//60)
+            proc=S.get('process')
+            if proc is None or proc.poll() is not None:
+                print('⚠️ توقف خادم Colab Super (exit code',None if proc is None else proc.poll(),')',flush=True)
+                break
+            tproc=S.get('tunnel_process')
+            if S.get('tunnel_mode') and (tproc is None or tproc.poll() is not None):
+                print('⚠️ توقف نفق Cloudflare (exit code',None if tproc is None else tproc.poll(),') — أعد تشغيل الخلية لإعادة الربط.',flush=True)
+                break
+            gpus=len(S.get('cards') or {})
+            target=S.get('public') or local
+            print(f'🟢 Colab Super v3 active • {elapsed} min • {gpus} GPU • {target}',flush=True)
+    except (KeyboardInterrupt,asyncio.CancelledError):
+        print('🛑 إيقاف خادم ونفق Colab Super...',flush=True)
+        stop()
+        view=S.pop('pairing_view',None)
+        if view is not None:
+            S['pairing_render_id']=S.get('pairing_render_id',0)+1
+            try:
+                from IPython.display import HTML
+                view.update(HTML('<p dir="rtl">تم إيقاف الجلسة.</p>'))
+            except Exception:pass
         raise

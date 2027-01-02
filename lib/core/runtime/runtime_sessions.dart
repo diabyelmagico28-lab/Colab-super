@@ -235,8 +235,9 @@ class RuntimeSessions {
     String host,
     String key,
     Json data,
-    SessionApi api,
-  ) {
+    SessionApi api, {
+    bool allowReplace = false,
+  }) {
     if (data['hostGroupId'] != host)
       throw const FormatException('Host changed');
     final status = NodeStatus.values.byName(data['status'] as String);
@@ -285,13 +286,14 @@ class RuntimeSessions {
         free < 0 ||
         free > total ||
         uuid.isEmpty ||
-        _uuids.entries.any((e) => e.key != id && e.value == uuid)) {
+        (!allowReplace &&
+            _uuids.entries.any((e) => e.key != id && e.value == uuid))) {
       throw const FormatException('Invalid or duplicate GPU');
     }
-    if (_uuids[id] != null && _uuids[id] != uuid) {
+    if (!allowReplace && _uuids[id] != null && _uuids[id] != uuid) {
       throw const FormatException('Hardware changed. Reconnect this server.');
     }
-    _uuids[id] = uuid;
+    if (!allowReplace) _uuids[id] = uuid;
     return RuntimeConnection(
       id: id,
       label: '$host · CUDA:$index',
@@ -358,14 +360,18 @@ class RuntimeSessions {
   }
 
   Future<void> relink(String host, [String? address]) async {
-    if (_servers.containsKey(host)) throw StateError('Disconnect first');
     final entry = (await _vault.read())[host] as Json;
-    await connect(
+    final replacing = _servers.containsKey(host);
+    if (replacing && (address == null || address.trim().isEmpty)) {
+      throw StateError('Disconnect first');
+    }
+    await _connect(
       address ?? entry['url'],
       entry['token'],
       expected: host,
       hardware: entry['gpu'],
       remember: address != null,
+      replaceExisting: replacing,
     );
   }
 
@@ -412,9 +418,10 @@ class RuntimeSessions {
       _connect(
         address,
         token,
-        remember: remember,
+        remember: remember || saved.contains(host),
         expected: host,
         expectedEpoch: epoch,
+        replaceExisting: _servers.containsKey(host),
       );
 
   Future<void> _connect(
@@ -424,6 +431,7 @@ class RuntimeSessions {
     String? expected,
     String? hardware,
     String? expectedEpoch,
+    bool replaceExisting = false,
   }) async {
     if (_disposed) return;
     final SessionApi api;
@@ -435,6 +443,7 @@ class RuntimeSessions {
     }
     _pending.add(api);
     final staged = <_Endpoint>[];
+    final stagedUuids = <String, String>{};
     String? joining;
     try {
       final info =
@@ -445,19 +454,41 @@ class RuntimeSessions {
       if (expectedEpoch != null && epoch != expectedEpoch)
         throw const FormatException('Runtime changed');
       final channels = info['channels'] as Json;
+      final replacing = replaceExisting && _servers.containsKey(host);
       if (!RegExp(r'^[a-zA-Z0-9_-]{1,64}$').hasMatch(host) ||
-          _servers.containsKey(host) ||
+          (!replacing && _servers.containsKey(host)) ||
           _joining.contains(host) ||
           (expected != null && _forgotten.contains(host)) ||
-          _servers.values.any((s) => s.base.origin == api.base.origin)) {
+          _servers.entries.any(
+            (e) => e.key != host && e.value.base.origin == api.base.origin,
+          )) {
         throw const FormatException('Duplicate host');
       }
       joining = host;
       _joining.add(host);
       if (channels.isEmpty) throw StateError('empty');
+      final otherHostUuids = {
+        for (final e in _uuids.entries)
+          if (!replacing || !e.key.startsWith('$host:')) e.key: e.value,
+      };
       for (final entry in channels.entries) {
         final key = entry.key;
-        final node = _decode(host, key, entry.value['state'] as Json, api);
+        final state = entry.value['state'] as Json;
+        final id = '$host:$key';
+        if (key != 'llama' &&
+            key != 'gemini' &&
+            key != 'openrouter' &&
+            key != 'ollama') {
+          final uuid = state['uuid'];
+          if (uuid is! String ||
+              uuid.isEmpty ||
+              otherHostUuids.values.contains(uuid) ||
+              stagedUuids.values.contains(uuid)) {
+            throw const FormatException('Invalid or duplicate GPU');
+          }
+          stagedUuids[id] = uuid;
+        }
+        final node = _decode(host, key, state, api, allowReplace: replacing);
         final endpoint = _Endpoint(api, key, node);
         staged.add(endpoint);
         _bind(endpoint, epoch, entry.value['id'] as int);
@@ -465,7 +496,7 @@ class RuntimeSessions {
       final gpu = jsonEncode(
         (staged
             .where((e) => !e.node.isModelService)
-            .map((e) => '${e.key}:${_uuids[e.node.id]}')
+            .map((e) => '${e.key}:${stagedUuids[e.node.id]}')
             .toList()
           ..sort()),
       );
@@ -488,9 +519,25 @@ class RuntimeSessions {
         _forgotten.remove(host);
         saved.add(host);
       }
+      if (replacing) {
+        _revision.remove(host);
+        _offers.remove(host);
+        _noticeStatuses.remove(host);
+        _noticeEpochs.remove(host);
+        _noticeRevisions.remove(host);
+        final previousApi = _servers.remove(host);
+        _endpoints.removeWhere((id, e) {
+          if (e.api != previousApi) return false;
+          e.stream.close();
+          _uuids.remove(id);
+          return true;
+        });
+        previousApi?.close();
+      }
       _manual.remove(host);
       warning = null;
       _servers[host] = api;
+      _uuids.addAll(stagedUuids);
       _noticeEpochs[host] = epoch;
       _observeNotices(host, api, info['notices'], epoch, notify: false);
       for (final e in staged) {
@@ -506,7 +553,9 @@ class RuntimeSessions {
       _pending.remove(api);
       if (!_servers.containsValue(api)) {
         for (final e in staged) {
-          _uuids.remove(e.node.id);
+          if (!_endpoints.containsKey(e.node.id)) {
+            _uuids.remove(e.node.id);
+          }
         }
         api.close();
       }

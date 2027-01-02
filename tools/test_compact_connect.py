@@ -28,8 +28,8 @@ class Connect(unittest.IsolatedAsyncioTestCase):
         src = Path('tools/notebooks/public.py.txt').read_text()
         exec(src.rsplit('await setup_public()', 1)[0], self.ns)
         self.ns['quick_grant'] = AsyncMock(return_value=dict(
-            api=2, base=BASE, source=source_hash(), hostGroupId='test',
-            epoch='e', origin='https://lab.example', code='a'*64))
+            api=3, base=BASE, source=source_hash(), hostGroupId='test',
+            epoch='e', origin='https://lab.example', code='a'*64, expiresIn=300))
         doc = json.loads(Path('notebooks/ColabSuper_Compact.ipynb').read_text())
         self.code = ''.join(doc['cells'][2]['source'])
 
@@ -69,32 +69,36 @@ class Connect(unittest.IsolatedAsyncioTestCase):
             await self.run_pair('https://user:secret@lab.example')
         self.ns['check'].assert_not_awaited()
 
-    async def launch_choice(self, hosted=False, consent='PRIVATE'):
+    async def launch_choice(self, provider='cloudflared', hosted=False):
         from tools.test_compact_notebooks import CompactTests
         raw = CompactTests().source('Colab')
-        self.assertIn('tunnel_provider = "off"', raw)
-        raw = raw.replace('tunnel_provider = "off"', 'tunnel_provider = "cloudflared"')
+        self.assertIn('tunnel_provider = "cloudflared"', raw)
+        if provider != 'cloudflared':
+            raw = raw.replace('tunnel_provider = "cloudflared"', f'tunnel_provider = "{provider}"', 1)
         if hosted:
             os.environ['COLAB_RELEASE_TAG'] = 'fixture'
         config = {}
         async def capture(code, ns):
             config.update(os.environ)
         self.ns['eval'] = capture
-        with patch('builtins.input', return_value=consent), patch('shutil.which', return_value='/gpu'), patch(
+        with patch('shutil.which', return_value='/gpu'), patch(
             'urllib.request.build_opener',return_value=CompactTests().blob('ColabSuper_Launcher.ipynb')
         ),patch('importlib.util.find_spec',return_value=True):
             await eval(compile(raw, 'start', 'exec', ast.PyCF_ALLOW_TOP_LEVEL_AWAIT), self.ns)
         return config
 
-    async def test_owned_quick(self):
-        env=await self.launch_choice()
+    async def test_default_cloudflared_quick(self):
+        env=await self.launch_choice(provider='cloudflared', hosted=False)
         self.assertEqual(env['COLAB_TUNNEL_MODE'], 'quick')
         self.assertEqual(env['COLAB_AUTO_PAIR'], '1')
         self.assertEqual(env['COLAB_PAIRING_PRIVATE'], '1')
+        self.assertEqual(env['COLAB_KEEP_ALIVE'], '1')
         self.assertNotIn('COLAB_PUBLIC_HTTPS_ORIGIN',env)
 
-    async def test_hosted_remains_local(self):
-        self.assertEqual((await self.launch_choice(True))['COLAB_TUNNEL_MODE'], 'off')
+    async def test_hosted_colab_starts_quick_without_refusal(self):
+        env=await self.launch_choice(provider='cloudflared', hosted=True)
+        self.assertEqual(env['COLAB_TUNNEL_MODE'], 'quick')
+        self.assertEqual(env['COLAB_AUTO_PAIR'], '1')
 
-    async def test_decline_keeps_local(self):
-        self.assertEqual((await self.launch_choice(consent=''))['COLAB_TUNNEL_MODE'], 'off')
+    async def test_explicit_off_keeps_local(self):
+        self.assertEqual((await self.launch_choice(provider='off'))['COLAB_TUNNEL_MODE'], 'off')

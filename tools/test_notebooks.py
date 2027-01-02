@@ -72,7 +72,7 @@ async def test(path, n):
             await cell(3)
             assert s["epoch"] != epoch
             import aiohttp, hashlib, hmac
-            scope=f"2|{s['host']}|{s['epoch']}|{g['source']}"
+            scope=f"3|{s['host']}|{s['epoch']}|{g['source']}"
             auth="Bearer "+hmac.new(s["token"].encode(),("session|"+scope).encode(),hashlib.sha256).hexdigest()
             async with aiohttp.ClientSession(headers={"Authorization":auth}) as client:
                 async with client.get(g["local"]+"/v1/sessions") as response:

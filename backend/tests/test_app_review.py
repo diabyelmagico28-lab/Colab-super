@@ -18,7 +18,7 @@ class Review(AioHTTPTestCase):
         self.pool.update(parse_cards("0, GPU-B, T4, 1000, 900"))
         offline = await self.client.get("/v1/gpu-1/events", headers=self.auth)
         self.assertEqual((await offline.json())["events"][-1]["state"]["status"], "offline")
-        hello = await self.client.get("/v1/hello?api=2&nonce=" + "b"*32)
+        hello = await self.client.get("/v1/hello?api=3&nonce=" + "b"*32)
         challenge = (await hello.json())["challenge"]
         r = await self.client.get("/v1/sessions?challenge="+challenge, headers=self.auth)
         data = await r.json()

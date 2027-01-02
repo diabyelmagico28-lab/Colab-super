@@ -11,8 +11,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final fixtureSecret = 'fixture-' * 5;
-String payload({String? base, String? source, String? url, String? token}) =>
-    'COLABSUPER1|${base ?? backendBase}|${source ?? backendSource}|'
+String payload({String? api, String? base, String? source, String? url, String? token}) =>
+    'COLABSUPER3|${api ?? backendApi}|${base ?? backendBase}|${source ?? backendSource}|'
     '${url ?? 'https://server.fixture.invalid'}|${token ?? fixtureSecret}';
 
 class _Sessions extends RuntimeSessions {

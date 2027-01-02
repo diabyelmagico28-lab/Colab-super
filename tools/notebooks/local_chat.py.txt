@@ -7,7 +7,7 @@ async def notebook_model_chat(model_id,prompt,*,approved=False):
     require(isinstance(model_id,str) and 0<len(model_id)<=100 and isinstance(prompt,str) and prompt.strip() and len(prompt.encode())<=36000,'راجع النموذج والنص')
     # Only the notebook kernel owns the secret. It is never in outputs.
     import hmac, hashlib
-    scope=f"2|{S['host']}|{S['epoch']}|{source}"
+    scope=f"3|{S['host']}|{S['epoch']}|{source}"
     bearer='Bearer '+hmac.new(S['token'].encode(),('session|'+scope).encode(),hashlib.sha256).hexdigest()
     async with aiohttp.ClientSession(headers={'Authorization':bearer},timeout=aiohttp.ClientTimeout(total=15)) as client:
         async def request(path,data=None,query=None):

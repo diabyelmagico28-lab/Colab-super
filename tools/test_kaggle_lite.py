@@ -27,7 +27,7 @@ class Lite(IsolatedAsyncioTestCase):
             self.assertFalse(cell.outputs)
             self.assertIsNone(cell.execution_count)
         self.assertIn("source_check()", self.cells[0].source)
-        self.assertIn("grant['expiresIn']==60", self.cells[0].source)
+        self.assertIn("grant['expiresIn']==300", self.cells[0].source)
 
     async def test_batch_never_exposes_grant(self):
         self.env["KAGGLE_KERNEL_RUN_TYPE"] = "Batch"

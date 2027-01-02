@@ -19,7 +19,7 @@ class NotebookLocalMode(unittest.IsolatedAsyncioTestCase):
             line=await asyncio.wait_for(process.stdout.readline(),15)
             url,secret=line.decode().strip().split()
             async with aiohttp.ClientSession() as client:
-                async with client.get(url+"/v1/hello",params={"api":"2","nonce":secrets.token_hex(16)}) as response:
+                async with client.get(url+"/v1/hello",params={"api":"3","nonce":secrets.token_hex(16)}) as response:
                     self.assertEqual(response.status,200)
                     hello=await response.json()
             state={"process":type("Process",(),{"poll":lambda self:process.returncode})(),

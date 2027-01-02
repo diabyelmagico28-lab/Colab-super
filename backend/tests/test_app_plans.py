@@ -196,7 +196,7 @@ class LiveLocalAPI(unittest.IsolatedAsyncioTestCase):
                                  providers={}, strict=True, database=tmp+"/state.sqlite")
                 async with TestClient(TestServer(app)) as http:
                     path = "/v1/agent/application-plan"
-                    hello = await http.get("/v1/hello", params={"api":"2", "nonce":secrets.token_hex(16)})
+                    hello = await http.get("/v1/hello", params={"api":"3", "nonce":secrets.token_hex(16)})
                     epoch = (await hello.json())["epoch"]
                     auth = {"Authorization": Contract("fixture", token, epoch).bearer.decode()}
                     data = dict(project="A", epoch=epoch, op="status", id="b"*32)

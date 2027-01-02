@@ -27,7 +27,7 @@ async def link(address):
 def pairing_code():
     require(S['public'] is not None and S['epoch'] and S['process'] is not None
             and S['process'].poll() is None,'تحقق من رابط HTTPS وشغّل السيرفر أولًا')
-    return '|'.join(('COLABSUPER1',commit,source,S['public'],S['token']))
+    return '|'.join(('COLABSUPER3','3',commit,source,S['public'],S['token']))
 
 async def show_pairing():
     from IPython.display import clear_output
@@ -49,15 +49,15 @@ async def quick_grant():
     require(S['public'] is not None and S['epoch'] and S['process'] is not None and S['process'].poll() is None,
             'تحقق من رابط HTTPS أولًا')
     import hmac
-    scope=f"2|{S['host']}|{S['epoch']}|{source}"
+    scope=f"3|{S['host']}|{S['epoch']}|{source}"
     bearer='Bearer '+hmac.new(S['token'].encode(),('session|'+scope).encode(),hashlib.sha256).hexdigest()
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8),headers={'Authorization':bearer}) as client:
         async with client.post(local+'/v1/notebook/pair/issue',json={'origin':S['public']},allow_redirects=False) as response:
             require(response.status==200,'تعذر إعداد رمز الربط المؤقت')
             grant=await response.json()
-    require(grant['api']==2 and grant['base']==commit and grant['source']==source and
+    require(grant['api']==3 and grant['base']==commit and grant['source']==source and
             grant['hostGroupId']==S['host'] and grant['epoch']==S['epoch'] and grant['origin']==S['public'] and
-            re.fullmatch('[0-9a-f]{64}',grant['code']) and grant['expiresIn']==60,'Invalid pairing grant')
+            re.fullmatch('[0-9a-f]{64}',grant['code']) and grant['expiresIn']==300,'Invalid pairing grant')
     return grant
 
 # Use the installed local encoder only. Never fetch a wheel or send the grant.
@@ -69,7 +69,7 @@ def pairing_qr(href,encoder):
     import io
     out=io.BytesIO()
     encoder.make(href,box_size=5,border=4).save(out,format='PNG')
-    return '<img alt="QR للربط المؤقت" style="display:block;width:320px;max-width:100%;margin:auto" src="data:image/png;base64,'+base64.b64encode(out.getvalue()).decode()+'">'
+    return '<img alt="QR للربط المؤقت" style="display:block;width:200px;max-width:100%;margin:auto" src="data:image/png;base64,'+base64.b64encode(out.getvalue()).decode()+'">'
 
 async def show_quick_pairing(*, verified=False):
     from IPython.display import display, HTML
@@ -86,6 +86,7 @@ async def show_quick_pairing(*, verified=False):
     if not verified:await check(S['public'],S['token'],S['epoch'])
     issued=time.monotonic()
     grant=await quick_grant()
+    ttl=int(grant.get('expiresIn',300))
     # Fragment keeps the short-lived grant out of a normal HTTPS request URL.
     # The app explicitly confirms the origin; no long-lived server token in the link.
     payload={key:str(grant[key]) for key in ('api','base','source','origin','hostGroupId','epoch','code')}
@@ -94,15 +95,31 @@ async def show_quick_pairing(*, verified=False):
         encoder=await asyncio.to_thread(prepare_pair_qr)
         qr=await asyncio.to_thread(pairing_qr,href,encoder)
     except Exception:
-        qr='<p>QR غير متاح. استخدم الزر أو refresh_pairing() أو show_pairing().</p>'
+        qr='<p style="color:#cbd5e1">QR غير متاح. استخدم الزر أو refresh_pairing() أو show_pairing().</p>'
     if S.get('tunnel_mode'):_alive(S['tunnel_process'])
-    require(S['public']==grant['origin'] and S['epoch']==grant['epoch'] and time.monotonic()-issued<60,
+    require(S['public']==grant['origin'] and S['epoch']==grant['epoch'] and time.monotonic()-issued<ttl,
             'انتهت صلاحية الربط أو تغير الخادم')
-    card=HTML('<div dir="rtl" style="max-width:420px;margin:auto;text-align:center;overflow-wrap:anywhere;'
-        'border:1px solid #78909c;padding:14px;border-radius:14px"><bdi>'+escape(S['host'])+'</bdi><p><bdi>'
-        +escape(S['public'])+'</bdi></p><a target="_top" rel="noreferrer" href="'+escape(href,quote=True)+'" '
-        'style="display:inline-block;padding:12px 20px;background:#1565c0;color:white;border-radius:8px;font-weight:bold">اتصل بالتطبيق</a>'
-        +qr+'<p>صالح لمرة واحدة لمدة 60 ثانية. لا تحفظ المخرجات. للتجديد شغّل await refresh_pairing().</p></div>')
+    cards=S.get('cards') or {}
+    gpu_names=', '.join(str(c[1]) for c in cards.values()) if cards else 'CPU'
+    gpu_badge=f'{len(cards)} GPU ({gpu_names})' if cards else 'CPU'
+    card=HTML('<div dir="rtl" data-colabsuper-pairing="'+escape(href,quote=True)+'" style="'
+        'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;'
+        'background:linear-gradient(135deg,#0f172a 0%,#1e293b 100%);color:#f8fafc;'
+        'padding:20px;border-radius:18px;max-width:520px;margin:auto;text-align:center;'
+        'overflow-wrap:anywhere;box-shadow:0 12px 32px rgba(0,0,0,0.35);border:1px solid #334155">'
+        '<h3 style="margin:0 0 6px 0;color:#38bdf8">🚀 Colab Super v3 جاهز للاتصال!</h3>'
+        '<div style="color:#94a3b8;font-size:13px;margin-bottom:12px"><bdi>'+escape(S['host'])
+        +'</bdi> · <bdi>'+escape(gpu_badge)+'</bdi></div>'
+        '<a target="_top" rel="noreferrer" href="'+escape(href,quote=True)+'" '
+        'style="display:inline-block;padding:12px 24px;background:#0ea5e9;color:#ffffff;'
+        'text-decoration:none;border-radius:12px;font-weight:700;margin-bottom:14px">📲 اتصل بالتطبيق</a>'
+        '<div style="background:#ffffff;display:inline-block;padding:10px;border-radius:12px;margin:0 auto 14px auto">'+qr+'</div>'
+        '<div dir="ltr" style="background:#0b1120;padding:10px;border-radius:10px;font-family:monospace;font-size:12px;word-break:break-all;text-align:left">'
+        '<div style="color:#94a3b8">Tunnel URL (API v3 · '+escape(str(grant.get('source',''))[:12])+'):</div>'
+        '<div style="color:#38bdf8;margin-bottom:8px">'+escape(S['public'])+'</div>'
+        '<details><summary style="cursor:pointer;color:#e2e8f0">إظهار رابط الربط المؤقت للنسخ اليدوي — لا تشارك المخرجات</summary>'
+        '<div style="color:#a7f3d0;margin-top:6px">'+escape(href)+'</div></details></div>'
+        '<p style="color:#cbd5e1;font-size:12px;margin:10px 0 0 0">صالح لمرة واحدة لمدة '+str(ttl)+' ثانية. لا تحفظ المخرجات. للتجديد شغّل await refresh_pairing().</p></div>')
     S.setdefault('pairing_render_id',0)
     S['pairing_render_id']+=1
     render_id=S['pairing_render_id']
@@ -113,7 +130,7 @@ async def show_quick_pairing(*, verified=False):
     view=display(card,display_id=True)
     S['pairing_view']=view
     async def expire():
-        await asyncio.sleep(max(0,60-(time.monotonic()-issued)))
+        await asyncio.sleep(max(0,ttl-(time.monotonic()-issued)))
         if S['pairing_render_id']!=render_id:return
         S['pairing_view']=None
         try:view.update(HTML('<p dir="rtl">انتهت صلاحية الربط. شغّل await refresh_pairing().</p>'))
@@ -209,6 +226,8 @@ async def setup_public(*, interactive=False):
                 pairing_status('لم يُعرض رمز الربط. اضبط COLAB_PAIRING_PRIVATE=1 فقط داخل دفتر خاص.')
                 return False
         await show_quick_pairing(verified=True)
+        if os.getenv('COLAB_KEEP_ALIVE')=='1' and S.get('public') and 'session_heartbeat' in globals():
+            await session_heartbeat()
         return bool(S.get('private_confirmed'))
     except EOFError:
         pairing_status('الإدخال التفاعلي غير متاح. شغّل خلية الربط يدويًا داخل جلسة خاصة.')

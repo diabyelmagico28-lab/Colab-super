@@ -28,7 +28,7 @@ void main() {
     const key = '1234567890abcdef1234567890abcdef';
     final epoch = 'e' * 32;
     final challenge = '1' * 32;
-    final scope = '2|lab|$epoch|$backendSource';
+    final scope = '$backendApi|lab|$epoch|$backendSource';
     String sign(String text) =>
         Hmac(sha256, utf8.encode(key)).convert(utf8.encode(text)).toString();
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -36,7 +36,7 @@ void main() {
     var nonce = '', mode = '';
     server.listen((r) async {
       final data = <String, dynamic>{
-        'api': 2,
+        'api': backendApi,
         'hostGroupId': 'lab',
         'epoch': epoch,
         'source': backendSource,

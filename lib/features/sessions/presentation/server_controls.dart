@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../../../core/runtime/backend_pin.dart';
 import '../../../core/runtime/session_transport.dart';
 import '../../../core/runtime/browser_session.dart';
 import '../../../core/runtime/notebook_pairing.dart';
@@ -166,6 +167,10 @@ class ServerControls extends StatelessWidget {
               Expanded(
                   child:
                       Text(host, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              if (sessions.saved.contains(host))
+                TextButton(
+                    onPressed: () => _relink(context, host, true),
+                    child: const Text('تحديث الرابط')),
               TextButton(
                   onPressed: () => sessions.disconnect(host),
                   child: const Text('قطع اتصال السيرفر')),
@@ -371,7 +376,7 @@ class _ConnectState extends State<_ConnectDialog> {
       return;
     } on IncompatibleServer {
       error =
-          'تعذر التحقق من عقد السيرفر (API 2). افتح الدفتر المطابق أعلاه، ثم تحقق من رابط HTTPS والرمز.';
+          'تعذر التحقق من عقد السيرفر (API $backendApi). افتح الدفتر المطابق أعلاه، ثم تحقق من رابط HTTPS والرمز.';
     } on FormatException {
       error =
           'راجع عنوان HTTPS ورمز الاتصال وهوية السيرفر، وتأكد من عدم تكرار السيرفر أو الكارت.';

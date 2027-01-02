@@ -90,7 +90,7 @@ class LibraryHttp(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ,{},clear=True):
             app=create_app("catalog",token,providers={},probe=AsyncMock(return_value={}),strict=True)
             async with TestClient(TestServer(app)) as api:
-                info=await (await api.get("/v1/hello",params={"api":"2","nonce":secrets.token_hex(16)})).json()
+                info=await (await api.get("/v1/hello",params={"api":"3","nonce":secrets.token_hex(16)})).json()
                 auth={"Authorization":Contract("catalog",token,info["epoch"]).bearer.decode()}
                 self.assertEqual((await api.get("/v1/models")).status,401)
                 data=await (await api.post("/v1/models",headers=auth,json={"action":"inspect","epoch":info["epoch"]})).json()

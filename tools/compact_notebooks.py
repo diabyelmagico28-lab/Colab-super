@@ -33,18 +33,22 @@ def _read_launcher(cell_index={index}):
 '''
 
 
-def cell(code, identity):
+def cell(code, identity, form=False):
     compile(code, identity, 'exec', ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
-    return dict(cell_type='code', id=identity, metadata={'jupyter':{'source_hidden': True}, 'tags':['hide-input']}, source=code.splitlines(keepends=True), outputs=[], execution_count=None)
+    meta = {'jupyter':{'source_hidden': True}, 'tags':['hide-input']}
+    if form:
+        meta['cellView'] = 'form'
+    return dict(cell_type='code', id=identity, metadata=meta, source=code.splitlines(keepends=True), outputs=[], execution_count=None)
 
 
 def markdown(text, identity):
     return dict(cell_type='markdown', id=identity, metadata={},source=text.splitlines(keepends=True))
 
 
-KAGGLE_START = '''# الضغط على Run هنا = تأكيد أن الدفتر خاص وتسمح بيئتك بالربط الخارجي.
-# فعّل الاختيار فقط إذا أردت تجهيز محرك النماذج على GPU (نحو 840 MB).
+KAGGLE_START = '''# 🟢 تشغيل فوري بأسلوب ColabDeck Lab على Kaggle (GPU T4 x2 / T4)
+# فعّل prepare_models فقط إذا أردت تجهيز محرك النماذج على GPU (نحو 840 MB).
 prepare_models = False
+keep_alive = False
 if os.getenv('KAGGLE_KERNEL_RUN_TYPE','').lower() != 'interactive':
     print('افتح جلسة تفاعلية خاصة أولًا؛ لا تشغيل في Batch.')
 elif not shutil.which('nvidia-smi'):
@@ -63,14 +67,15 @@ else:
     if not sep or 'try:_lite_prompt()' not in entry: raise RuntimeError('واجهة المصدر تغيرت')
     exec(compile(definitions, '<Lite verified definitions>', 'exec'), globals())
     if '_lite_button' in globals(): _lite_button.disabled = True
+    os.environ['COLAB_KEEP_ALIVE'] = '1' if keep_alive else '0'
     await _lite_start()
 '''
 
-COLAB_START = '''#@title 🟢 ١ · تشغيل السيرفر
+COLAB_START = '''#@title 🚀 ١ · تشغيل Colab Super v3 (زر الاتصال + QR)
 prepare_models = False #@param {type:"boolean"}
-tunnel_provider = "off" #@param ["off", "cloudflared"]
+tunnel_provider = "cloudflared" #@param ["cloudflared", "off"]
+keep_alive = True #@param {type:"boolean"}
 private_permitted_gateway = False #@param {type:"boolean"}
-# هذا الخيار لبيئة تسمح بالربط وبوابة HTTPS خاصة مُعدّة مسبقًا فقط، وليس Colab المجاني.
 if not shutil.which('nvidia-smi'):
     print('لا يوجد GPU؛ اختر T4 من Runtime ثم أعد التشغيل.')
 else:
@@ -79,27 +84,24 @@ else:
     if code.count(marker) != 1: raise RuntimeError('واجهة المصدر تغيرت')
     code = code.replace(marker, 'prepare_models = '+repr(bool(prepare_models)), 1)
     if '_compact_colab_previous' not in globals():
-        _compact_colab_previous = {k:os.getenv(k) for k in ('COLAB_TUNNEL_MODE','COLAB_AUTO_PAIR','COLAB_PAIRING_PRIVATE','COLAB_PUBLIC_HTTPS_ORIGIN')}
-    os.environ.update(COLAB_TUNNEL_MODE='off', COLAB_AUTO_PAIR='0', COLAB_PAIRING_PRIVATE='0')
+        _compact_colab_previous = {k:os.getenv(k) for k in ('COLAB_TUNNEL_MODE','COLAB_AUTO_PAIR','COLAB_PAIRING_PRIVATE','COLAB_PUBLIC_HTTPS_ORIGIN','COLAB_KEEP_ALIVE')}
+    os.environ.update(COLAB_TUNNEL_MODE='off', COLAB_AUTO_PAIR='0', COLAB_PAIRING_PRIVATE='0', COLAB_KEEP_ALIVE='0')
     gateway = os.getenv('COLAB_PUBLIC_HTTPS_ORIGIN') or _compact_colab_previous.get('COLAB_PUBLIC_HTTPS_ORIGIN')
     if tunnel_provider == 'cloudflared':
         os.environ.pop('COLAB_PUBLIC_HTTPS_ORIGIN',None)
-        managed = any(os.getenv(k) for k in ('COLAB_RELEASE_TAG','COLAB_BACKEND_VERSION','COLAB_GPU',
-            'KAGGLE_KERNEL_RUN_TYPE','KAGGLE_URL_BASE','KAGGLE_KERNEL_INTEGRATIONS')) or os.path.exists('/kaggle/input')
-        if managed:
-            print('النفق التلقائي متاح على سيرفرك الخاص فقط. سيعمل الدفتر محليًا.')
-        elif input('سيُفتح رابط عام مؤقت. اكتب PRIVATE فقط إذا كنت تملك السيرفر وتسمح بالنفق والدفتر خاص: ').strip() == 'PRIVATE':
-            await asyncio.to_thread(_ensure_qr)
-            os.environ.update(COLAB_TUNNEL_MODE='quick', COLAB_AUTO_PAIR='1', COLAB_PAIRING_PRIVATE='1')
+        try: await asyncio.to_thread(_ensure_qr)
+        except Exception: print('تعذر تجهيز QR؛ سيظل زر الربط المباشر متاحًا.')
+        os.environ.update(COLAB_TUNNEL_MODE='quick', COLAB_AUTO_PAIR='1', COLAB_PAIRING_PRIVATE='1', COLAB_KEEP_ALIVE='1' if keep_alive else '0')
     elif private_permitted_gateway and gateway:
         os.environ['COLAB_PUBLIC_HTTPS_ORIGIN'] = gateway
         os.environ['COLAB_PAIRING_PRIVATE'] = '1'
+        os.environ['COLAB_KEEP_ALIVE'] = '1' if keep_alive else '0'
         try: await asyncio.to_thread(_ensure_qr)
         except Exception: print('تعذر تجهيز QR؛ قد يظل زر الربط متاحًا.')
     else:
         os.environ.pop('COLAB_PUBLIC_HTTPS_ORIGIN',None)
     old = globals().get('cs_runtime',{})
-    if old.get('public') and (os.getenv('COLAB_PAIRING_PRIVATE')!='1' or old['public']!=os.getenv('COLAB_PUBLIC_HTTPS_ORIGIN')):
+    if old.get('public') and (os.getenv('COLAB_PAIRING_PRIVATE')!='1' or (os.getenv('COLAB_TUNNEL_MODE')=='off' and old['public']!=os.getenv('COLAB_PUBLIC_HTTPS_ORIGIN'))):
         old.update(public=None,private_confirmed=False)
         if old.get('pairing_view') is not None:
             from IPython.display import HTML
@@ -108,7 +110,7 @@ else:
             old['pairing_render_id']=old.get('pairing_render_id',0)+1
     await eval(compile(code, '<Colab verified launcher>', 'exec', ast.PyCF_ALLOW_TOP_LEVEL_AWAIT), globals())
     if not globals().get('cs_runtime',{}).get('public'):
-        print('للربط ببوابة HTTPS خاصة ومسموح بها شغّل الخلية ٢. للمحادثة داخل الدفتر استخدم ٤.')
+        print('السيرفر يعمل محليًا. لتفعيل الربط المباشر اختر cloudflared أو شغّل الخلية ٢. للمحادثة داخل الدفتر استخدم ٤.')
 '''
 
 COLAB_CHAT = '''#@title 💬 ٤ · محادثة داخل الدفتر (بدون نفق)
@@ -138,13 +140,13 @@ QR_INSTALL = '''def _ensure_qr():
                        '--require-hashes','-q','-r',str(req)],check=True,timeout=45,capture_output=True)
 '''
 
-RENEW = '''# 🔄 ٢ · تجديد بطاقة الربط (60 ثانية)
+RENEW = '''# 🔄 ٢ · تجديد بطاقة الربط (5 دقائق / 300 ثانية)
 if globals().get('cs_runtime',{}).get('public'):
     await refresh_pairing()
 else:
     print('لا يوجد ربط مؤكد؛ شغّل الخلية الأولى في البيئة المناسبة.')
 '''
-COLAB_CONNECT = '''#@title 📱 ٢ · اتصال بالتطبيق أو تجديد الرمز لمدة ٦٠ ثانية
+COLAB_CONNECT = '''#@title 📱 ٢ · تجديد زر الاتصال وQR (5 دقائق) أو ربط ببوابة مخصصة
 async def _connect_phone():
     state = globals().get('cs_runtime', {})
     proc = state.get('process')
@@ -157,9 +159,9 @@ async def _connect_phone():
     if state.get('public'):
         await refresh_pairing()
         return
-    address = input('دفتر خاص وبيئة تسمح بالربط فقط. أدخل بوابة HTTPS موثوقة لهذا السيرفر، أو اتركها فارغة للمحادثة داخل الدفتر: ').strip()
+    address = input('أدخل بوابة HTTPS موثوقة لهذا السيرفر، أو اتركها فارغة للمحادثة داخل الدفتر: ').strip()
     if not address:
-        print('الهاتف غير متصل. استخدم الخلية ٤ للمحادثة. للربط تحتاج بوابة مهيأة لهذا السيرفر في بيئة تسمح بذلك.')
+        print('الهاتف غير متصل. اختر tunnel_provider="cloudflared" في الخلية ١ أو استخدم الخلية ٤ للمحادثة.')
         return
     origin = _https_origin(address)
     host = urlsplit(origin).hostname
@@ -177,7 +179,7 @@ async def _connect_phone():
 await _connect_phone()
 '''
 
-COLAB_STOP = '''# 🔴 ٣ · إيقاف السيرفر
+COLAB_STOP = '''# 🔴 ٣ · إيقاف السيرفر والنفق
 if 'stop' in globals(): stop()
 _old=globals().get('cs_runtime',{})
 if _old.get('pairing_view') is not None:
@@ -188,7 +190,7 @@ if _old.get('pairing_view') is not None:
 for _key,_value in globals().pop('_compact_colab_previous',{}).items():
     if _value is None: os.environ.pop(_key,None)
     else: os.environ[_key] = _value
-print('تم إيقاف السيرفر. أنهِ Runtime لتحرير حصة GPU.')
+print('تم إيقاف السيرفر والنفق. أنهِ Runtime لتحرير حصة GPU.')
 '''
 
 
@@ -199,16 +201,16 @@ def generate(check=False):
     kaggle_stop=''.join(original_lite['cells'][2]['source'])
     cases=[
         ('Kaggle', lite, 0, KAGGLE_START, kaggle_stop,
-         '# Colab Super · Kaggle (Compact)\nشغّل الخلية الأولى فقط في **دفتر خاص** وبيئة تسمح بالنفق، بعد اختيار GPU T4 x2 وتفعيل الإنترنت. تشغيل الخلية هو تأكيد الخصوصية والسماح. يظهر زر الاتصال وQR عند نجاح الفحص. لا تحفظ المخرجات.\n'),
+         '# 🚀 Colab Super v3 · Kaggle (GPU T4 × 2 / T4)\nاختر **Accelerator: GPU T4 x2** وفعّل **Internet: On** ثم اضغط تشغيل الخلية الأولى (`▶`). يشتغل سيرفر Colab Super الموثّق (Contract v3) مع نفق Cloudflare ويعرض **زر الاتصال + QR** مباشرة لمدة 5 دقائق (300 ثانية). الخلية ٢ لتجديد البطاقة، والخلية ٣ للإيقاف. لا تحفظ المخرجات.\n'),
         ('Colab', colab, 1, QR_INSTALL+COLAB_START, COLAB_STOP,
-         '# Colab Super · Colab (Compact)\nاختر T4 ثم شغّل الخلية الأولى. الوضع الافتراضي محلي داخل الدفتر، والربط الخارجي مغلق. للمحادثة فعّل prepare_models ثم شغّل الخلية الرابعة بعد نجاح الأولى. لا تشغّل خلية الإيقاف إلا عند الانتهاء. خيار البوابة الخاصة فقط لبيئة تسمح بذلك وبوابة HTTPS موثوقة مُعدّة مسبقًا. لإظهار الزر وQR شغّل الخلية الثانية وأدخل عنوان البوابة وأكّد المضيف. تجديد الرمز من نفس الخلية. عنوان صفحة الدفتر لا يصلح كبوابة. على سيرفرك الخاص فقط، اختر cloudflared ثم أكّد PRIVATE لإنشاء رابط عام مؤقت بعد التشغيل. اترك off في Colab المستضاف. الخلية ٣ توقف السيرفر والنفق. لا تحفظ المخرجات.\n'),
+         '# 🚀 Colab Super v3 · Google Colab (GPU)\nاختر **Runtime → Change runtime type → T4 GPU** ثم اضغط تشغيل الخلية الأولى (`▶`). يبدأ سيرفر Colab Super الموثّق (Contract v3) مع نفق Cloudflare تلقائيًا (في البيئات التي تسمح بذلك) ويعرض **زر الاتصال المباشر + QR** لمدة 5 دقائق مع متابعة حيّة للخادم والنفق. فعّل `prepare_models` إذا أردت محرك النماذج المحلي، أو اختر `tunnel_provider = "off"` للعمل المحلي فقط والمحادثة داخل الخلية ٤. الخلية ٢ لتجديد البطاقة، والخلية ٣ للإيقاف. لا تحفظ المخرجات.\n'),
     ]
     for platform,path,index,start,stop,intro in cases:
         prefix='# 🟢 ١ · تشغيل Colab Super '+platform+'\n'
         src=prefix+loader(path,index)+'\n'+start
-        cells=[markdown(intro,'compact-intro'),cell(src,'compact-start'),cell(COLAB_CONNECT if platform == 'Colab' else RENEW,'compact-renew'),cell(stop,'compact-stop')]
-        if platform == 'Colab': cells.append(cell(COLAB_CHAT,'compact-chat'))
-        doc=dict(cells=cells,metadata={'kernelspec':{'name':'python3','display_name':'Python 3','language':'python'}},nbformat=4,nbformat_minor=5)
+        cells=[markdown(intro,'compact-intro'),cell(src,'compact-start',form=(platform=='Colab')),cell(COLAB_CONNECT if platform == 'Colab' else RENEW,'compact-renew'),cell(stop,'compact-stop')]
+        if platform == 'Colab': cells.append(cell(COLAB_CHAT,'compact-chat',form=True))
+        doc=dict(cells=cells,metadata={'kernelspec':{'name':'python3','display_name':'Python 3','language':'python'},'accelerator':'GPU'},nbformat=4,nbformat_minor=5)
         dest=ROOT/f'{platform}Super_Compact.ipynb'
         raw=(json.dumps(doc, ensure_ascii=False, indent=1)+'\n').encode()
         if check:

@@ -11,15 +11,15 @@ class Contract(AioHTTPTestCase):
 
     async def test_version_and_proof(self):
         nonce = "c" * 32
-        for version in ("1", "3"):
+        for version in ("1", "2", "4"):
             r = await self.client.get("/v1/hello?nonce=" + nonce + "&api=" + version)
             self.assertEqual(r.status, 426)
-        hello = await (await self.client.get("/v1/hello?nonce=" + nonce + "&api=2")).json()
+        hello = await (await self.client.get("/v1/hello?nonce=" + nonce + "&api=3")).json()
 
         def sign(s):
             return hmac.new(b"a" * 32, s.encode(), hashlib.sha256).hexdigest()
 
-        scope = f"2|host|{hello['epoch']}|{hello['source']}"
+        scope = f"3|host|{hello['epoch']}|{hello['source']}"
         self.assertEqual(hello["proof"], sign("hello|" + nonce + "|" + scope))
         r = await self.client.post(
             "/v1/reserve", headers={"Authorization": "Bearer " + "a" * 32}, json={"devices": [0]}
@@ -40,8 +40,8 @@ class Contract(AioHTTPTestCase):
         app = create_app("host", "a"*32, probe=AsyncMock(return_value=cards), providers={}, strict=True)
         async with TestClient(TestServer(app)) as client:
             nonce = "f"*32
-            hello = await (await client.get("/v1/hello?api=2&nonce="+nonce)).json()
-            scope = f"2|host|{hello['epoch']}|{hello['source']}"
+            hello = await (await client.get("/v1/hello?api=3&nonce="+nonce)).json()
+            scope = f"3|host|{hello['epoch']}|{hello['source']}"
 
             def sign(text):
                 return hmac.new(b"a"*32, text.encode(), hashlib.sha256).hexdigest()
@@ -56,7 +56,7 @@ class Contract(AioHTTPTestCase):
             data = await (first if first.status == 200 else second).json()
             ordered = json.dumps([["GPU-a", 1], ["GPU-z", 0]], separators=(",", ":"))
             self.assertTrue(hmac.compare_digest(data["gpuProof"], sign(f"inventory|{nonce}|{challenge}|{scope}|{ordered}")))
-            self.assertEqual((await client.get("/v1/hello?api=2&nonce="+nonce)).status, 409)
+            self.assertEqual((await client.get("/v1/hello?api=3&nonce="+nonce)).status, 409)
 
     async def test_no_unknown_or_malformed_inventory_challenge(self):
         for value, code in [("bad", 400), ("a"*32, 409)]:
@@ -69,9 +69,9 @@ class Contract(AioHTTPTestCase):
         headers = {"Authorization": "Bearer " + "a"*32}
         with patch("backend.server.time") as clock:
             clock.monotonic.return_value = 10
-            old = await (await self.client.get("/v1/hello?api=2&nonce="+"d"*32)).json()
+            old = await (await self.client.get("/v1/hello?api=3&nonce="+"d"*32)).json()
             clock.monotonic.return_value = 35
-            fresh = await (await self.client.get("/v1/hello?api=2&nonce="+"e"*32)).json()
+            fresh = await (await self.client.get("/v1/hello?api=3&nonce="+"e"*32)).json()
             clock.monotonic.return_value = 40
             for hello, status in [(old, 409), (fresh, 200), (fresh, 409)]:
                 r = await self.client.get("/v1/sessions?challenge="+hello["challenge"], headers=headers)

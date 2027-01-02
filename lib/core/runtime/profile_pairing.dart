@@ -69,7 +69,7 @@ class ProfilePairingInbox<T> {
         _changes.add(null);
         return true;
       }
-      final deadline = now.add(const Duration(seconds: 60));
+      final deadline = now.add(const Duration(seconds: 300));
       _seen[hash] = deadline;
       // Consume and remember links arriving during a switch, but never queue
       // them for the next profile (including a delayed duplicate callback).
@@ -77,7 +77,7 @@ class ProfilePairingInbox<T> {
       _discard();
       _error = null;
       _pending = ProfilePairingRequest(grant, _owner, _generation, deadline);
-      _expiry = Timer(const Duration(seconds: 60), () {
+      _expiry = Timer(const Duration(seconds: 300), () {
         _discard();
         _changes.add(null);
       });

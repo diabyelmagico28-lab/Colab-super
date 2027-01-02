@@ -22,36 +22,40 @@ if actual!=files:
 blob_sha=hashlib.sha1(f"blob {len(packed)}\0".encode()+packed).hexdigest()
 bundle_sha=hashlib.sha256(packed).hexdigest()
 bundle=base64.b64encode(packed).decode()
+bundle_wrapped="\n".join(bundle[i:i+100] for i in range(0,len(bundle),100))
+bundle_literal='bundle = """\n'+bundle_wrapped+'\n"""\n'
+hashes_literal = "{\n" + "".join(f"    {k!r}: {v!r},\n" for k, v in hashes.items()) + "}"
 managed_run=(templates/"tunnel.py.txt").read_text()+"\n"+(templates/"run.py.txt").read_text()
 for p in ["Colab", "Kaggle"]:
     intro = (
         "اختر GPU من Runtime ثم Change runtime type. استخدم نسخة مستقلة لكل حساب وجلسة."
         if p == "Colab"
-        else "اختر GPU من Settings ثم Accelerator. فعّل Internet عند الحاجة لتثبيت التبعيات إذا كان مسموحًا. لا تحفظ نسخة بالمخرجات الخاصة."
+        else "اختر GPU من Settings ثم Accelerator (T4 x2 عند التوفر) وفعّل Internet. لا تحفظ نسخة بالمخرجات الخاصة."
     )
-    header=f"""# Colab Super · {p}
+    header=f"""# Colab Super · {p} (Contract v3)
 {intro}
 
-شغّل الخلايا عند الحاجة فقط. دفتر واحد لكل Runtime حتى لو ظهر كرتان. خلية الإيقاف توقف الخادم. المدير يعرض المكتبة المثبتة تلقائيًا بعد تجهيز محرك CUDA الاختياري، أو استخدم إعدادك المخصص عبر COLAB_MODEL_MANIFEST وCOLAB_LLAMA_BIN وCOLAB_LLAMA_SHA256. لا تُدخل مفاتيح في الخلايا. الهوية والرمز عشوائيان وثابتان داخل نفس النواة فقط. لا تعِد إرسال مهمة قديمة تلقائيًا.
+شغّل الخلية الأولى للبدء المباشر بأسلوب ColabDeck Lab: تشغيل الخادم الجديد الموثّق، فحص GPU (كرت واحد أو كرتان)، فتح نفق Cloudflare الموثّق عند التفعيل، وعرض زر الاتصال ورمز QR لمدة 5 دقائق (300 ثانية) مع متابعة حيّة للخادم والنفق. دفتر واحد لكل Runtime حتى لو ظهر كرتان. خلية الإيقاف توقف الخادم والنفق معًا. المدير يعرض المكتبة المثبتة تلقائيًا بعد تجهيز محرك CUDA الاختياري، أو استخدم إعدادك المخصص عبر COLAB_MODEL_MANIFEST وCOLAB_LLAMA_BIN وCOLAB_LLAMA_SHA256. لا تُدخل مفاتيح في الخلايا. الهوية والرمز عشوائيان وثابتان داخل نفس النواة فقط. لا تعِد إرسال مهمة قديمة تلقائيًا.
 
 الخدمات السحابية اختيارية ومقفلة افتراضيًا. ضع مفتاح الخدمة في أسرار المنصة باسم GEMINI_API_KEY أو OPENROUTER_API_KEY. حدّد COLAB_PROVIDERS وGEMINI_MODEL أو OPENROUTER_MODEL. يلزم إذن منفصل للتوليد الخارجي COLAB_ALLOW_GENERATION=1 وقد يستهلك رصيدًا. اختياريًا COLAB_NTFY_ENABLED وCOLAB_NTFY_URL وCOLAB_NTFY_TOKEN في أسرار المنصة. لا ينزّل الدفتر أوزانًا تلقائيًا ولا يفعّل خدمة مدفوعة.
 
-الدفتر يثبت نسخة السيرفر ببصمة {source} مبنية على [المصدر الأساسي {commit}](https://github.com/diabyelmagico28-lab/Colab-super/tree/{commit}/backend). يتحقق من SHA256 لكل ملف قبل التنفيذ. لا يعني الاتصال توفر نموذج للشات أو تنفيذ تقسيم. أرقام CUDA مؤشرات حسب nvidia-smi.
-
-وضع الدفتر الافتراضي محلي ولا ينتظر أي عنوان أو رمز. Colab المجاني للاستخدام التفاعلي داخل الدفتر؛ لا تستخدم نفقًا لتجاوز قيوده. الربط المباشر اختياري لبيئة تشغيل تسمح به ويتطلب بوابة HTTPS موثوقة. يمكنك إعداد COLAB_PUBLIC_HTTPS_ORIGIN مرة واحدة وتفعيل COLAB_PAIRING_PRIVATE=1 فقط في دفتر خاص تملكه لتجنب إدخال البيانات مجددًا. النفق مغلق افتراضيًا (COLAB_TUNNEL_MODE=off). فقط حيث يُسمح بذلك، اختر quick للتجربة أو named لبوابة ثابتة مع سر COLAB_CLOUDFLARE_TUNNEL_TOKEN. للتوصيل التلقائي اضبط COLAB_AUTO_PAIR=1 في جلسة خاصة مؤكدة. للتجديد شغّل await refresh_pairing(). لا تحفظ المخرجات. إذا لم تتوفر بوابة مسموح بها فاستخدم مسار الدفاتر الرسمي أو التشغيل المحلي. لا تشارك رموز الربط أو تحفظ المخرجات.
+الدفتر يثبت نسخة السيرفر ببصمة {source} (API 3) مبنية على [المصدر الأساسي {commit}](https://github.com/diabyelmagico28-lab/Colab-super/tree/{commit}/backend). يتحقق من SHA256 لكل ملف قبل التنفيذ. لا يعني الاتصال توفر نموذج للشات أو تنفيذ تقسيم. أرقام CUDA مؤشرات حسب nvidia-smi. للتجديد شغّل await refresh_pairing(). لا تحفظ المخرجات أو تشارك رموز الربط.
 """
-    common=f"PLATFORM={p!r}\ncommit={commit!r}\nsource={source!r}\nhashes={hashes!r}\n"
+    common=f"PLATFORM={p!r}\ncommit={commit!r}\nsource={source!r}\nhashes={hashes_literal}\n"
     for embedded in (False,True):
         cells=[]
-        def add(txt,code=False):
+        def add(txt,code=False,meta=None):
             cell=(v.new_code_cell if code else v.new_markdown_cell)(txt)
-            cell.id="cs-"+str(len(cells));cells.append(cell)
+            cell.id="cs-"+str(len(cells))
+            if meta:
+                cell.metadata.update(meta)
+            cells.append(cell)
         if embedded:
-            add(header+"\nهذه النسخة المحمولة تتضمن كل كود الخادم. شغّل خلايا الفحص والتشغيل والربط بالتتابع.")
-            add(common+f"bundle={bundle!r}\n"+(templates/"launcher.py.txt").read_text(),True)
+            add(header+"\nهذه النسخة المحمولة تتضمن كل كود الخادم (بصيغة أسطر قصيرة لمنع تجمّد Colab على الهاتف). شغّل خلايا الفحص والتشغيل والربط بالتتابع.")
+            add(common+bundle_literal+(templates/"launcher.py.txt").read_text(),True)
             add("## تشغيل محلي وفحص الكروت\nالاستماع محليًا على 127.0.0.1:8787. تكرار الخلية يفحص العملية الحالية.")
             add(managed_run,True)
-            add("## حالة الربط\nالتشغيل المحلي لا يعني اتصال الهاتف. الربط المباشر اختياري في البيئة المسموح بها.")
+            add("## حالة الربط\nتُعرض بطاقة زر الاتصال وQR عند تفعيل النفق أو البوابة الموثوقة.")
             add((templates/"public.py.txt").read_text(),True)
             add("## رمز الربط اليدوي الاحتياطي\nلا تعرضه إلا في جلسة خاصة؛ يعادل كلمة مرور ولا يُحفظ.")
             add("await show_pairing()",True)
@@ -59,24 +63,24 @@ for p in ["Colab", "Kaggle"]:
             add("stop()\nprint('تم إيقاف الخادم المحلي')",True)
             dest=out/(p+"Super_Offline.ipynb")
         else:
-            add(header+f"\n**دفتر تشغيل خفيف:** بعد اختيار الكارت فعّل prepare_models إذا أردت تجهيز محرك النماذج (حوالي 840 MB بدون أوزان) ثم اضغط Run مرة واحدة. للرندر فقط اتركه غير محدد. تُحمّل حزمة المصدر المثبتة من GitHub وتتحقق من SHA256 قبل التشغيل. إذا تعذر التحميل استخدم النسخة المحمولة {p}Super_Offline.ipynb من مجلد notebooks نفسه.\n")
+            add(header+f"\n**دفتر التشغيل المباشر:** اختر GPU ثم اضغط Run مرة واحدة. فعّل prepare_models إذا أردت تجهيز محرك النماذج (حوالي 840 MB بدون أوزان). تُحمّل حزمة المصدر المثبتة من GitHub وتتحقق من SHA256 قبل التشغيل. إذا تعذر التحميل استخدم النسخة المحمولة {p}Super_Offline.ipynb من مجلد notebooks نفسه.\n")
             add(common+f"blob_sha={blob_sha!r}\nbundle_sha={bundle_sha!r}\nbundle_size={len(packed)}\n"+
-                (templates/"launcher.py.txt").read_text()+"\n"+managed_run+"\n"+(templates/"public.py.txt").read_text(),True)
-            add("## الربط المباشر الاختياري (بيئة تسمح به فقط)\nشغّل هذه الخلية إذا كنت تملك بوابة HTTPS مسموحًا بها؛ أو لإعادة إصدار زر الاتصال المنتهي. لا تحفظ المخرجات.")
+                (templates/"launcher.py.txt").read_text()+"\n"+managed_run+"\n"+(templates/"public.py.txt").read_text(),True,meta={"cellView":"form"})
+            add("## الربط المباشر أو تجديد الزر وQR\nشغّل هذه الخلية لإعادة إصدار زر الاتصال وQR (صالحة 5 دقائق). لا تحفظ المخرجات.")
             add("await setup_public(interactive=True)",True)
-            add("## رمز يدوي احتياطي\nإذا لم يستجب الهاتف للزر، اعرض الرمز القديم في جلسة خاصة والصقه يدويًا.")
+            add("## رمز يدوي احتياطي\nإذا لم يستجب الهاتف للزر، اعرض رمز COLABSUPER3 اليدوي في جلسة خاصة والصقه في التطبيق.")
             add("await show_pairing()",True)
-            add("## إيقاف يدوي\nانتظر انتهاء المهام. تُغلق العملية وتحرر الحجوزات؛ أي بوابة خارجية تحت إدارتك.")
+            add("## إيقاف يدوي\nانتظر انتهاء المهام. تُغلق العملية وتحرر الحجوزات والنفق.")
             add("stop()\nprint('تم إيقاف الخادم المحلي')",True)
             dest=out/(p+"Super_Launcher.ipynb")
         if embedded:
-            add("## الربط المباشر الاختياري (بيئة تسمح به فقط)\nشغّل هذه الخلية فقط إذا كانت لديك بوابة HTTPS مسموح بها.",False)
+            add("## الربط المباشر أو تجديد الزر وQR\nشغّل هذه الخلية لتفعيل الربط أو إعادة إصدار بطاقة الاتصال.",False)
             add("await setup_public(interactive=True)",True)
         add("## تجهيز محرك النماذج (اختياري)\nلا يلزم للرندر أو فتح الدفتر. أوقف الخادم بعد انتهاء المهام، ثم شغّل هذه الخلية وأكّد تنزيل محرك CUDA المثبت. لا تُنزّل أوزانًا. بعدها شغّل الخادم كالعادة.")
         add("await prepare_model_engine()",True)
-        add("## محادثة داخل الدفتر المجاني (بدون نفق)\nاختر معرف نموذج معتمد ونصًا، فعّل الموافقة وشغّل الخلية. التنزيل والتشغيل هنا في الدفتر فقط، لا يعني ربط تطبيق الهاتف.")
+        add("## محادثة داخل الدفتر (بدون نفق)\nاختر معرف نموذج معتمد ونصًا، فعّل الموافقة وشغّل الخلية. التنزيل والتشغيل هنا في الدفتر فقط، لا يعني ربط تطبيق الهاتف.")
         add((templates/"local_chat.py.txt").read_text()+"\nmodel_id = 'qwen2-5-coder-7b' #@param {type:\"string\"}\nprompt = '' #@param {type:\"string\"}\napprove_model_and_chat = False #@param {type:\"boolean\"}\nawait notebook_model_chat(model_id,prompt,approved=approve_model_and_chat)",True)
-        doc=v.new_notebook(cells=cells,metadata={"kernelspec":dict(name="python3",display_name="Python 3",language="python")})
+        doc=v.new_notebook(cells=cells,metadata={"kernelspec":dict(name="python3",display_name="Python 3",language="python"),"accelerator":"GPU"})
         nb.validate(doc)
         if "--check" not in sys.argv:
             nb.write(doc,dest)
@@ -84,13 +88,16 @@ for p in ["Colab", "Kaggle"]:
         saved=nb.read(dest,as_version=4);nb.validate(saved)
         if embedded:
             code=saved.cells[1].source
-            declared=code.splitlines()[4]
-            if not declared.startswith("bundle="):
+            start=code.find('bundle = """\n')
+            end=code.find('\n"""\n', start) if start!=-1 else -1
+            if start==-1 or end==-1:
                 raise SystemExit(f"{p} missing portable source")
-            content={k:base64.b64decode(v,validate=True) for k,v in json.loads(zlib.decompress(base64.b64decode(ast.literal_eval(declared[7:]),validate=True))).items()}
+            declared=code[start:end+5]
+            b64_text=''.join(code[start+13:end].split())
+            content={k:base64.b64decode(v,validate=True) for k,v in json.loads(zlib.decompress(base64.b64decode(b64_text,validate=True))).items()}
             if content!=files:
                 raise SystemExit(f"{p} portable source mismatch")
-            saved.cells[1].source=code.replace(declared,f"bundle={bundle!r}",1)
+            saved.cells[1].source=code.replace(declared,bundle_literal,1)
         if saved!=doc:
             raise SystemExit(f"{p} notebook differs from verified local backend: {dest}")
 
@@ -100,10 +107,10 @@ cells = []
 def add(txt,code=False):
     cell=(v.new_code_cell if code else v.new_markdown_cell)(txt)
     cell.id="owned-"+str(len(cells));cells.append(cell)
-add("""# Colab Super · سيرفر تملكه
+add("""# Colab Super · سيرفر تملكه (Contract v3)
 **ليس لـ Colab/Kaggle المجانيين.** هذا دفتر تطوير مؤقت لسيرفر Linux amd64 مستقل تملكه ويسمح مزوده بالربط الخارجي. فعّل موافقة السيرفر المملوك والجلسة الخاصة في الخلية التالية مرة واحدة. يتحقق الدفتر من إصدار cloudflared 2026.12.2 الرسمي ويجهزه تلقائيًا عند الحاجة. لا تضع أي مفاتيح داخل الدفتر. فعّل prepare_models داخل الخلية إن كنت تريد تجهيز محرك النماذج الموثق (~840 MB دون أوزان)، ثم شغّل الخلية التالية: تُشغّل الخادم ثم تنشئ عنوان HTTPS مؤقتًا تلقائيًا وتعرض زر الربط بعد المصادقة والتحقق. النفق العام المؤقت للتطوير فقط؛ لا ضمان للاستمرارية. لا تحفظ المخرجات أو تشارك الرابط. استخدم خلية الإيقاف عند الانتهاء.
 """)
-common=f"PLATFORM={p!r}\ncommit={commit!r}\nsource={source!r}\nhashes={hashes!r}\n"
+common=f"PLATFORM={p!r}\ncommit={commit!r}\nsource={source!r}\nhashes={hashes_literal}\n"
 # Reuse the exact content-addressed bundle; no arbitrary dependency source.
 guard="""import os
 from pathlib import Path
@@ -120,9 +127,9 @@ if os.getenv('COLAB_OWNED_TUNNEL_ALLOWED')!='1' or os.getenv('COLAB_PAIRING_PRIV
     raise RuntimeError('أكّد ملكية السيرفر والسماح بالنفق وخصوصية الجلسة أولًا')
 """
 public=(templates/"public.py.txt").read_text()
-assert public.endswith("await setup_public()\n")
+public_defs=public.split("await setup_public()\n",1)[0]
 add(guard+common+f"blob_sha={blob_sha!r}\nbundle_sha={bundle_sha!r}\nbundle_size={len(packed)}\n"+(templates/"launcher.py.txt").read_text()+"\n"+
-    (templates/"run.py.txt").read_text()+"\n"+public.removesuffix("await setup_public()\n")+
+    (templates/"run.py.txt").read_text()+"\n"+public_defs+
     (templates/"owned_tunnel.py.txt").read_text()+"\nawait start_owned_tunnel()",True)
 add("## إعادة إصدار زر الربط المؤقت\nأعد تشغيل هذه الخلية فقط إذا انتهت صلاحية الزر.")
 add("await start_owned_tunnel()",True)
@@ -140,14 +147,14 @@ else:
 # Kaggle Lite uses the exact same source pins, checks, tunnel and one-use grants.
 from textwrap import indent
 lite_runtime = (
-    f"PLATFORM='Kaggle'\ncommit={commit!r}\nsource={source!r}\nhashes={hashes!r}\n"
+    f"PLATFORM='Kaggle'\ncommit={commit!r}\nsource={source!r}\nhashes={hashes_literal}\n"
     f"blob_sha={blob_sha!r}\nbundle_sha={bundle_sha!r}\nbundle_size={len(packed)}\n"
     + (templates/"launcher.py.txt").read_text() + "\n" + managed_run + "\n"
-    + public.removesuffix("await setup_public()\n")
+    + public_defs
     + "\nclear_output(wait=True)\nawait setup_public()\n"
 )
 lite = (templates/"lite.py.txt").read_text().replace("    # GENERATED_RUNTIME", indent(lite_runtime, "    "))
-renew = """# 🔄 ٢ · تجديد الربط لمدة 60 ثانية
+renew = """# 🔄 ٢ · تجديد الربط لمدة 300 ثانية (5 دقائق)
 if globals().get('cs_runtime',{}).get('public'):
     _ = await refresh_pairing()
 else:
@@ -165,7 +172,7 @@ for i, code in enumerate((lite, renew, shutdown), 1):
     cell.id = f"lite-{i}"
     cell.metadata.update(jupyter={"source_hidden": True}, tags=["hide-input"])
     cells.append(cell)
-doc = v.new_notebook(cells=cells, metadata={"kernelspec":dict(name="python3",display_name="Python 3",language="python")})
+doc = v.new_notebook(cells=cells, metadata={"kernelspec":dict(name="python3",display_name="Python 3",language="python"),"accelerator":"GPU"})
 nb.validate(doc)
 dest = out/"ColabSuper_Lite.ipynb"
 if "--check" in sys.argv:

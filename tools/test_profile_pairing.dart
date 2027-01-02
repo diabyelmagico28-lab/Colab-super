@@ -7,7 +7,7 @@ import '../lib/core/runtime/profile_pairing.dart';
 
 String fixture({String? code, String? source}) =>
     'colabsuper://pair#${Uri(queryParameters: {
-          'api': '2',
+          'api': '$backendApi',
           'base': backendBase,
           'source': source ?? backendSource,
           'origin': 'https://trusted.fixture.invalid',
@@ -29,7 +29,7 @@ void withInbox(void Function(ProfilePairingInbox<int>, void Function()) run) {
     now: () => now,
   );
   try {
-    run(inbox, () => now = now.add(const Duration(seconds: 61)));
+    run(inbox, () => now = now.add(const Duration(seconds: 301)));
   } finally {
     inbox.dispose();
   }

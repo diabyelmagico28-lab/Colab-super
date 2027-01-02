@@ -153,7 +153,7 @@ class BuilderHttp(unittest.IsolatedAsyncioTestCase):
             token=secrets.token_urlsafe(36)
             app=create_app("builder",token,providers={},probe=AsyncMock(return_value={}),strict=True)
             async with TestClient(TestServer(app)) as api:
-                info=await (await api.get("/v1/hello",params={"api":"2","nonce":secrets.token_hex(16)})).json()
+                info=await (await api.get("/v1/hello",params={"api":"3","nonce":secrets.token_hex(16)})).json()
                 auth={"Authorization":Contract("builder",token,info["epoch"]).bearer.decode()}
                 route="/v1/agent/project-builder"
                 body=dict(op="status",project="P",epoch=info["epoch"],id="a"*32)

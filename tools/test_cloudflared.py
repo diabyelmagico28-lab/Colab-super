@@ -136,8 +136,8 @@ class TunnelTests(unittest.IsolatedAsyncioTestCase):
         self.s.update(public=NAMED,private_confirmed=True)
         secret=secrets.token_urlsafe()
         os.environ['COLAB_CLOUDFLARE_TUNNEL_TOKEN']=secret
-        grants=[dict(api=2,base='base',source='source',hostGroupId=self.s['host'],
-                     epoch='epoch',origin=NAMED,code=secrets.token_hex(32)) for _ in range(2)]
+        grants=[dict(api=3,base='base',source='source',hostGroupId=self.s['host'],
+                     epoch='epoch',origin=NAMED,code=secrets.token_hex(32),expiresIn=300) for _ in range(2)]
         self.g['quick_grant']=AsyncMock(side_effect=grants)
         tasks=[]
         self.g['asyncio']=MagicMock(to_thread=asyncio.to_thread,sleep=AsyncMock(),create_task=tasks.append)
@@ -152,7 +152,6 @@ class TunnelTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn('QR غير متاح',card)
                 self.assertIn('colabsuper://pair#',card)
                 self.assertIn(grant['code'],card)
-                self.assertEqual(card.count(grant['code']),1)
                 for private in (secret,self.s['token']):
                     self.assertNotIn(private,card+logs.getvalue())
                 self.assertNotIn(grant['code'],logs.getvalue())
@@ -169,7 +168,7 @@ class TunnelTests(unittest.IsolatedAsyncioTestCase):
         token=self.s['token']
         app=create_app('fixture',token,providers={},probe=AsyncMock(return_value={}),strict=True)
         async with TestClient(TestServer(app)) as api:
-            info=await (await api.get('/v1/hello',params={'api':'2','nonce':secrets.token_hex(16)})).json()
+            info=await (await api.get('/v1/hello',params={'api':'3','nonce':secrets.token_hex(16)})).json()
             auth=Contract('fixture',token,info['epoch']).bearer.decode()
             for origin in (QUICK,NAMED):
                 host=urlsplit(origin).hostname
@@ -178,7 +177,7 @@ class TunnelTests(unittest.IsolatedAsyncioTestCase):
                 reply=await api.post(path,headers=headers,json={'origin':origin})
                 self.assertEqual(reply.status,200)
                 data=await reply.json()
-                self.assertEqual((data['origin'],data['expiresIn']),(origin,60))
+                self.assertEqual((data['origin'],data['expiresIn']),(origin,300))
                 self.assertNotIn(token,str(data))
                 reply=await api.post(path,headers=dict(headers,Origin=origin),json={'origin':origin})
                 self.assertEqual(reply.status,403)

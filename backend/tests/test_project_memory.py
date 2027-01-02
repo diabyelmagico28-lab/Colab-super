@@ -99,7 +99,7 @@ class ProjectMemoryFixture(unittest.IsolatedAsyncioTestCase):
             app=create_app("memory-test",token,probe=AsyncMock(return_value={}),providers={},strict=True,
                            database=str(self.root/"state.sqlite"))
             async with TestClient(TestServer(app)) as api:
-                hello=await api.get("/v1/hello",params={"api":"2","nonce":secrets.token_hex(16)})
+                hello=await api.get("/v1/hello",params={"api":"3","nonce":secrets.token_hex(16)})
                 epoch=(await hello.json())["epoch"]
                 auth={"Authorization":Contract("memory-test",token,epoch).bearer.decode()}
                 path="/v1/agent/application-plan";data=dict(project="A",epoch=epoch,op="memory",query="invoice")

@@ -25,12 +25,14 @@ class NotebookGrantTests(unittest.TestCase):
         with self.assertRaises(web.HTTPGone):self.store.redeem(self.data(first))
         second=self.store.issue({'origin':'https://fixture.invalid'})
         third=self.store.issue({'origin':'https://fixture.invalid'})
+        fourth=self.store.issue({'origin':'https://fixture.invalid'})
         with self.assertRaises(web.HTTPForbidden):self.store.redeem(self.data(second))
+        self.assertEqual(self.store.redeem(self.data(third))['token'],self.secret)
         self.now+=TTL
-        with self.assertRaises(web.HTTPGone):self.store.redeem(self.data(third))
+        with self.assertRaises(web.HTTPGone):self.store.redeem(self.data(fourth))
     def test_binding_wrong_origin_identity_version_and_rate_limit(self):
         grant=self.store.issue({'origin':'https://fixture.invalid:8443'})
-        for fields in ({'origin':'https://other.invalid'},{'hostGroupId':'different'}, {'epoch':'b'*32}, {'source':'c'*64},{'api':3}):
+        for fields in ({'origin':'https://other.invalid'},{'hostGroupId':'different'}, {'epoch':'b'*32}, {'source':'c'*64},{'api':2}):
             with self.assertRaises(web.HTTPForbidden):self.store.redeem(self.data(grant,**fields))
         for _ in range(MAX_FAILURES-5):
             with self.assertRaises(web.HTTPForbidden):self.store.redeem(self.data(grant,code='0'*64))
@@ -50,7 +52,7 @@ class GrantHttp(unittest.IsolatedAsyncioTestCase):
         app=create_app('fixture',token,providers={},probe=AsyncMock(return_value={}),strict=True)
         async with TestClient(TestServer(app)) as api:
             nonce=secrets.token_hex(16)
-            hello=await api.get('/v1/hello',params={'api':'2','nonce':nonce});info=await hello.json()
+            hello=await api.get('/v1/hello',params={'api':'3','nonce':nonce});info=await hello.json()
             auth={'Authorization':Contract('fixture',token,info['epoch']).bearer.decode()}
             issue='/v1/notebook/pair/issue';redeem='/v1/notebook/pair/redeem'
             self.assertEqual((await api.post(issue,json={'origin':'https://fixture.invalid'})).status,401)

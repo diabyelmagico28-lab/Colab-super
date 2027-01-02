@@ -39,7 +39,7 @@ class NotebookPairingTests(unittest.IsolatedAsyncioTestCase):
 
     def test_pairing_payload_exact_and_stale_process_rejected(self):
         self.assertEqual(self.ns["pairing_code"]().split("|"), [
-            "COLABSUPER1", BASE, source_hash(), self.state["public"], self.state["token"],
+            "COLABSUPER3", "3", BASE, source_hash(), self.state["public"], self.state["token"],
         ])
         self.state["process"].poll.return_value = 1
         with self.assertRaises(RuntimeError):
@@ -75,8 +75,8 @@ class NotebookPairingTests(unittest.IsolatedAsyncioTestCase):
 
 
     async def test_quick_button_only_one_time_fragment_no_long_lived_secret(self):
-        grant={"api":2,"base":BASE,"source":source_hash(),"hostGroupId":"fixture",
-               "epoch":self.state["epoch"],"origin":self.state["public"],"code":"a"*64,"expiresIn":60}
+        grant={"api":3,"base":BASE,"source":source_hash(),"hostGroupId":"fixture",
+               "epoch":self.state["epoch"],"origin":self.state["public"],"code":"a"*64,"expiresIn":300}
         self.ns["quick_grant"]=AsyncMock(return_value=grant)
         self.ns["asyncio"].create_task.side_effect=lambda c:c.close()
         with patch.dict(os.environ,{"COLAB_PAIRING_PRIVATE":"0"}), patch("builtins.input",return_value="PRIVATE"), patch("IPython.display.display") as display:
@@ -93,8 +93,8 @@ class NotebookPairingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_qr_contains_only_short_grant_and_falls_back_without_external_service(self):
         self.state["show_qr"]=True
-        grant={"api":2,"base":BASE,"source":source_hash(),"hostGroupId":"fixture",
-            "epoch":self.state["epoch"],"origin":self.state["public"],"code":"a"*64,"expiresIn":60}
+        grant={"api":3,"base":BASE,"source":source_hash(),"hostGroupId":"fixture",
+            "epoch":self.state["epoch"],"origin":self.state["public"],"code":"a"*64,"expiresIn":300}
         self.ns["quick_grant"]=AsyncMock(return_value=grant)
         self.ns["asyncio"].create_task.side_effect=lambda c:c.close()
         wheel=Path("synthetic-wheel")

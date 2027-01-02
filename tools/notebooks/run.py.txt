@@ -37,9 +37,9 @@ async def check(base,token,expected=None):
                 require(res.status==200,'HTTP '+str(res.status))
                 return await res.json()
         nonce=secrets.token_hex(16)
-        hello=await get('hello',{'api':'2','nonce':nonce})
-        require(hello['api']==2 and hello['base']==commit and hello['source']==source and hello['hostGroupId']==S['host'],'Wrong server or backend version')
-        scope=f"2|{S['host']}|{hello['epoch']}|{source}"
+        hello=await get('hello',{'api':'3','nonce':nonce})
+        require(hello['api']==3 and hello['base']==commit and hello['source']==source and hello['hostGroupId']==S['host'],'Wrong server or backend version')
+        scope=f"3|{S['host']}|{hello['epoch']}|{source}"
         def sign(value):return hmac.new(token.encode(),value.encode(),hashlib.sha256).hexdigest()
         require(hmac.compare_digest(hello['proof'],sign('hello|'+nonce+'|'+scope)),'Host authentication failed')
         if expected is not None:require(hello['epoch']==expected,'Runtime changed')
@@ -53,6 +53,7 @@ async def check(base,token,expected=None):
         epoch=data['epoch']
         require(data['hostGroupId']==S['host'] and epoch and (expected is None or expected==epoch),'Host or epoch mismatch')
         live=detect()
+        S['cards']=live
         notice=data.get('notices',{})
         if notice.get('state')=='invalid_config':
             print('إعداد ntfy غير صالح؛ الإشعارات الخارجية متوقفة. يمكن استخدام الشات دونها.')

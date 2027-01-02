@@ -158,7 +158,7 @@ class VerifierHttp(unittest.IsolatedAsyncioTestCase):
             token=secrets.token_urlsafe(36)
             app=create_app("verifier",token,providers={},probe=AsyncMock(return_value={}),strict=True)
             async with TestClient(TestServer(app)) as api:
-                info=await (await api.get("/v1/hello",params={"api":"2","nonce":secrets.token_hex(16)})).json()
+                info=await (await api.get("/v1/hello",params={"api":"3","nonce":secrets.token_hex(16)})).json()
                 auth={"Authorization":Contract("verifier",token,info["epoch"]).bearer.decode()}
                 route="/v1/agent/project-verifier";body=dict(op="status",id="a"*32,project="P",epoch=info["epoch"])
                 self.assertEqual((await api.post(route,json=body)).status,401)

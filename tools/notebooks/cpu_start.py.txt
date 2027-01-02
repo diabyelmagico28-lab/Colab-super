@@ -2,7 +2,7 @@ async def cpu_chat(prompt):
     import hmac
     require(S.get('mode')=='model' and S.get('epoch'),'فعّل النموذج وشغّل الخلية الثانية')
     epoch=S['epoch']
-    scope=f"session|2|{S['host']}|{epoch}|{source}"
+    scope=f"session|3|{S['host']}|{epoch}|{source}"
     auth=hmac.new(S['token'].encode(),scope.encode(),hashlib.sha256).hexdigest()
     key='chat-'+secrets.token_hex(16)
     body=dict(epoch=epoch,provider='ollama',model='Qwen2.5-Coder-0.5B-CPU',messages=[dict(role='user',content=prompt)])
