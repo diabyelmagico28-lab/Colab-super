@@ -88,11 +88,11 @@ void main() {
   );
 
   test('native notebook shortcuts use the identical immutable revision', () {
-    const revision = '7f4396a6d948f7a9c3bb5c50816e18d7ee511a80';
+    const revision = 'd4eea26456439974edbf09b99c7f867f692fead2';
     final colab = 'https://colab.research.google.com/github/'
-        'diabyelmagico28-lab/Colab-super/blob/$revision/notebooks/ColabSuper_Launcher.ipynb';
+        'diabyelmagico28-lab/Colab-super/blob/$revision/notebooks/ColabSuper_Compact.ipynb';
     final kaggle = 'https://raw.githubusercontent.com/'
-        'diabyelmagico28-lab/Colab-super/$revision/notebooks/KaggleSuper_Launcher.ipynb';
+        'diabyelmagico28-lab/Colab-super/$revision/notebooks/KaggleSuper_Compact.ipynb';
     final owned = 'https://raw.githubusercontent.com/'
         'diabyelmagico28-lab/Colab-super/$revision/notebooks/SelfHosted_QuickConnect.ipynb';
     for (final path in [
@@ -159,7 +159,7 @@ void main() {
     }
     await tap('نسخ رابط الدفتر العام');
     expect(writes, [
-      'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/7f4396a6d948f7a9c3bb5c50816e18d7ee511a80/notebooks/KaggleSuper_Launcher.ipynb'
+      'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/d4eea26456439974edbf09b99c7f867f692fead2/notebooks/KaggleSuper_Compact.ipynb'
     ]);
     await tap('اختبار اتصال Kaggle عبر CPU');
     expect(find.textContaining('Accelerator = None'), findsOneWidget);
