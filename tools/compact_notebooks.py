@@ -68,6 +68,7 @@ else:
 
 COLAB_START = '''#@title 🟢 ١ · تشغيل السيرفر
 prepare_models = False #@param {type:"boolean"}
+tunnel_provider = "off" #@param ["off", "cloudflared"]
 private_permitted_gateway = False #@param {type:"boolean"}
 # هذا الخيار لبيئة تسمح بالربط وبوابة HTTPS خاصة مُعدّة مسبقًا فقط، وليس Colab المجاني.
 if not shutil.which('nvidia-smi'):
@@ -80,8 +81,18 @@ else:
     if '_compact_colab_previous' not in globals():
         _compact_colab_previous = {k:os.getenv(k) for k in ('COLAB_TUNNEL_MODE','COLAB_AUTO_PAIR','COLAB_PAIRING_PRIVATE','COLAB_PUBLIC_HTTPS_ORIGIN')}
     os.environ.update(COLAB_TUNNEL_MODE='off', COLAB_AUTO_PAIR='0', COLAB_PAIRING_PRIVATE='0')
-    if private_permitted_gateway and _compact_colab_previous.get('COLAB_PUBLIC_HTTPS_ORIGIN'):
-        os.environ['COLAB_PUBLIC_HTTPS_ORIGIN'] = _compact_colab_previous['COLAB_PUBLIC_HTTPS_ORIGIN']
+    gateway = os.getenv('COLAB_PUBLIC_HTTPS_ORIGIN') or _compact_colab_previous.get('COLAB_PUBLIC_HTTPS_ORIGIN')
+    if tunnel_provider == 'cloudflared':
+        os.environ.pop('COLAB_PUBLIC_HTTPS_ORIGIN',None)
+        managed = any(os.getenv(k) for k in ('COLAB_RELEASE_TAG','COLAB_BACKEND_VERSION','COLAB_GPU',
+            'KAGGLE_KERNEL_RUN_TYPE','KAGGLE_URL_BASE','KAGGLE_KERNEL_INTEGRATIONS')) or os.path.exists('/kaggle/input')
+        if managed:
+            print('النفق التلقائي متاح على سيرفرك الخاص فقط. سيعمل الدفتر محليًا.')
+        elif input('سيُفتح رابط عام مؤقت. اكتب PRIVATE فقط إذا كنت تملك السيرفر وتسمح بالنفق والدفتر خاص: ').strip() == 'PRIVATE':
+            await asyncio.to_thread(_ensure_qr)
+            os.environ.update(COLAB_TUNNEL_MODE='quick', COLAB_AUTO_PAIR='1', COLAB_PAIRING_PRIVATE='1')
+    elif private_permitted_gateway and gateway:
+        os.environ['COLAB_PUBLIC_HTTPS_ORIGIN'] = gateway
         os.environ['COLAB_PAIRING_PRIVATE'] = '1'
         try: await asyncio.to_thread(_ensure_qr)
         except Exception: print('تعذر تجهيز QR؛ قد يظل زر الربط متاحًا.')
@@ -96,6 +107,8 @@ else:
             old['pairing_view']=None
             old['pairing_render_id']=old.get('pairing_render_id',0)+1
     await eval(compile(code, '<Colab verified launcher>', 'exec', ast.PyCF_ALLOW_TOP_LEVEL_AWAIT), globals())
+    if not globals().get('cs_runtime',{}).get('public'):
+        print('للربط ببوابة HTTPS خاصة ومسموح بها شغّل الخلية ٢. للمحادثة داخل الدفتر استخدم ٤.')
 '''
 
 COLAB_CHAT = '''#@title 💬 ٤ · محادثة داخل الدفتر (بدون نفق)
@@ -131,6 +144,39 @@ if globals().get('cs_runtime',{}).get('public'):
 else:
     print('لا يوجد ربط مؤكد؛ شغّل الخلية الأولى في البيئة المناسبة.')
 '''
+COLAB_CONNECT = '''#@title 📱 ٢ · اتصال بالتطبيق أو تجديد الرمز لمدة ٦٠ ثانية
+async def _connect_phone():
+    state = globals().get('cs_runtime', {})
+    proc = state.get('process')
+    if not state.get('epoch') or not proc or proc.poll() is not None:
+        print('شغّل خلية السيرفر الأولى في هذا الدفتر أولًا.')
+        return
+    if state.get('tunnel_mode') and not state.get('public'):
+        print('أعد تشغيل الخلية الأولى للتحقق من النفق.')
+        return
+    if state.get('public'):
+        await refresh_pairing()
+        return
+    address = input('دفتر خاص وبيئة تسمح بالربط فقط. أدخل بوابة HTTPS موثوقة لهذا السيرفر، أو اتركها فارغة للمحادثة داخل الدفتر: ').strip()
+    if not address:
+        print('الهاتف غير متصل. استخدم الخلية ٤ للمحادثة. للربط تحتاج بوابة مهيأة لهذا السيرفر في بيئة تسمح بذلك.')
+        return
+    origin = _https_origin(address)
+    host = urlsplit(origin).hostname
+    if input('لتأكيد خصوصية الدفتر وملكية البوابة والسماح بالاتصال اكتب اسم المضيف '+host+' فقط: ').strip() != host:
+        print('لم يتأكد العنوان. لم يبدأ الاتصال.')
+        return
+    await asyncio.to_thread(_ensure_qr)
+    await link(origin)
+    state['private_confirmed'] = True
+    try:
+        await show_quick_pairing(verified=True)
+    except BaseException:
+        state.update(public=None, private_confirmed=False)
+        raise
+await _connect_phone()
+'''
+
 COLAB_STOP = '''# 🔴 ٣ · إيقاف السيرفر
 if 'stop' in globals(): stop()
 _old=globals().get('cs_runtime',{})
@@ -155,12 +201,12 @@ def generate(check=False):
         ('Kaggle', lite, 0, KAGGLE_START, kaggle_stop,
          '# Colab Super · Kaggle (Compact)\nشغّل الخلية الأولى فقط في **دفتر خاص** وبيئة تسمح بالنفق، بعد اختيار GPU T4 x2 وتفعيل الإنترنت. تشغيل الخلية هو تأكيد الخصوصية والسماح. يظهر زر الاتصال وQR عند نجاح الفحص. لا تحفظ المخرجات.\n'),
         ('Colab', colab, 1, QR_INSTALL+COLAB_START, COLAB_STOP,
-         '# Colab Super · Colab (Compact)\nاختر T4 ثم شغّل الخلية الأولى. الوضع الافتراضي محلي داخل الدفتر، والربط الخارجي مغلق. للمحادثة فعّل prepare_models ثم شغّل الخلية الرابعة بعد نجاح الأولى. لا تشغّل خلية الإيقاف إلا عند الانتهاء. خيار البوابة الخاصة فقط لبيئة تسمح بذلك وبوابة HTTPS موثوقة مُعدّة مسبقًا. لا يُنشأ نفق تلقائيًا. لا تحفظ المخرجات.\n'),
+         '# Colab Super · Colab (Compact)\nاختر T4 ثم شغّل الخلية الأولى. الوضع الافتراضي محلي داخل الدفتر، والربط الخارجي مغلق. للمحادثة فعّل prepare_models ثم شغّل الخلية الرابعة بعد نجاح الأولى. لا تشغّل خلية الإيقاف إلا عند الانتهاء. خيار البوابة الخاصة فقط لبيئة تسمح بذلك وبوابة HTTPS موثوقة مُعدّة مسبقًا. لإظهار الزر وQR شغّل الخلية الثانية وأدخل عنوان البوابة وأكّد المضيف. تجديد الرمز من نفس الخلية. عنوان صفحة الدفتر لا يصلح كبوابة. على سيرفرك الخاص فقط، اختر cloudflared ثم أكّد PRIVATE لإنشاء رابط عام مؤقت بعد التشغيل. اترك off في Colab المستضاف. الخلية ٣ توقف السيرفر والنفق. لا تحفظ المخرجات.\n'),
     ]
     for platform,path,index,start,stop,intro in cases:
         prefix='# 🟢 ١ · تشغيل Colab Super '+platform+'\n'
         src=prefix+loader(path,index)+'\n'+start
-        cells=[markdown(intro,'compact-intro'),cell(src,'compact-start'),cell(RENEW,'compact-renew'),cell(stop,'compact-stop')]
+        cells=[markdown(intro,'compact-intro'),cell(src,'compact-start'),cell(COLAB_CONNECT if platform == 'Colab' else RENEW,'compact-renew'),cell(stop,'compact-stop')]
         if platform == 'Colab': cells.append(cell(COLAB_CHAT,'compact-chat'))
         doc=dict(cells=cells,metadata={'kernelspec':{'name':'python3','display_name':'Python 3','language':'python'}},nbformat=4,nbformat_minor=5)
         dest=ROOT/f'{platform}Super_Compact.ipynb'

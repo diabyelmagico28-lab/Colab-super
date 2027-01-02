@@ -1,0 +1,55 @@
+async def cpu_chat(prompt):
+    import hmac
+    require(S.get('mode')=='model' and S.get('epoch'),'فعّل النموذج وشغّل الخلية الثانية')
+    epoch=S['epoch']
+    scope=f"session|2|{S['host']}|{epoch}|{source}"
+    auth=hmac.new(S['token'].encode(),scope.encode(),hashlib.sha256).hexdigest()
+    key='chat-'+secrets.token_hex(16)
+    body=dict(epoch=epoch,provider='ollama',model='Qwen2.5-Coder-0.5B-CPU',messages=[dict(role='user',content=prompt)])
+    async with aiohttp.ClientSession(headers={'Authorization':'Bearer '+auth}) as client, asyncio.timeout(190):
+        async with client.post(local+'/v1/chat/'+key+'/start',json=body,allow_redirects=False) as res:
+            require(res.status==200,'CPU chat HTTP '+str(res.status))
+        async with client.ws_connect(local.replace('http','ws',1)+'/v1/'+key+'/ws',params={'epoch':epoch,'lastEventId':'0'}) as ws:
+            while True:
+                packet=await ws.receive_json()
+                require(packet['epoch']==epoch and packet['channel']==key,'Wrong chat')
+                for event in packet['events']:
+                    state=event['state']
+                    if state['status']!='streaming':
+                        require(state['status']=='done' and state['text'].strip(),'CPU generation '+state['status'])
+                        print(state['text'])
+                        return
+
+async def start_cpu():
+    global mode
+    if pair_phone:
+        require(os.getenv("KAGGLE_KERNEL_RUN_TYPE","").lower()=="interactive","الربط متاح فقط داخل جلسة Kaggle تفاعلية خاصة")
+        require(input("اكتب PRIVATE لتأكيد خصوصية الدفتر والسماح بالربط المؤقت: ").strip()=="PRIVATE","لم يتم السماح بالربط")
+    mode='model' if enable_model else 'pair'
+    proc=S.get('process')
+    if proc and proc.poll() is None:
+        require(S.get('mode')==mode,'أوقف الخادم قبل تغيير الوضع')
+    else:
+        S['mode']=mode
+        (root/'cpu_worker.py').write_text(worker)
+        if enable_model:
+            print('تجهيز Qwen2.5-Coder 0.5B والتحقق من ملفات CPU')
+            env={k:os.environ[k] for k in ('PATH','HOME','LANG','HTTPS_PROXY','https_proxy','SSL_CERT_FILE') if k in os.environ}
+            await asyncio.to_thread(subprocess.run,[sys.executable,'-B','cpu_worker.py','install'],cwd=root,env=env,check=True,timeout=900)
+    opts=dict(COLAB_TUNNEL_MODE='quick' if pair_phone else 'off',COLAB_AUTO_PAIR='1',COLAB_PAIRING_PRIVATE='1')
+    saved={k:os.environ.get(k) for k in opts}
+    try:
+        os.environ.update(opts)
+        await launch()
+        print('نجح فحص CPU وWebSocket وHTTP.', 'النموذج جاهز لتجربة الشات.' if enable_model else 'وضع الربط فقط.')
+        if pair_phone:
+            await asyncio.to_thread(_lite_qr)
+            await setup_public()
+        else:
+            print('الربط الخارجي متوقف.')
+    finally:
+        for k,v in saved.items():
+            if v is None:os.environ.pop(k,None)
+            else:os.environ[k]=v
+
+await start_cpu()

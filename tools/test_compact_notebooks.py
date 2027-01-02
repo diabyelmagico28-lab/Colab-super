@@ -48,7 +48,7 @@ class CompactTests(IsolatedAsyncioTestCase):
             self.assertEqual(len(cells),4 if platform=='Colab' else 3)
             self.assertLess(len(cells[0].source.splitlines()),75)
             if platform=='Colab':
-                self.assertEqual([line.split('=')[0].strip() for line in cells[0].source.splitlines() if '#@param' in line], ['prepare_models','private_permitted_gateway'])
+                self.assertEqual([line.split('=')[0].strip() for line in cells[0].source.splitlines() if '#@param' in line], ['prepare_models','tunnel_provider','private_permitted_gateway'])
             for c in cells:self.assertEqual(c.outputs,[]);self.assertIsNone(c.execution_count)
 
     async def test_batch_and_missing_gpu_do_not_fetch_or_start(self):

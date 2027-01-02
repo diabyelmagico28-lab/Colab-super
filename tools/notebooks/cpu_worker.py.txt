@@ -1,0 +1,148 @@
+"""Private CPU inference bridge for the notebook only. No GPU channels."""
+import asyncio
+import hmac
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+
+import aiohttp
+from aiohttp import web
+from backend.chat_stream import unpack
+from backend.hub import Catalog
+from backend.model_engine_setup import ASSETS, prepare
+from backend.model_library import approved_models
+from backend.providers import Provider, ProviderError
+from backend.server import create_app
+
+MODEL = "Qwen2.5-Coder-0.5B-CPU"
+entry = next(m for m in approved_models() if m["id"] == "qwen2-5-coder-0-5b")
+catalog = Catalog(Path("models").resolve(), [entry])
+
+
+async def install():
+    async with aiohttp.ClientSession(proxy=os.getenv("HTTPS_PROXY") or os.getenv("https_proxy")) as client:
+        await catalog.download(entry, client)
+    catalog.verify(entry)
+    cache = Path("cpu.tar.gz").resolve()
+    params = prepare("engine", mode="cpu", cached={ASSETS["cpu"][0][0]: cache} if cache.exists() else None)
+    Path("engine.json").write_text(json.dumps(params))
+
+
+async def probe():
+    return {}
+
+
+class CPU(Provider):
+    def __init__(self):
+        super().__init__("ollama", "", MODEL)
+        self.engine = None
+        self.headers = {"Authorization": "Bearer " + secrets.token_hex(32)}
+
+    async def verify(self, client):
+        self.verified = False
+        if not self.engine or self.engine.poll() is not None:
+            raise ProviderError()
+        try:
+            async with client.get(self.url + "/v1/models", headers=self.auth,
+                                  allow_redirects=False, timeout=3) as r:
+                if r.status != 200 or not any(m["id"] == MODEL for m in (await r.json())["data"]):
+                    raise ProviderError()
+        except (aiohttp.ClientError, TimeoutError, ValueError, KeyError) as exc:
+            raise ProviderError() from exc
+        self.context = 4096
+        self.verified = True
+
+    async def chat(self, request):
+        if not hmac.compare_digest(request.headers.get("Authorization", ""), self.headers["Authorization"]):
+            raise web.HTTPUnauthorized()
+        data = await request.json()
+        if data.get("model") != MODEL or not data.get("stream") or "format" in data:
+            raise web.HTTPBadRequest()
+        payload = dict(model=MODEL, messages=data["messages"], stream=True, max_tokens=256, temperature=0)
+        async with self.client.post(self.url + "/v1/chat/completions", headers=self.auth,
+                                    json=payload, allow_redirects=False, timeout=170) as upstream:
+            if upstream.status != 200:
+                raise web.HTTPBadGateway()
+            response = web.StreamResponse(headers={"Content-Type": "application/x-ndjson"})
+            await response.prepare(request)
+            async for raw in upstream.content:
+                if not raw.startswith(b"data:"):
+                    continue
+                line = raw[5:].strip()
+                if line == b"[DONE]":
+                    break
+                text, reason = unpack("llama", json.loads(line))
+                packet = dict(message={"content": text}, done=bool(reason), done_reason=reason)
+                await response.write((json.dumps(packet) + "\n").encode())
+                if reason:
+                    return response
+            await response.write(b'{"error":"incomplete"}\n')
+            return response
+
+    async def lifecycle(self, app):
+        catalog.verify(entry)
+        params = json.loads(Path("engine.json").read_text())
+        binary = params["COLAB_LLAMA_BIN"]
+        from backend.hub import digest
+        if digest(Path(binary)) != params["COLAB_LLAMA_SHA256"]:
+            raise RuntimeError("CPU engine digest mismatch")
+        bridge = web.Application()
+        bridge.router.add_post("/chat", self.chat)
+        runner = web.AppRunner(bridge, access_log=None, handler_cancellation=True, shutdown_timeout=2)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        self.url = f"http://127.0.0.1:{port}"
+        key = secrets.token_urlsafe(36)
+        self.auth = {"Authorization": "Bearer " + key}
+        with tempfile.NamedTemporaryFile(mode="w") as secret, open(os.devnull, "w") as null:
+            secret.write(key + "\n")
+            secret.flush()
+            self.engine = subprocess.Popen([
+                binary, "-m", str(catalog.path(entry, 0)), "-ngl", "0", "-t", "2", "-c", "4096",
+                "--parallel", "1", "--host", "127.0.0.1", "--port", str(port), "--alias", MODEL,
+                "--api-key-file", secret.name], stdout=null, stderr=null,
+                env={"PATH": os.environ["PATH"], "LD_LIBRARY_PATH": params["LD_LIBRARY_PATH"],
+                     "CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "2"})
+            try:
+                async with aiohttp.ClientSession() as self.client:
+                    async with asyncio.timeout(75):
+                        while self.engine.poll() is None:
+                            try:
+                                await self.verify(self.client)
+                                break
+                            except ProviderError:
+                                await asyncio.sleep(.25)
+                        else:
+                            raise RuntimeError("llama-server failed to start")
+                    await runner.setup()
+                    await web.TCPSite(runner, "127.0.0.1", 0).start()
+                    self.base = "http://127.0.0.1:" + str(runner.addresses[0][1])
+                    yield
+            finally:
+                self.engine.terminate()
+                try:
+                    self.engine.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    self.engine.kill()
+                    self.engine.wait()
+                await runner.cleanup()
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "install":
+        asyncio.run(install())
+    else:
+        cpu = CPU()
+        state = Path("state")
+        state.mkdir(mode=0o700, exist_ok=True)
+        app = create_app(os.environ["COLAB_HOST_ID"], os.environ["COLAB_TOKEN"], probe=probe,
+                         providers={"ollama": cpu}, database=state / "claims.sqlite3", strict=True)
+        if sys.argv[1] == "model":
+            app.cleanup_ctx.insert(0, cpu.lifecycle)
+        web.run_app(app, host="127.0.0.1", port=int(os.environ["PORT"]), access_log=None, shutdown_timeout=2)
