@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
@@ -6,6 +7,23 @@ import 'package:colab_super/core/storage/phone_profile.dart';
 import 'package:colab_super/features/projects/presentation/team_projects.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+// Exercise the real TeamStore after an explicitly gated publish, rather
+// than depending on a fast CI disk or using a fake storage implementation.
+class _GatedTeamStore extends TeamStore {
+  _GatedTeamStore(super.root, super.profile);
+  final publishStarted = Completer<void>();
+  final allowPublish = Completer<void>();
+  int publishCalls = 0;
+
+  @override
+  Future<void> publish(TeamView view, String text) async {
+    publishCalls++;
+    if (!publishStarted.isCompleted) publishStarted.complete();
+    await allowPublish.future;
+    await super.publish(view, text);
+  }
+}
 
 void main() {
   late Directory dir;
@@ -121,21 +139,53 @@ void main() {
     t.view.physicalSize = const Size(390, 844);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
-    Future<void> settle() async {
-      for (int i = 0; i < 30; i++) {
+    final gatedMember = _GatedTeamStore(dir, PhoneProfile.two);
+
+    // Real file reads, flush and rename must get real event-loop time.
+    // Do not call pumpAndSettle while an indeterminate I/O spinner is active:
+    // fake-time pumping cannot make disk I/O complete on a slow CI worker.
+    Future<void> waitForState(String step, Finder expected,
+        {Finder? absent}) async {
+      for (var attempt = 0; attempt < 500; attempt++) {
         await t.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 10)));
+            () => Future<void>.delayed(const Duration(milliseconds: 20)));
         await t.pump(const Duration(milliseconds: 100));
+        final error = find.textContaining('تعذّر حفظ أو قراءة المشاريع');
+        final conflict = find.textContaining('تغيّرت النسخة أو العضوية');
+        final listConflict = find.textContaining('تغيّرت العضوية أو النسخة');
+        final saveError = find.textContaining('تعذّر الحفظ. النص ما زال هنا.');
+        if (error.evaluate().isNotEmpty ||
+            conflict.evaluate().isNotEmpty ||
+            listConflict.evaluate().isNotEmpty ||
+            saveError.evaluate().isNotEmpty) {
+          fail('$step: the team UI reported a storage or membership error.');
+        }
         if (find.byType(LinearProgressIndicator).evaluate().isEmpty &&
-            find.byType(AlertDialog).evaluate().isEmpty) break;
+            find.byType(AlertDialog).evaluate().isEmpty &&
+            expected.evaluate().isNotEmpty &&
+            (absent == null || absent.evaluate().isEmpty)) {
+          expect(expected, findsOneWidget, reason: step);
+          if (absent != null) expect(absent, findsNothing, reason: step);
+          // Give the completed route transition one final finite frame and
+          // re-check its postcondition instead of globally settling animations.
+          await t.pump(const Duration(milliseconds: 350));
+          expect(expected, findsOneWidget, reason: step);
+          if (absent != null) expect(absent, findsNothing, reason: step);
+          expect(find.byType(LinearProgressIndicator), findsNothing);
+          expect(find.byType(AlertDialog), findsNothing);
+          return;
+        }
       }
-      await t.pumpAndSettle();
+      fail('$step: the expected UI state did not arrive within the bounded '
+          'real-I/O wait. Expected $expected.');
     }
 
-    Future<void> open(PhoneProfile p) async {
+    Future<void> open(PhoneProfile profile, Finder expected) async {
+      final selected =
+          profile == PhoneProfile.two ? gatedMember : store(profile);
       await t.pumpWidget(
-          MaterialApp(home: TeamProjects(store(p), key: ValueKey(p))));
-      await settle();
+          MaterialApp(home: TeamProjects(selected, key: ValueKey(profile))));
+      await waitForState('Open profile ${profile.number}', expected);
     }
 
     Future<void> tap(String s) async {
@@ -145,23 +195,40 @@ void main() {
         await t.pumpAndSettle();
     }
 
-    await open(PhoneProfile.one);
+    await open(PhoneProfile.one, find.text('مشروع مشترك جديد'));
     await tap('مشروع مشترك جديد');
     await t.enterText(find.byType(TextField), 'Demo');
     await tap('فيديو');
     await tap('مستخدم 2');
     await tap('إرسال دعوات محلية');
-    await settle();
+    await waitForState('Create invitation', find.text('Demo'));
     expect(find.text('Demo'), findsOneWidget);
-    await open(PhoneProfile.two);
+    await open(PhoneProfile.two, find.text('قبول الدعوة'));
     expect(find.text('تحرير المسودة'), findsNothing);
     await tap('قبول الدعوة');
-    await settle();
+    await waitForState('Accept invitation', find.text('تحرير المسودة'),
+        absent: find.text('قبول الدعوة'));
     await tap('تحرير المسودة');
     await t.enterText(find.byType(TextField), 'مشهد 1');
     await tap('حفظ للفريق');
-    await settle();
-    await open(PhoneProfile.one);
+
+    // While the real write is held, the dialog must not report success or
+    // allow a second save. Then release it and verify the actual stored draft.
+    expect(gatedMember.publishStarted.isCompleted, isTrue);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(
+        t
+            .widget<FilledButton>(
+                find.widgetWithText(FilledButton, 'حفظ للفريق'))
+            .onPressed,
+        isNull);
+    gatedMember.allowPublish.complete();
+    await waitForState('Persist member draft', find.text('مشهد 1'));
+    expect(find.text('آخر تعديل من مستخدم 2'), findsOneWidget);
+    expect(gatedMember.publishCalls, 1);
+
+    await open(PhoneProfile.one, find.text('مشهد 1'));
     expect(find.text('مشهد 1'), findsOneWidget);
+    expect(find.text('آخر تعديل من مستخدم 2'), findsOneWidget);
   });
 }

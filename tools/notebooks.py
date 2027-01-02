@@ -172,3 +172,7 @@ if "--check" in sys.argv:
     if nb.read(dest,4) != doc:raise SystemExit("Kaggle Lite differs from verified sources")
 else:
     nb.write(doc,dest)
+
+# Tiny mobile entry points pin the full notebooks rather than embedding long code.
+from tools.compact_notebooks import generate as generate_compact
+generate_compact('--check' in sys.argv)
