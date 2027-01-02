@@ -8,7 +8,7 @@ import time
 import unittest
 import zipfile
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from aiohttp import web
 from backend.factory_build import FactoryBuild,Transport,archive_payload,sha,JOBS,ARTIFACTS
 from backend.factory_build_workflow import project_files,WORKFLOW,WORKFLOW_PATH
@@ -21,6 +21,12 @@ IDENTITY=dict(repo="owner/factory-lab",repoId="12",owner="2",user=3,default="mai
 COMMIT="c"*40
 TREE="d"*40
 
+def _write_fixture(z, name, data):
+    # The same immutable GitHub artifact must not acquire a new digest merely
+    # because fixture generation crosses ZIP's two-second timestamp boundary.
+    z.writestr(zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0)), data)
+
+
 def make_archive(kind,manifest,commit=COMMIT):
     _,name=ARTIFACTS[kind]
     inner=io.BytesIO()
@@ -30,12 +36,12 @@ def make_archive(kind,manifest,commit=COMMIT):
             data={"AndroidManifest.xml":b"\x03\x00\x08\x00fixture","classes.dex":b"dex\n035\x00fixture",
                   "Payload/Runner.app/Runner":b"\xcf\xfa\xed\xfe"+struct.pack("<I",0x100000c)+b"fixture",
                   "Payload/Runner.app/Info.plist":plistlib.dumps(dict(CFBundleExecutable="Runner",CFBundlePackageType="APPL"))}[n]
-            z.writestr(n,data)
+            _write_fixture(z,n,data)
     payload=inner.getvalue()
     outer=io.BytesIO()
     with zipfile.ZipFile(outer,"w") as z:
-        z.writestr(name,payload);z.writestr(name+".sha256",sha(payload)+"  "+name+"\n")
-        z.writestr("source-commit.txt",commit+"\n");z.writestr("source-manifest.json",json.dumps(manifest))
+        _write_fixture(z,name,payload);_write_fixture(z,name+".sha256",sha(payload)+"  "+name+"\n")
+        _write_fixture(z,"source-commit.txt",commit+"\n");_write_fixture(z,"source-manifest.json",json.dumps(manifest))
     data=outer.getvalue()
     return data,{"id":1 if kind=="apk" else 2,"digest":"sha256:"+sha(data),"size_in_bytes":len(data)}
 
@@ -164,6 +170,17 @@ class FactoryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ArtifactTests(unittest.TestCase):
+    def test_fixture_digest_stable_across_listing_and_download(self):
+        manifest=project_files(BUNDLE,"fixture_app")[1]
+        for kind in ARTIFACTS:
+            with patch("zipfile.time.localtime",return_value=(2027,1,2,0,0,0,5,2,0)):
+                listed,meta=make_archive(kind,manifest)
+            with patch("zipfile.time.localtime",return_value=(2027,1,2,0,0,4,5,2,0)):
+                downloaded,actual=make_archive(kind,manifest)
+            self.assertEqual(meta,actual)
+            self.assertEqual(listed,downloaded)
+            self.assertTrue(archive_payload(downloaded,kind,meta,dict(commit=COMMIT,manifest=manifest)))
+
     def test_manifest_workflow_and_corruption(self):
         files,m=project_files(BUNDLE,"fixture_app")
         self.assertEqual(len(files),7);self.assertEqual(files[WORKFLOW_PATH],WORKFLOW.encode())
@@ -198,7 +215,7 @@ class FactoryHTTP(unittest.IsolatedAsyncioTestCase):
 class GeneratedRefRecovery(unittest.IsolatedAsyncioTestCase):
     async def test_literal_scoped_ref_readback_after_uncertain_write(self):
         from types import SimpleNamespace
-        from unittest.mock import AsyncMock
+        from unittest.mock import AsyncMock, patch
         branch="factory/run-"+"a"*32
         t=SimpleNamespace(request=AsyncMock(return_value={"ref":"refs/heads/"+branch,"object":{"sha":COMMIT}}))
         controller=SimpleNamespace(save=lambda j,s,r=None:j.update(status=s,reason=r))
