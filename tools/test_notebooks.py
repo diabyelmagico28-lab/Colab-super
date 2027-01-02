@@ -1,6 +1,43 @@
 import nbformat, ast, asyncio, os, tempfile, sys
 from pathlib import Path
 
+from contextlib import contextmanager
+from types import ModuleType
+from unittest.mock import patch
+
+
+@contextmanager
+def notebook_display_fixture():
+    # The CI launcher has no Jupyter frontend. Capture the actual generated
+    # HTML at the display boundary (not the backend, signed grant or transport).
+    # This keeps the headless integration test portable and verifies status
+    # without making IPython a production server dependency.
+    displayed = []
+    class FixtureHTML:
+        def __init__(self, data):
+            assert isinstance(data, str)
+            self.data = data
+    def fixture_display(value):
+        assert isinstance(value, FixtureHTML)
+        displayed.append(value.data)
+    ipython = ModuleType("IPython")
+    ipython.__path__ = []
+    ipython_display = ModuleType("IPython.display")
+    ipython_display.HTML = FixtureHTML
+    ipython_display.display = fixture_display
+    ipython.display = ipython_display
+    with patch.dict(sys.modules, {"IPython": ipython, "IPython.display": ipython_display}), \
+         patch.dict(os.environ, {"COLAB_TUNNEL_MODE":"off", "COLAB_AUTO_PAIR":"0", "COLAB_KEEP_ALIVE":"0"}):
+        yield displayed
+
+
+def assert_local_status(cards, token, count):
+    assert len(cards) == count, "missing or duplicated headless notebook status"
+    for card in cards:
+        assert "نجح التشغيل المحلي. الهاتف غير متصل." in card
+        assert token not in card and "colabsuper://pair" not in card
+
+
 
 async def test(path, n):
     doc = nbformat.read(path, 4)
@@ -51,7 +88,9 @@ async def test(path, n):
             await cell(1)
             await cell(3)
             assert s["process"].pid == pid
-            await cell(5)
+            with notebook_display_fixture() as cards:
+                await cell(5)
+                assert_local_status(cards, s["token"], 1)
             for op in [
                 g["link"]("http://example.invalid"),
                 g["check"](g["local"], "x" * 32),
@@ -126,14 +165,16 @@ async def thin_test(path,n):
             result=eval(compile(code,path,"exec",flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT),g)
             if result is not None:await result
         try:
-            with patch("urllib.request.build_opener",return_value=opener):
-                t0=time.monotonic();await cell();print(path,"thin startup seconds (mock download, real local API)",round(time.monotonic()-t0,2))
+            with patch("urllib.request.build_opener",return_value=opener), notebook_display_fixture() as displayed:
+                t0=time.monotonic();await cell();print(path,"thin startup seconds (mock download/display, real local API)",round(time.monotonic()-t0,2))
                 assert g["S"]["process"].poll() is None
                 epoch=g["S"]["epoch"];pid=g["S"]["process"].pid
                 assert opener.open.call_count==1
                 for k in g["hashes"]:assert Path(k).read_bytes()==(g["root"]/k).read_bytes()
                 await cell();assert g["S"]["process"].pid==pid and g["S"]["epoch"]==epoch
                 assert opener.open.call_count==1
+                assert_local_status(displayed, g["S"]["token"], 2)
+                print("Headless notebook status HTML captured twice; local-only and no pairing secret exposed")
                 # Real signed notebook grant issuance and one-use redemption on
                 # loopback; the public HTTPS gateway itself is not simulated as live.
                 import aiohttp
