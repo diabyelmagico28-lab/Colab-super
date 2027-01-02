@@ -226,9 +226,9 @@ class _ConnectState extends State<_ConnectDialog> {
   String selectedSource = 'colab';
 
   static const kaggleImport =
-      'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/872e32368bd247b10ae20a1bc487a561d8eafc44/notebooks/KaggleSuper_Compact.ipynb';
+      'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/64b8b40474772915d59857a35370be39394027e7/notebooks/KaggleSuper_Compact.ipynb';
   static const kaggleCpuImport =
-      'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/872e32368bd247b10ae20a1bc487a561d8eafc44/notebooks/KaggleSuper_CPU.ipynb';
+      'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/64b8b40474772915d59857a35370be39394027e7/notebooks/KaggleSuper_CPU.ipynb';
 
   void selectSource(String value) {
     if (busy || value == selectedSource) return;

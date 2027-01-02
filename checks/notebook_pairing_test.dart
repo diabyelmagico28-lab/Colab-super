@@ -88,7 +88,7 @@ void main() {
   );
 
   test('native notebook shortcuts use the identical immutable revision', () {
-    const revision = '872e32368bd247b10ae20a1bc487a561d8eafc44';
+    const revision = '64b8b40474772915d59857a35370be39394027e7';
     final colab = 'https://colab.research.google.com/github/'
         'diabyelmagico28-lab/Colab-super/blob/$revision/notebooks/ColabSuper_Compact.ipynb';
     final kaggle = 'https://raw.githubusercontent.com/'
@@ -159,11 +159,11 @@ void main() {
     }
     await tap('نسخ رابط الدفتر العام');
     expect(writes, [
-      'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/872e32368bd247b10ae20a1bc487a561d8eafc44/notebooks/KaggleSuper_Compact.ipynb'
+      'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/64b8b40474772915d59857a35370be39394027e7/notebooks/KaggleSuper_Compact.ipynb'
     ]);
     await tap('نسخ رابط دفتر Kaggle CPU');
     expect(writes.last,
-        'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/872e32368bd247b10ae20a1bc487a561d8eafc44/notebooks/KaggleSuper_CPU.ipynb');
+        'https://raw.githubusercontent.com/diabyelmagico28-lab/Colab-super/64b8b40474772915d59857a35370be39394027e7/notebooks/KaggleSuper_CPU.ipynb');
     await tap('اختبار اتصال Kaggle عبر CPU');
     expect(find.textContaining('Accelerator = None'), findsOneWidget);
     await tap('إغلاق');
